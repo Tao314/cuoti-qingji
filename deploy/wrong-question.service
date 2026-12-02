@@ -6,9 +6,9 @@ After=network.target
 Type=simple
 # 部署时把下面路径改成 服务器上的实际代码目录（示例用占位路径，不写死本地路径）
 WorkingDirectory=/opt/wrong-question-system
-# 用哪个用户跑就改成哪个用户；不要用 root 跑
-User=www-data
-Group=www-data
+# 用哪个用户跑就改成哪个用户；sj2 上 Tristan 是 root，直接用 root 跑
+User=root
+Group=root
 ExecStart=/opt/wrong-question-system/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8100
 Restart=on-failure
 RestartSec=5
