@@ -3,17 +3,21 @@
 Key 由家长在系统设置页自己填，代码里无真 Key。
 """
 APP_VERSION = "0.1.0"
+import hashlib
+import hmac
 import json
 import os
+import secrets
 import sqlite3
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.middleware.base import BaseHTTPMiddleware
 
 try:
     from PIL import Image
@@ -32,10 +36,16 @@ INTERVALS = [1, 2, 4, 7, 15, 30]  # 天
 DAILY_MINUTES = 15
 # 时间权重（分钟）：简单 1 / 普通 2 / 综合 3
 TIME_WEIGHT = {"simple": 1, "normal": 2, "hard": 3}
-# 年级 -> 科目（2026-12-02 Tristan 定：先做数学，其他科以后加。
-# subject 字段保留可扩展：以后加科只改这张映射，不改表。）
-GRADE_SUBJECTS = {"初三": ["数学"], "小学四年级": ["数学"]}
-ACTIVE_SUBJECTS = ["数学"]
+# 年级 -> 科目（2026-12-02 Tristan 改主意：数学、语文、英语、科学四科都做。
+# 物理/化学/生物/历史/地理以后再加：只往这张映射和 FUTURE_SUBJECTS 里加，不改表、不改接口。）
+GRADE_SUBJECTS = {"初三": ["数学", "语文", "英语", "科学"],
+                  "小学四年级": ["数学", "语文", "英语", "科学"]}
+ACTIVE_SUBJECTS = ["数学", "语文", "英语", "科学"]
+FUTURE_SUBJECTS = ["物理", "化学", "生物", "历史", "地理"]
+
+
+def subjects_for_grade(grade):
+    return list(GRADE_SUBJECTS.get(grade, ACTIVE_SUBJECTS))
 
 app = FastAPI(title="错题整理系统")
 app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
@@ -102,6 +112,23 @@ CREATE TABLE IF NOT EXISTS attachments (
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL
 );
+-- 登录（2026-12-02 Tristan 定：第一个注册的是管理员）。
+-- 密码只存 PBKDF2 哈希（标准库，不引新依赖），不存明文；
+-- 登录态用服务端 sessions 表 + HttpOnly Cookie（可吊销），不用 JWT。
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user'
+    CHECK (role IN ('admin','user')),
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
 CREATE INDEX IF NOT EXISTS idx_q_profile ON questions(profile_id, subject, next_review_date);
 CREATE INDEX IF NOT EXISTS idx_r_profile ON reviews(profile_id, review_date);
 CREATE INDEX IF NOT EXISTS idx_qa_q ON ai_qa(question_id, created_at);
@@ -136,6 +163,93 @@ def init_db():
 
 
 init_db()
+
+
+# ---------- 登录鉴权 ----------
+# 密码：PBKDF2-HMAC-SHA256，20 万次迭代，每人独立盐；只存哈希。
+# 会话：服务端 sessions 表 + HttpOnly Cookie（wq_session，7 天），登出即删行；
+# 用服务端会话而不用签名 Cookie，理由：可随时吊销（停用账号、登出立即失效），
+# 不用另管签名密钥轮换；已有 settings 密钥只管 LLM Key，不混用。
+SESSION_COOKIE = "wq_session"
+SESSION_DAYS = 7
+
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000)
+    return f"pbkdf2_sha256$200000${salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        _, iters, salt, h = stored.split("$")
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), int(iters))
+        return hmac.compare_digest(dk.hex(), h)
+    except Exception:
+        return False
+
+
+def _utcnow():
+    return datetime.now(timezone.utc)
+
+
+def create_session(c, user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    exp = (_utcnow() + timedelta(days=SESSION_DAYS)).isoformat()
+    c.execute("INSERT INTO sessions (token, user_id, expires_at) VALUES (?,?,?)",
+              (token, user_id, exp))
+    return token
+
+
+def _session_user(token: str | None):
+    """校验 Cookie 会话：过期或账号停用即无效。返回用户 dict 或 None。"""
+    if not token:
+        return None
+    with conn() as c:
+        row = c.execute(
+            """SELECT u.id, u.username, u.role, u.active, u.created_at FROM sessions s
+               JOIN users u ON u.id=s.user_id
+               WHERE s.token=? AND s.expires_at>? AND u.active=1""",
+            (token, _utcnow().isoformat())).fetchone()
+        return dict(row) if row else None
+
+
+def user_public(u) -> dict:
+    return {"id": u["id"], "username": u["username"], "role": u["role"],
+            "active": bool(u["active"]), "created_at": u.get("created_at", "")}
+
+
+def current_user(request: Request):
+    u = getattr(request.state, "user", None)
+    if not u:
+        raise HTTPException(401, "请先登录")
+    return u
+
+
+def require_admin(request: Request):
+    u = current_user(request)
+    if u["role"] != "admin":
+        raise HTTPException(403, "仅管理员可操作")
+    return u
+
+
+# 不用登录就能走的路径：健康检查、登录/注册、登录页、注册状态查询。
+PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/register",
+                "/api/auth/status", "/login"}
+
+
+@app.middleware("http")
+async def auth_middleware(request: Request, call_next):
+    path = request.url.path
+    if path in PUBLIC_PATHS:
+        return await call_next(request)
+    user = _session_user(request.cookies.get(SESSION_COOKIE))
+    if user is None:
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "请先登录"}, status_code=401)
+        return RedirectResponse("/login", status_code=302)
+    request.state.user = user
+    return await call_next(request)
 
 
 def row2dict(r):
@@ -176,10 +290,206 @@ def index():
     return (BASE / "static" / "index.html").read_text(encoding="utf-8")
 
 
+# ---------- 登录页（绿风格，与前台一致；未登录打开直接跳这里） ----------
+LOGIN_HTML = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>错题轻记 · 登录</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#344054;background:#F7F5EE;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.card{background:#fff;border:1px solid #E7E5D9;border-radius:12px;padding:28px 24px;width:340px;box-shadow:0 1px 2px rgba(20,83,45,.06)}
+h1{margin:0 0 4px;font-size:20px;color:#14532d}
+p{color:#667085;font-size:13px;margin:0 0 16px}
+label{font-size:12px;color:#667085}
+input{width:100%;padding:9px 10px;border:1px solid #D0D5DD;border-radius:8px;margin:4px 0 10px;font:inherit}
+button{width:100%;background:#15803d;color:#fff;border:0;border-radius:8px;padding:10px;cursor:pointer;font-size:15px;min-height:44px}
+button:hover{background:#166534}
+button.ghost{background:#F3F4F6;color:#344054;margin-top:8px}
+button:disabled{opacity:.45;cursor:default}
+.err{color:#B42318;min-height:20px;font-size:13px}
+.note{color:#98A2B3;font-size:12px;margin-top:12px}
+</style></head><body>
+<div class="card">
+  <h1>📗 错题轻记</h1>
+  <p>家长登录后才能用：孩子前台、错题库、系统设置都在登录后打开。</p>
+  <div class="err" id="err"></div>
+  <label>用户名</label><input id="u" autocomplete="username">
+  <label>密码</label><input id="p" type="password" autocomplete="current-password" onkeydown="if(event.key==='Enter')login()">
+  <button id="btn-login" onclick="login()">登录</button>
+  <div id="reg" style="display:none">
+    <p class="note">还没有账号？第一个注册的用户自动成为管理员。</p>
+    <button class="ghost" id="btn-reg" onclick="register()">注册管理员账号</button>
+  </div>
+  <p class="note">第一个管理员注册后，注册入口关闭；新账号由管理员在系统设置 → 用户管理里创建。</p>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+async function status(){ const r=await fetch('/api/auth/status'); const s=await r.json();
+  $('reg').style.display=s.registered?'none':'block'; }
+async function login(){ const b=$('btn-login'); b.disabled=true; $('err').textContent='';
+  try{ const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username:$('u').value.trim(),password:$('p').value})});
+    const t=await r.json(); if(!r.ok) throw new Error(t.detail||'登录失败');
+    location.href='/'; }catch(e){ $('err').textContent=e.message; }finally{ b.disabled=false; } }
+async function register(){ const b=$('btn-reg'); b.disabled=true; $('err').textContent='';
+  try{ const r=await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({username:$('u').value.trim(),password:$('p').value})});
+    const t=await r.json(); if(!r.ok) throw new Error(t.detail||'注册失败');
+    location.href='/'; }catch(e){ $('err').textContent=e.message; }finally{ b.disabled=false; } }
+status();
+</script></body></html>"""
+
+
+@app.get("/login", response_class=HTMLResponse)
+def login_page():
+    return LOGIN_HTML
+
+
+# ---------- 认证接口 ----------
+class AuthBody(BaseModel):
+    username: str
+    password: str
+
+
+def _check_credential(username: str, password: str):
+    username = (username or "").strip()
+    if not (2 <= len(username) <= 20) or any(ch.isspace() for ch in username):
+        raise HTTPException(400, "用户名 2-20 个字符，不能含空格")
+    if len(password or "") < 6:
+        raise HTTPException(400, "密码至少 6 位")
+    return username
+
+
+@app.get("/api/auth/status")
+def auth_status():
+    with conn() as c:
+        n = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    return {"registered": n > 0}
+
+
+@app.post("/api/auth/register")
+def register(body: AuthBody):
+    username = _check_credential(body.username, body.password)
+    with conn() as c:
+        n = c.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if n > 0:
+            raise HTTPException(403, "注册已关闭，请找管理员在系统设置里创建账号")
+        cur = c.execute("INSERT INTO users (username, password_hash, role) VALUES (?,?,?)",
+                        (username, hash_password(body.password), "admin"))
+        uid = cur.lastrowid
+        token = create_session(c, uid)
+        user = dict(c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone())
+    resp = JSONResponse(user_public(user))
+    resp.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax",
+                    max_age=SESSION_DAYS * 86400, path="/")
+    return resp
+
+
+@app.post("/api/auth/login")
+def login(body: AuthBody):
+    username = (body.username or "").strip()
+    with conn() as c:
+        row = c.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+        if not row or not verify_password(body.password, row["password_hash"]):
+            raise HTTPException(401, "用户名或密码不对")
+        if not row["active"]:
+            raise HTTPException(403, "账号已停用，请找管理员")
+        token = create_session(c, row["id"])
+        user = dict(row)
+    resp = JSONResponse(user_public(user))
+    resp.set_cookie(SESSION_COOKIE, token, httponly=True, samesite="lax",
+                    max_age=SESSION_DAYS * 86400, path="/")
+    return resp
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request):
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        with conn() as c:
+            c.execute("DELETE FROM sessions WHERE token=?", (token,))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(SESSION_COOKIE, path="/")
+    return resp
+
+
+@app.get("/api/auth/me")
+def me(request: Request):
+    return user_public(current_user(request))
+
+
+# ---------- 管理员管用户 ----------
+class AdminUserCreate(BaseModel):
+    username: str
+    password: str
+    role: str = "user"
+
+
+@app.get("/api/admin/users")
+def list_users(_admin=Depends(require_admin)):
+    with conn() as c:
+        return [user_public(dict(r)) for r in
+                c.execute("SELECT * FROM users ORDER BY id")]
+
+
+@app.post("/api/admin/users")
+def create_user(body: AdminUserCreate, _admin=Depends(require_admin)):
+    username = _check_credential(body.username, body.password)
+    if body.role not in ("admin", "user"):
+        raise HTTPException(400, "role 只能是 admin/user")
+    with conn() as c:
+        if c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+            raise HTTPException(400, "用户名已存在")
+        cur = c.execute("INSERT INTO users (username, password_hash, role) VALUES (?,?,?)",
+                        (username, hash_password(body.password), body.role))
+        user = dict(c.execute("SELECT * FROM users WHERE id=?", (cur.lastrowid,)).fetchone())
+    return user_public(user)
+
+
+class AdminUserUpdate(BaseModel):
+    password: str | None = None
+    role: str | None = None
+    active: bool | None = None
+
+
+@app.put("/api/admin/users/{uid}")
+def update_user(uid: int, body: AdminUserUpdate, admin=Depends(require_admin)):
+    if body.role is not None and body.role not in ("admin", "user"):
+        raise HTTPException(400, "role 只能是 admin/user")
+    if body.password is not None and len(body.password) < 6:
+        raise HTTPException(400, "密码至少 6 位")
+    # 不能把自己降级或停用，否则锁死在系统外
+    if uid == admin["id"] and (body.role == "user" or body.active is False):
+        raise HTTPException(400, "不能把自己降级或停用")
+    with conn() as c:
+        row = c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "用户不存在")
+        sets, args = [], []
+        if body.password is not None:
+            sets.append("password_hash=?"); args.append(hash_password(body.password))
+        if body.role is not None:
+            sets.append("role=?"); args.append(body.role)
+        if body.active is not None:
+            sets.append("active=?"); args.append(1 if body.active else 0)
+            if not body.active:
+                c.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+        if sets:
+            c.execute(f"UPDATE users SET {', '.join(sets)} WHERE id=?", (*args, uid))
+        return user_public(dict(c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()))
+
+
 @app.get("/api/subjects")
-def list_subjects():
-    """当前开放科目：只数学。以后加科只改 GRADE_SUBJECTS/ACTIVE_SUBJECTS。"""
-    return {"subjects": list(ACTIVE_SUBJECTS)}
+def list_subjects(profile: int | None = None):
+    """按档案年级返回该年级的四科；不传 profile 返回四科并集。
+    以后加科只改 GRADE_SUBJECTS。"""
+    if profile is None:
+        return {"subjects": list(ACTIVE_SUBJECTS)}
+    with conn() as c:
+        prof = get_profile(c, profile)
+        return {"profile": profile, "grade": prof["grade"],
+                "subjects": subjects_for_grade(prof["grade"])}
 
 
 @app.get("/api/stats")
@@ -213,6 +523,12 @@ def stats(profile: int = Query(...)):
         return {"profile": dict(prof), "total": total, "mastered": mastered,
                 "mastery_rate": round(mastered / total, 2) if total else 0,
                 "due": due, "streak": streak,
+                "by_subject": [{"subject": s,
+                                "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND subject=? AND recognition_status IN ('confirmed','mastered')", (profile, s)).fetchone()[0],
+                                "mastered": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND subject=? AND mastery_status='mastered'", (profile, s)).fetchone()[0],
+                                "due": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND subject=? AND recognition_status='confirmed' AND mastery_status='learning' AND next_review_date<=?", (profile, s, date.today().isoformat())).fetchone()[0]}
+                               for s in subjects_for_grade(prof["grade"])],
+                "subjects": subjects_for_grade(prof["grade"]),
                 "week": [{"date": k, "count": v} for k, v in week.items()],
                 "week_total": sum(week.values())}
 # ---------- settings（系统设置：Key 由家长在设置页自己填） ----------
@@ -230,12 +546,12 @@ class SettingsBody(BaseModel):
 
 
 @app.get("/api/settings")
-def get_settings():
+def get_settings(_admin=Depends(require_admin)):
     return settings.get_masked_settings()
 
 
 @app.put("/api/settings")
-def update_settings(body: SettingsBody):
+def update_settings(body: SettingsBody, _admin=Depends(require_admin)):
     data = body.model_dump(exclude_none=True)
     if data.get("llm_provider") not in (None, "glm", "deepseek"):
         raise HTTPException(400, "llm_provider 只能是 glm/deepseek")
@@ -255,7 +571,7 @@ class SettingsTestBody(BaseModel):
 
 
 @app.post("/api/settings/test")
-async def test_settings(body: SettingsTestBody | None = None):
+async def test_settings(body: SettingsTestBody | None = None, _admin=Depends(require_admin)):
     cfg = settings.get_llm_config()
     if body and body.llm_provider in ("glm", "deepseek"):
         cfg = settings.get_llm_config(body.llm_provider)
@@ -281,7 +597,7 @@ class ProfileUpdate(BaseModel):
 
 
 @app.put("/api/profiles/{pid}")
-def update_profile(pid: int, body: ProfileUpdate):
+def update_profile(pid: int, body: ProfileUpdate, _admin=Depends(require_admin)):
     with conn() as c:
         get_profile(c, pid)
         if body.name is not None:
@@ -308,8 +624,12 @@ def _compress_image(src: Path, dst: Path):
 @app.post("/api/questions/upload")
 async def upload_question(profile: int = Form(...), subject: str = Form("数学"),
                           file: UploadFile = File(...)):
-    # 先做数学：非数学科目一律归为数学（字段保留，以后加科放开此处即可）
-    subject = "数学" if subject not in ACTIVE_SUBJECTS else subject
+    # 科目校验：不在该年级四科里直接 400，不静默归为数学
+    with conn() as c:
+        prof = get_profile(c, profile)
+    allowed = subjects_for_grade(prof["grade"])
+    if subject not in allowed:
+        raise HTTPException(400, f"科目不在该年级范围：{subject}，可选 {','.join(allowed)}")
     if file.content_type not in ("image/jpeg", "image/png", "image/jpg", "image/webp"):
         raise HTTPException(400, "只支持 JPG/PNG/WebP 图片")
     raw = await file.read()
@@ -340,6 +660,10 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     # 3) 再写库（识别失败/低置信/模型要求复核的题进待审校队列）
     needs_review = 1 if (status == "failed" or fields.get("needs_review")
                          or fields.get("confidence") == "low") else 0
+    # LLM 返回的科目以用户选的为准：不在该年级范围时回落到提交的科目
+    llm_subject = fields.get("subject") or subject
+    if llm_subject not in allowed:
+        llm_subject = subject
     with conn() as c:
         cur = c.execute(
             """INSERT INTO questions (profile_id, subject, question_type, question_text,
@@ -347,7 +671,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
                  knowledge_points, solution_steps, original_image, recognition_status,
                  confidence, needs_review, ai_raw_json)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (profile, fields.get("subject") or subject, fields.get("question_type") or "",
+            (profile, llm_subject, fields.get("question_type") or "",
              fields.get("question_text") or "", fields.get("student_answer") or "",
              fields.get("correct_answer") or "", fields.get("observed_error") or "",
              fields.get("error_reason") or "",
@@ -378,6 +702,9 @@ def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...)):
         raise HTTPException(400, "题目、正确答案必须确认后才能进复习计划")
     with conn() as c:
         q = get_question(c, qid, profile)
+        prof = get_profile(c, profile)
+        if body.subject is not None and body.subject not in subjects_for_grade(prof["grade"]):
+            raise HTTPException(400, f"科目不在该年级范围：{body.subject}")
         if q["recognition_status"] == "mastered":
             raise HTTPException(400, "已掌握的题不用再确认")
         c.execute(
@@ -502,9 +829,13 @@ class QuestionUpdate(BaseModel):
 
 
 @app.put("/api/questions/{qid}")
-def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...)):
+def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _admin=Depends(require_admin)):
     with conn() as c:
         q = get_question(c, qid, profile)
+        if body.subject is not None:
+            prof = get_profile(c, profile)
+            if body.subject not in subjects_for_grade(prof["grade"]):
+                raise HTTPException(400, f"科目不在该年级范围：{body.subject}")
         sets, args = [], []
         for f in ("subject", "question_text", "student_answer", "correct_answer",
                   "observed_error", "error_reason", "difficulty", "next_review_date",
@@ -526,7 +857,7 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...)):
 
 
 @app.delete("/api/questions/{qid}")
-def delete_question(qid: int, profile: int = Query(...)):
+def delete_question(qid: int, profile: int = Query(...), _admin=Depends(require_admin)):
     with conn() as c:
         get_question(c, qid, profile)
         c.execute("DELETE FROM questions WHERE id=?", (qid,))
@@ -603,7 +934,7 @@ def _review_reason(q):
 
 
 @app.get("/api/admin/review-queue")
-def review_queue(profile: int | None = None):
+def review_queue(profile: int | None = None, _admin=Depends(require_admin)):
     """待审校队列：needs_review / 识别失败 / AI 推测错因的草稿题。
     低置信度在上传时已置 needs_review=1，不再单列 confidence 条件，
     否则家长手动确认过的题永远出不了队列。
@@ -642,7 +973,7 @@ class AdminReviewBody(BaseModel):
 
 
 @app.post("/api/admin/review/{qid}")
-def admin_review(qid: int, body: AdminReviewBody):
+def admin_review(qid: int, body: AdminReviewBody, _admin=Depends(require_admin)):
     if body.action not in ("approve", "fix"):
         raise HTTPException(400, "action 只能是 approve/fix")
     with conn() as c:
@@ -746,7 +1077,7 @@ async def ask_question(qid: int, body: AskBody):
         answer = await llm_mod.question_answer(
             q["question_text"], steps, body.question,
             qa_history=[(r["question_text"], r["answer_text"]) for r in hist],
-            config=settings.get_llm_config())
+            config=settings.get_llm_config(), subject=q["subject"])
         status = "success"
     except Exception as e:
         answer = f"AI 暂不可用：{e}，可重试或请家长帮忙"

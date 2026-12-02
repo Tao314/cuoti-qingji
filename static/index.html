@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>错题本 · 数学</title>
+<title>错题本</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
@@ -68,10 +68,13 @@ img.qimg{max-width:100%;border-radius:8px;border:1px solid #E7E5D9}
 }
 </style></head><body>
 <aside>
-  <h1>📗 学霸错题本 · 数学</h1>
+  <h1>📗 学霸错题本</h1>
   <nav>
     <a class="on" data-page="home" onclick="show('home')">首页</a>
-    <a data-page="math" onclick="show('math')">数学</a>
+    <a data-page="math" data-subject="数学" onclick="showSubject('数学')">数学</a>
+    <a data-page="chinese" data-subject="语文" onclick="showSubject('语文')">语文</a>
+    <a data-page="english" data-subject="英语" onclick="showSubject('英语')">英语</a>
+    <a data-page="science" data-subject="科学" onclick="showSubject('科学')">科学</a>
     <div class="sub">工具</div>
     <a data-page="review" onclick="show('review')">错题重练</a>
     <a data-page="analysis" onclick="show('analysis')">错题分析</a>
@@ -83,11 +86,15 @@ img.qimg{max-width:100%;border-radius:8px;border:1px solid #E7E5D9}
   </nav>
   <div style="margin-top:16px"><label style="color:#bbf7d0">孩子档案</label>
   <select id="profile" onchange="loadAll()"></select></div>
+  <div style="margin-top:16px"><label style="color:#bbf7d0">当前用户</label>
+  <div style="display:flex;gap:6px;align-items:center;margin-top:4px"><span id="me-name" style="font-size:13px">–</span>
+  <button style="min-height:32px;padding:4px 10px;background:#052e16;color:#dcfce7" onclick="logout()">登出</button></div></div>
 </aside>
 <main>
   <div class="topbar">
     <h2 id="page-title">首页总览</h2>
-    <div>
+    <div style="display:flex;gap:8px;align-items:center">
+      <select id="up-subject" style="width:auto;margin:0" title="拍照科目"><option>数学</option><option>语文</option><option>英语</option><option>科学</option></select>
       <input type="file" id="photo" accept="image/*" capture="environment" style="display:none" onchange="upload()">
       <button class="add" id="btn-add" onclick="document.getElementById('photo').click()">＋ 添加错题</button>
     </div>
@@ -105,19 +112,14 @@ img.qimg{max-width:100%;border-radius:8px;border:1px solid #E7E5D9}
     <div class="grid2">
       <div class="card"><h3>整体复习进度</h3><div class="ring" id="ring"></div>
         <p class="muted" id="ring-note"></p></div>
-      <div class="card"><h3>数学统计</h3>
-        <div class="kv"><span>数学错题</span><b id="ms-total">–</b></div>
-        <div class="kv"><span>今日待复习</span><b id="ms-due">–</b></div>
-        <div class="kv"><span>今日已排分钟</span><b id="ms-min">–</b></div>
-        <div class="kv"><span>薄弱知识点第 1 名</span><b id="ms-weak">–</b></div>
-      </div>
+      <div class="card"><h3>各科统计</h3><div id="subject-cards"><p class="muted">加载中…</p></div></div>
     </div>
     <div class="card"><h3>本周小结</h3><div id="weekly"><p class="muted">加载中…</p></div></div>
     <div class="card"><h3>待复习错题</h3><div id="home-due"></div></div>
   </section>
 
   <!-- 数学学科页 -->
-  <section id="sec-math" style="display:none">
+  <section id="sec-subject" style="display:none">
     <div class="grid4">
       <div class="card stat"><b id="m-total">–</b><span>该科错题</span></div>
       <div class="card stat"><b id="m-due">–</b><span>待复习</span></div>
@@ -126,16 +128,10 @@ img.qimg{max-width:100%;border-radius:8px;border:1px solid #E7E5D9}
     </div>
     <div class="card"><h3>今日复习提醒</h3><p id="m-remind" class="muted"></p></div>
     <div class="grid2">
-      <div class="card"><h3>知识角 · 公式</h3>
-        <div class="formula">分配律：$a(b+c)=ab+ac$</div>
-        <div class="formula">平方差：$a^2-b^2=(a+b)(a-b)$</div>
-        <div class="formula">完全平方：$(a+b)^2=a^2+2ab+b^2$</div>
-        <div class="formula">一元二次方程求根：$x=\frac{-b\pm\sqrt{b^2-4ac}}{2a}$</div>
-        <div class="formula">勾股定理：$a^2+b^2=c^2$</div>
-      </div>
+      <div class="card"><h3 id="kc-title">知识角</h3><div id="knowledge-corner"></div></div>
       <div class="card"><h3>解题步骤卡</h3><div id="steps-card"><p class="muted">点下面任意一道题的“看步骤”，步骤会显示在这里。</p></div></div>
     </div>
-    <div class="card"><h3>错题列表（家长可改）</h3><div id="math-list"></div></div>
+    <div class="card"><h3>错题列表（家长可改）</h3><div id="subject-list"></div></div>
     <div class="card" id="edit-card" style="display:none"><h3>编辑错题</h3>
       <label>题目</label><textarea id="e-q" rows="2"></textarea>
       <label>孩子错解</label><textarea id="e-s" rows="2"></textarea>
@@ -212,27 +208,66 @@ img.qimg{max-width:100%;border-radius:8px;border:1px solid #E7E5D9}
       <div class="kv"><span>GLM Key</span><b id="s-glm-masked">–</b></div>
       <div class="kv"><span>DeepSeek Key</span><b id="s-ds-masked">–</b></div>
     </div>
+    <div class="card" id="users-card" style="display:none"><h3>用户管理（仅管理员）</h3>
+      <p class="muted">第一个注册的是管理员；注册入口已关闭，新账号由管理员在这里创建。普通用户只能查看和复习，改字段、删题、系统设置只管理员能做。</p>
+      <div id="users-list"></div>
+      <label>新用户名</label><input id="u-name">
+      <label>新密码（至少 6 位）</label><input id="u-pass" type="password">
+      <label>角色</label><select id="u-role"><option value="user">普通用户</option><option value="admin">管理员</option></select>
+      <button id="btn-add-user" onclick="addUser()">创建用户</button>
+    </div>
   </section>
 </main>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let pid=1, profiles=[], roundQs=[], roundIdx=0, editId=null;
+let pid=1, profiles=[], roundQs=[], roundIdx=0, editId=null, curSubject='数学', upSubject='数学';
+const SUBJECTS=['数学','语文','英语','科学'];
+const KNOWLEDGE={
+ '数学':['分配律：$a(b+c)=ab+ac$','平方差：$a^2-b^2=(a+b)(a-b)$','完全平方：$(a+b)^2=a^2+2ab+b^2$','一元二次方程求根：$x=\\frac{-b\\pm\\sqrt{b^2-4ac}}{2a}$','勾股定理：$a^2+b^2=c^2$'],
+ '语文':['易错字：己/已/巳、躁/燥、辩/辨/辫','古诗默写：先背诵再默写，通假字别写错','病句：成分残缺、搭配不当、语序颠倒','阅读：先读问题再读文章，答案回原文找依据','作文：审题立意在先，错别字和标点扣分最亏'],
+ '英语':['一般现在时：主语三单动词加 s/es','一般过去时：动词过去式（规则 +ed，不规则要背）','现在进行时：be + 动词-ing','易混词：there/their、its/it\'s、your/you\'re','比较级：短词加 -er/more，长词用 more'],
+ '科学':['速度：$v=\\frac{s}{t}$','密度：$\\rho=\\frac{m}{V}$','单位换算：1 km = 1000 m，1 kg = 1000 g','实验：先写假设，再做对照实验，最后得结论','观察记录：现象写清楚，数据带单位']};
 function tex(el){ if(window.renderMathInElement){ try{ renderMathInElement(el,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}]}); }catch(e){} } }
 function mathHtml(t){ return esc(t); } // KaTeX 由 tex() 对容器统一渲染
-async function api(p,o){const r=await fetch(p,o);const t=await r.json().catch(()=>({}));if(!r.ok)throw new Error(t.detail||t.message||('HTTP '+r.status));return t}
+async function api(p,o){const r=await fetch(p,o);if(r.status===401){location.href='/login';throw new Error('请先登录');}const t=await r.json().catch(()=>({}));if(!r.ok)throw new Error(t.detail||t.message||('HTTP '+r.status));return t}
 async function withBtn(btn,fn){ if(btn.disabled) return; btn.disabled=true; try{ await fn(); }catch(e){ alert(e.message); } finally{ btn.disabled=false; } }
-const TITLES={home:'首页总览',math:'数学',review:'错题重练',analysis:'错题分析',variant:'举一反三',plan:'学习计划',reviewq:'待审校',settings:'系统设置'};
-function show(s){ for(const x of Object.keys(TITLES)) $('sec-'+x).style.display=x===s?'block':'none';
+const TITLES={home:'首页总览',math:'数学',chinese:'语文',english:'英语',science:'科学',review:'错题重练',analysis:'错题分析',variant:'举一反三',plan:'学习计划',reviewq:'待审校',settings:'系统设置'};
+const SUBJ_PAGE={数学:'math',语文:'chinese',英语:'english',科学:'science'};
+function showSubject(sub){ curSubject=sub;
+  for(const x of Object.keys(TITLES)) $('sec-'+x).style.display='none';
+  $('sec-subject').style.display='block'; $('page-title').textContent=sub;
+  document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
+  loadSubject(sub); window.scrollTo(0,0); }
+function show(s){ if(s==='math'||s==='chinese'||s==='english'||s==='science'){ showSubject(TITLES[s]); return; }
+  for(const x of Object.keys(TITLES)) $('sec-'+x).style.display=x===s?'block':'none';
+  $('sec-subject').style.display='none';
   $('page-title').textContent=TITLES[s];
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.page===s));
-  if(s==='home')loadHome(); if(s==='math')loadMath(); if(s==='review')loadReview();
+  if(s==='home')loadHome(); if(s==='review')loadReview();
   if(s==='analysis')loadAnalysis(); if(s==='variant')loadVariant(); if(s==='plan')loadPlan();
   if(s==='reviewq')loadReviewQueue();
   if(s==='settings')loadSettings(); window.scrollTo(0,0); }
+async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
+  $('me-name').textContent=me.username+'（'+(me.role==='admin'?'管理员':'普通用户')+'）';
+  if(me.role==='admin'){ $('users-card').style.display='block'; loadUsers(); } }
+async function logout(){ await api('/api/auth/logout',{method:'POST'}); location.href='/login'; }
+async function loadUsers(){ const us=await api('/api/admin/users');
+  $('users-list').innerHTML=us.map(u=>`<div class="kv"><span>${esc(u.username)} · ${u.role==='admin'?'管理员':'普通用户'} · ${u.active?'启用':'已停用'}</span>
+  <span><input id="pw-${u.id}" type="password" placeholder="新密码" style="width:110px;margin:0 4px;padding:4px 6px">
+  <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="setUserPass(${u.id},this)">改密码</button>
+  <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="toggleUser(${u.id},${u.active?0:1},this)">${u.active?'停用':'启用'}</button></span></div>`).join(''); }
+async function addUser(){ const b={username:$('u-name').value.trim(),password:$('u-pass').value,role:$('u-role').value};
+  await withBtn($('btn-add-user'),async()=>{ await api('/api/admin/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+  $('u-name').value=''; $('u-pass').value=''; loadUsers(); }); }
+async function setUserPass(id,btn){ const v=$('pw-'+id).value; if(!v) return;
+  await withBtn(btn,async()=>{ await api(`/api/admin/users/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:v})}); alert('密码已改'); }); }
+async function toggleUser(id,active,btn){ await withBtn(btn,async()=>{ await api(`/api/admin/users/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!!active})}); loadUsers(); }); }
 async function loadProfiles(){ profiles=await api('/api/profiles');
   $('profile').innerHTML=profiles.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.grade)}）</option>`).join('');
-  pid=profiles[0].id; }
+  pid=profiles[0].id;
+  const subs=await api(`/api/subjects?profile=${pid}`);
+  $('up-subject').innerHTML=(subs.subjects||SUBJECTS).map(x=>`<option>${esc(x)}</option>`).join(''); }
 async function loadAll(){ pid=+$('profile').value; const p=profiles.find(x=>x.id===pid);
   $('p-limit').value=p.daily_limit; $('p-min').value=p.daily_minutes; loadHome(); }
 function ringHTML(rate){ const r=34,c=2*Math.PI*r,off=c*(1-rate);
@@ -242,8 +277,8 @@ async function loadHome(){ const s=await api(`/api/stats?profile=${pid}`);
   $('st-total').textContent=s.total; $('st-mastered').textContent=s.mastered;
   $('st-streak').textContent=s.streak; $('st-rate').textContent=Math.round(s.mastery_rate*100)+'%';
   $('ring').innerHTML=ringHTML(s.mastery_rate); $('ring-note').textContent=`今日待复习 ${s.due} 道，已排 ${t.minutes_used}/${t.minutes_budget} 分钟`;
-  $('ms-total').textContent=s.total; $('ms-due').textContent=s.due; $('ms-min').textContent=t.minutes_used+'/'+t.minutes_budget;
-  const w=await api(`/api/weak-points?profile=${pid}`); $('ms-weak').textContent=w[0]?w[0].knowledge_point:'—';
+  const w=await api(`/api/weak-points?profile=${pid}`);
+  $('subject-cards').innerHTML=(s.by_subject||[]).map(x=>`<div class="kv"><span>${esc(x.subject)} · ${x.total} 道 · 待复习 ${x.due} 道</span><b>${x.mastered} 已掌握</b></div>`).join('')||'<p class="muted">暂无错题。</p>';
   $('home-due').innerHTML=t.questions.map(q=>qCard(q,true)).join('')||'<p class="muted">今天没有到期题，休息一下吧。</p>';
   const wk=await api(`/api/weekly?profile=${pid}`);
   $('weekly').innerHTML=`<div class="kv"><span>本周新增错题</span><b>${wk.new_count} 道</b></div>
@@ -253,7 +288,7 @@ async function loadHome(){ const s=await api(`/api/stats?profile=${pid}`);
   <p class="muted">${wk.week_start} ~ ${wk.week_end} · 只读小结，15 分钟封顶不变。</p>`;
   tex($('sec-home')); }
 function qCard(q,home){ return `<div class="card"><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
-  <span class="muted">数学 · ${esc(q.question_type||'')} · 错 ${q.wrong_count} 次 · 下次 ${esc(q.next_review_date||'-')}</span><br>
+  <span class="muted">${esc(q.subject||'')} · ${esc(q.question_type||'')} · 错 ${q.wrong_count} 次 · 下次 ${esc(q.next_review_date||'-')}</span><br>
   ${(q.knowledge_points||[]).map(k=>`<span class="tag">${esc(k)}</span>`).join('')}
   <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
   <button onclick="showSteps(${q.id})">看解析</button>
@@ -265,33 +300,38 @@ function qCard(q,home){ return `<div class="card"><div class="qtext">${mathHtml(
 async function showSteps(id){ const q=await api(`/api/questions/${id}?profile=${pid}`);
   const el=$('steps-card'); if(el) el.innerHTML=`<div class="qtext">${mathHtml(q.question_text)}</div><ol class="steps">${(q.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol><p class="muted">正确答案：${mathHtml(q.correct_answer||'')}</p>`;
   const inline=$('steps-'+id); if(inline) inline.innerHTML=`<ol class="steps">${(q.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`;
-  tex(document.body); show('math'); }
-async function markMastered(id,btn){ await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mastery_status:'mastered'})}); loadHome(); loadMath(); }); }
+  tex(document.body); showSubject(q.subject||curSubject); }
+async function markMastered(id,btn){ await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mastery_status:'mastered'})}); loadHome(); loadSubject(curSubject); }); }
 async function delQ(id,btn){ if(!confirm('确定删除这道错题？'))return;
-  await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'DELETE'}); loadHome(); loadMath(); }); }
+  await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'DELETE'}); loadHome(); loadSubject(curSubject); }); }
 function askBox(id,btn){ const box=$('qa-'+id); if(!box) return;
   box.innerHTML=`<div class="qa"><input id="ask-in-${id}" placeholder="只问这道题…"><button onclick="ask(${id},this)">发送</button></div>`; const inp=$('ask-in-'+id); if(inp) inp.focus(); }
 async function ask(id,btn){ const inp=$('ask-in-'+id); const q=inp.value.trim(); if(!q) return;
   await withBtn(btn,async()=>{ const r=await api(`/api/questions/${id}/ask`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,question:q})});
   $('qa-'+id).innerHTML=`<div class="qa"><p>问：${esc(q)}</p><p>答：${esc(r.answer_text)}</p></div>`; tex($('qa-'+id)); }); }
-async function loadMath(){ const s=await api(`/api/stats?profile=${pid}`);
-  $('m-total').textContent=s.total; $('m-due').textContent=s.due; $('m-mastered').textContent=s.mastered; $('m-rate').textContent=Math.round(s.mastery_rate*100)+'%';
-  $('m-remind').textContent=s.due?`今天有 ${s.due} 道数学题待复习，15 分钟内做完最重要的一两道就行。`:'今天没有待复习的数学题。';
-  const qs=await api(`/api/questions?profile=${pid}&subject=数学`);
-  $('math-list').innerHTML=qs.map(q=>qCard(q)).join('')||'<p class="muted">暂无数学错题，点右上角“＋ 添加错题”拍照录入。</p>';
-  tex($('sec-math')); }
+async function loadSubject(sub){ curSubject=sub; const s=await api(`/api/stats?profile=${pid}`);
+  const bs=(s.by_subject||[]).find(x=>x.subject===sub)||{total:0,due:0,mastered:0};
+  const rate=bs.total?Math.round(bs.mastered/bs.total*100):0;
+  $('m-total').textContent=bs.total; $('m-due').textContent=bs.due; $('m-mastered').textContent=bs.mastered; $('m-rate').textContent=rate+'%';
+  $('m-remind').textContent=bs.due?`今天有 ${bs.due} 道${sub}题待复习，15 分钟内做完最重要的一两道就行。`:`今天没有待复习的${sub}题。`;
+  $('kc-title').textContent='知识角 · '+sub;
+  $('knowledge-corner').innerHTML=(KNOWLEDGE[sub]||[]).map(k=>`<div class="formula">${k}</div>`).join('');
+  const qs=await api(`/api/questions?profile=${pid}&subject=${encodeURIComponent(sub)}`);
+  $('subject-list').innerHTML=qs.map(q=>qCard(q)).join('')||`<p class="muted">暂无${sub}错题，点右上角“＋ 添加错题”拍照录入。</p>`;
+  tex($('sec-subject')); }
+async function loadMath(){ return loadSubject(curSubject); }
 function openEdit(id){ api(`/api/questions/${id}?profile=${pid}`).then(q=>{ editId=id;
   $('e-q').value=q.question_text||''; $('e-s').value=q.student_answer||''; $('e-a').value=q.correct_answer||'';
   $('e-o').value=q.observed_error||''; $('e-e').value=q.error_reason||''; $('e-k').value=(q.knowledge_points||[]).join('，');
   $('e-steps').value=(q.solution_steps||[]).join('\n'); $('e-next').value=q.next_review_date||'';
-  $('edit-card').style.display='block'; $('edit-card').scrollIntoView({behavior:'smooth'}); show('math'); }); }
+  $('edit-card').style.display='block'; $('edit-card').scrollIntoView({behavior:'smooth'}); showSubject(q.subject||curSubject); }); }
 async function saveEdit(){ const b={question_text:$('e-q').value,student_answer:$('e-s').value,correct_answer:$('e-a').value,
   observed_error:$('e-o').value,error_reason:$('e-e').value,
   knowledge_points:$('e-k').value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),
   solution_steps:$('e-steps').value.split('\n').map(s=>s.trim()).filter(Boolean),
   next_review_date:$('e-next').value||undefined};
   await withBtn($('btn-save-edit'),async()=>{ await api(`/api/questions/${editId}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-  $('edit-card').style.display='none'; loadMath(); }); }
+  $('edit-card').style.display='none'; loadSubject(curSubject); }); }
 async function loadReview(){ const t=await api(`/api/today?profile=${pid}`);
   $('review-meta').textContent=`${t.date} · 已排 ${t.minutes_used}/${t.minutes_budget} 分钟 · 到期 ${t.total_due} 道`;
   const s=await api(`/api/stats?profile=${pid}`);
@@ -302,7 +342,7 @@ async function loadReview(){ const t=await api(`/api/today?profile=${pid}`);
 function startRound(){ api(`/api/today?profile=${pid}`).then(t=>{ roundQs=t.questions; roundIdx=0;
   if(!roundQs.length){ $('round').innerHTML='<p class="muted">今天没有到期题。</p>'; return; } renderRound(); }); }
 function renderRound(){ const q=roundQs[roundIdx]; if(!q){ $('round').innerHTML='<p>本轮完成！</p>'; loadReview(); return; }
-  $('round').innerHTML=`<div class="card"><div class="muted">第 ${roundIdx+1}/${roundQs.length} 题 · 数学</div>
+  $('round').innerHTML=`<div class="card"><div class="muted">第 ${roundIdx+1}/${roundQs.length} 题 · ${esc(q.subject||'')}</div>
   <div class="qtext">${mathHtml(q.question_text||'')}</div>
   <p class="muted">孩子错解：${mathHtml(q.student_answer||'（无）')}</p>
   <div id="round-steps"></div><div id="qa-${q.id}"></div>
@@ -320,10 +360,10 @@ async function roundReview(id,res,btn){ await withBtn(btn,async()=>{ await api('
 async function loadAnalysis(){ const w=await api(`/api/weak-points?profile=${pid}`);
   $('weak').innerHTML=w.map((x,i)=>{ const pct=Math.min(100,x.score*20);
   return `<div class="kv"><span>${i+1}. ${esc(x.knowledge_point)}</span><span>${x.score}</span></div><div class="bar"><i style="width:${pct}%"></i></div>`; }).join('')||'<p class="muted">暂无数据。</p>';
-  const qs=await api(`/api/questions?profile=${pid}&subject=数学`);
+  const qs=await api(`/api/questions?profile=${pid}`);
   const rep=qs.filter(q=>q.wrong_count>=2);
   $('repeat').innerHTML=rep.map(q=>qCard(q)).join('')||'<p class="muted">暂无反复错的题。</p>'; tex($('sec-analysis')); }
-async function loadVariant(){ const qs=await api(`/api/questions?profile=${pid}&subject=数学`);
+async function loadVariant(){ const qs=await api(`/api/questions?profile=${pid}`);
   const rep=qs.filter(q=>q.wrong_count>=2 && !q.is_variant);
   const vars=qs.filter(q=>q.is_variant);
   $('variant-list').innerHTML=(rep.map(q=>`<div class="card"><div class="qtext">${mathHtml(q.question_text||'')}</div>
@@ -342,7 +382,7 @@ async function loadReviewQueue(){ const qs=await api(`/api/admin/review-queue?pr
 async function approveReview(id,btn){ await withBtn(btn,async()=>{ await api(`/api/admin/review/${id}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,action:'approve',note:'家长/后台通过'})}); loadReviewQueue(); loadHome(); }); }
 async function loadPlan(){ const p=profiles.find(x=>x.id===pid);
   $('p-limit').value=p.daily_limit; $('p-min').value=p.daily_minutes;
-  const qs=await api(`/api/questions?profile=${pid}&subject=数学`);
+  const qs=await api(`/api/questions?profile=${pid}`);
   const up=qs.filter(q=>q.next_review_date).sort((a,b)=>a.next_review_date.localeCompare(b.next_review_date)).slice(0,10);
   $('upcoming').innerHTML=up.map(q=>`<div class="kv"><span>${esc((q.question_text||'').slice(0,24))}</span><span>${esc(q.next_review_date)} · 第 ${q.interval_stage+1} 档</span></div>`).join('')||'<p class="muted">暂无安排。</p>'; }
 async function saveProfile(){ await withBtn($('btn-save-plan'),async()=>{ await api(`/api/profiles/${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({daily_limit:+$('p-limit').value,daily_minutes:+$('p-min').value})}); alert('已保存'); }); }
@@ -371,7 +411,7 @@ async function testSettings(){ await withBtn($('btn-test-settings'),async()=>{ c
   $('settings-status').textContent=r.ok?'✓ '+r.message:'✗ '+r.message; }); }
 async function upload(){ const f=$('photo').files[0]; if(!f) return;
   const btn=$('btn-add'); btn.disabled=true; $('draft').innerHTML='<div class="card"><p>识别中…没填 Key 时会留草稿，手动填好再确认。</p></div>';
-  try{ const fd=new FormData(); fd.append('profile',pid); fd.append('subject','数学'); fd.append('file',f);
+  try{ const fd=new FormData(); fd.append('profile',pid); fd.append('subject',$('up-subject').value); fd.append('file',f);
   const q=await api('/api/questions/upload',{method:'POST',body:fd}); renderDraft(q); show('home'); }
   catch(e){ $('draft').innerHTML=`<p class="warn">${esc(e.message)}</p>`; } finally{ btn.disabled=false; $('photo').value=''; } }
 function renderDraft(q){ $('draft').innerHTML=`<div class="card"><h3>同一屏确认（${q.recognition_status==='failed'?'<span class="warn">AI 识别失败或未填 Key，请手动填</span>':'草稿，确认后才进复习'}）</h3>
@@ -387,10 +427,10 @@ function renderDraft(q){ $('draft').innerHTML=`<div class="card"><h3>同一屏�
   <span class="muted">题目、正确答案必填；不填 Key 也能手动保存。</span></div>`;
   $('draft').scrollIntoView({behavior:'smooth'}); tex($('draft')); }
 async function confirmDraft(id){ const b={question_text:$('d-q').value,student_answer:$('d-s').value,correct_answer:$('d-a').value,
-  subject:'数学',observed_error:$('d-o').value,error_reason:$('d-e').value,
+  subject:$('up-subject').value,observed_error:$('d-o').value,error_reason:$('d-e').value,
   knowledge_points:$('d-k').value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),
   solution_steps:$('d-steps').value.split('\n').map(s=>s.trim()).filter(Boolean)};
   await withBtn($('btn-confirm'),async()=>{ await api(`/api/questions/${id}/confirm?profile=${pid}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-  $('draft').innerHTML='<div class="card"><p>已保存，明天开始复习。</p></div>'; loadHome(); loadMath(); }); }
-loadProfiles().then(loadAll);
+  $('draft').innerHTML='<div class="card"><p>已保存，明天开始复习。</p></div>'; loadHome(); loadSubject(curSubject); }); }
+loadProfiles().then(()=>{loadAll();loadMe();});
 </script></body></html>

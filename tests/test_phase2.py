@@ -7,12 +7,16 @@ import pytest
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.dirname(__file__))
 os.environ.setdefault("WQ_DB", "/tmp/wq_test.db")
 
 from fastapi.testclient import TestClient  # noqa: E402
 import app as appmod  # noqa: E402
 
 client = TestClient(appmod.app)
+from auth_helper import ensure_login  # noqa: E402
+
+ensure_login(client)
 FAKE_KEY = "sk-test-fake-key-1234"
 
 
@@ -36,23 +40,30 @@ def _mk(profile=1):
     return r.json()
 
 
-def test_subjects_math_only_and_upload_coerces_to_math():
-    assert client.get("/api/subjects").json() == {"subjects": ["数学"]}
-    # 传语文也应被归为数学（先做数学）
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
-    assert r.status_code == 200
-    assert r.json()["subject"] == "数学"
+def test_subjects_four_per_profile_and_upload_rejects_illegal():
+    four = ["数学", "语文", "英语", "科学"]
+    assert client.get("/api/subjects").json() == {"subjects": four}
+    for pid in (1, 2):
+        assert client.get(f"/api/subjects?profile={pid}").json()["subjects"] == four
+    # 非法科目（以后加的物理/历史）直接 400，不静默归为数学
+    for bad in ("物理", "历史"):
+        r = client.post("/api/questions/upload", data={"profile": 1, "subject": bad},
+                        files={"file": ("t.jpg", _img(), "image/jpeg")})
+        assert r.status_code == 400, r.text
+        assert "不在该年级范围" in r.text
 
 
-def test_homepage_math_only_green_style_and_settings_entry():
+def test_homepage_four_subjects_green_style_and_settings_entry():
     r = client.get("/")
     assert r.status_code == 200
     html = r.text
-    assert "数学" in html and "系统设置" in html and "＋ 添加错题" in html
+    assert "系统设置" in html and "＋ 添加错题" in html
     assert "katex" in html.lower()
-    # 前台不出现其他科入口
-    for other in ("语文", "英语", "物理", "化学", "生物", "历史", "地理"):
+    # 四科入口都在，拍照科目选择器四科可选
+    for s in ("数学", "语文", "英语", "科学"):
+        assert s in html
+    # 以后再加的科现在还没有入口
+    for other in ("物理", "化学", "生物", "历史", "地理"):
         assert other not in html
 
 
@@ -77,11 +88,13 @@ def test_settings_test_without_key_reports_not_configured_no_network():
     assert FAKE_KEY not in str(body)
 
 
-def test_stats_endpoint_math_only():
+def test_stats_endpoint_by_subject():
     q = _mk(profile=1)
     s = client.get("/api/stats?profile=1").json()
     assert s["total"] >= 1 and "mastery_rate" in s and "streak" in s
     assert len(s["week"]) == 7 and "week_total" in s
+    assert [x["subject"] for x in s["by_subject"]] == ["数学", "语文", "英语", "科学"]
+    assert s["subjects"] == ["数学", "语文", "英语", "科学"]
 
 
 def test_no_key_manual_flow_still_works():

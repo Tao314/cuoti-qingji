@@ -7,6 +7,7 @@ import pytest
 from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.dirname(__file__))
 os.environ["WQ_DB"] = "/tmp/wq_test.db"
 if os.path.exists("/tmp/wq_test.db"):
     os.remove("/tmp/wq_test.db")
@@ -15,6 +16,9 @@ from fastapi.testclient import TestClient  # noqa: E402
 import app as appmod  # noqa: E402
 
 client = TestClient(appmod.app)
+from auth_helper import ensure_login  # noqa: E402
+
+ensure_login(client)
 
 
 def _img():

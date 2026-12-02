@@ -1,6 +1,6 @@
 # 错题轻记（cuoti-qingji）
 
-前台照“学霸错题本”绿风格：左侧深绿侧边栏，右侧浅底卡片；首页总览、数学学科页、错题重练三页，公式用 KaTeX 渲染。**先做数学**（2026-12-02 Tristan 定）：上传默认 subject=数学，前台只显示数学；subject 字段保留可扩展，以后加科只改 `GRADE_SUBJECTS`/`ACTIVE_SUBJECTS`，不改表。
+前台照“学霸错题本”绿风格：左侧深绿侧边栏，右侧浅底卡片；首页总览、四科学科页、错题重练，公式用 KaTeX 渲染。**四科：数学、语文、英语、科学**（2026-12-02 Tristan 改主意，原先只数学）：初三和四年级都是这四科，物理/化学/生物/历史/地理以后再加；科目只改 `GRADE_SUBJECTS`/`ACTIVE_SUBJECTS` 映射，不改表。拍照提示词按科目分：数学 LaTeX 公式、语文错别字/古诗文、英语拼写/时态、科学实验/单位。
 
 ## 版本
 
@@ -8,6 +8,7 @@
 - 新增：拍照录入错题，AI 整理成文本
 - 新增：每天 15 分钟复习，按 1、2、4、7、15、30 天排期
 - 新增：每道题可问这道题，变式题和每周小结
+- 新增：登录界面，第一个注册的是管理员
 
 版本号同步：`APP_VERSION`（app.py）/ README 本节 / `/api/health` 的 `version` 字段。
 
@@ -21,6 +22,23 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
 无真 Key 也能跑：LLM 失败时上传保留草稿（status=failed），同一屏手动填后确认。
+
+## 登录（2026-12-02 Tristan 定：第一个注册的是管理员）
+
+首次打开直接跳登录页（`/login`）。还没有账号时登录页显示注册入口，
+第一个注册的用户自动成为管理员；注册后入口关闭，新账号由管理员在
+系统设置 → 用户管理里创建。孩子没有单独账号：用家长登录后的前台，
+档案仍是初三/四年级切换。
+
+- 密码只存 PBKDF2 哈希（标准库，不引新依赖），不存明文。
+- 登录态是服务端 sessions 表 + HttpOnly Cookie（7 天），登出即删会话；
+  账号停用即吊销全部会话。不用 JWT。
+- 未登录调接口一律 401，前台自动跳登录页；`/api/health` 不用登录。
+- 权限：管理员全权限；普通用户只能查看和复习（上传/确认/问答/变式
+  可以做日常录入），改字段、删题、改档案上限、系统设置、审校队列、
+  用户管理只管理员。
+- 老库兼容：无 users 表的旧库启动时自动建表，旧错题/档案不动，
+  首次打开提示注册管理员。
 
 ## 系统设置（Key 的填法，2026-12-02 Tristan 定）
 
@@ -50,10 +68,12 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 
 ## 接口
 
-- `GET /api/profiles` / `PUT /api/profiles/{id}`
+- `GET /api/auth/status`（是否已有账号，公开）/ `POST /api/auth/register`（仅首个注册开放）/ `POST /api/auth/login` / `POST /api/auth/logout` / `GET /api/auth/me`
+- `GET /api/admin/users` / `POST /api/admin/users` / `PUT /api/admin/users/{id}`（管理员管用户：建账号、改密码、停用、改角色；不能把自己降级或停用）
+- `GET /api/profiles` / `PUT /api/profiles/{id}`（改档案上限只管理员）
 - `GET /api/settings`（只返回掩码）/ `PUT /api/settings` / `POST /api/settings/test`（只返回通/不通，不回显 Key）
-- `GET /api/subjects`（当前只返回 ["数学"]）/ `GET /api/stats?profile=`（总数/已掌握/掌握率/连续天数/本周复习）
-- `POST /api/questions/upload`（form: profile, subject, file；只产 draft/failed，科目强制为数学）
+- `GET /api/subjects?profile=`（按档案年级返回四科）/ `GET /api/stats?profile=`（总数/已掌握/掌握率/连续天数/本周复习/按科分组 by_subject）
+- `POST /api/questions/upload`（form: profile, subject, file；只产 draft/failed，非法科目返回 400，不静默归为数学）
 - `POST /api/questions/{id}/confirm?profile=`（题目+正确答案必填）
 - `GET /api/today?profile=`（15 分钟硬停，按 simple 1 / normal 2 / hard 3 分钟权重）
 - `POST /api/reviews`（idempotency_key 防重复）
@@ -79,7 +99,8 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 
 ## 数据
 
-6 张表：profiles / questions / reviews / ai_qa / attachments / admin_reviews。
+6 张表：profiles / questions / reviews / ai_qa / attachments / admin_reviews
++ users / sessions（登录）。
 SQLite WAL + `busy_timeout=5000` + 外键；图片存 `uploads/<profile>/`，库只存相对路径；
 备份要库 + 图片 + `settings_secret.key` 一起（见 `docs/release.md`）。种子档案：初三孩子（限 5 道）、四年级孩子（限 3 道）。
 

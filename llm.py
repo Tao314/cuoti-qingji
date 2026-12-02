@@ -41,16 +41,40 @@ VISION_SYSTEM_PROMPT = """你是一名严谨的中小学作业识别与错题整
 
 QA_SYSTEM_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。回答简短，控制在 200 字以内。"""
 
-VARIANT_SYSTEM_PROMPT = """你是一名严谨的中小学数学变式题出题助手。任务：把一道已经做错的数学题改编成一道新的变式题。
+VARIANT_SYSTEM_PROMPT = """你是一名严谨的中小学变式题出题助手。任务：把一道已经做错的题改编成一道新的变式题。
 要求：只改数字或条件，题型和知识点不变，难度与原题相当，适合该年级常规课堂方法；
 变式题必须有唯一确定的正确答案，解题步骤每步逻辑正确，步骤最后一步要能推出正确答案；
 不得照抄原题（题目文本必须与原题不同），不得编造超纲方法，不得留 [?] 占位。
-输出格式：只输出合法 JSON，不输出 Markdown 代码块和额外解释。字段：question_text（变式题目文本，公式用 LaTeX）、correct_answer（正确答案）、solution_steps（正确解题步骤数组）、difficulty（simple/normal/hard 三档之一）。"""
+输出格式：只输出合法 JSON，不输出 Markdown 代码块和额外解释。字段：question_text（变式题目文本，数学公式用 LaTeX）、correct_answer（正确答案）、solution_steps（正确解题步骤数组）、difficulty（simple/normal/hard 三档之一）。"""
 
-VARIANT_VERIFY_PROMPT = """你是一名严谨的中小学数学阅卷助手。任务：检查一道变式题的答案与步骤是否自洽。
+VARIANT_VERIFY_PROMPT = """你是一名严谨的中小学阅卷助手。任务：检查一道变式题的答案与步骤是否自洽。
 只输出合法 JSON：{"consistent": true/false, "reason": "一句话原因"}。
 consistent 为 true 当且仅当：按给出的解题步骤能推导出正确答案，且步骤本身每步都正确；
 题目有歧义、答案不唯一、步骤推不出答案、步骤有错时 consistent 为 false。"""
+
+# 科目专属识别要求：JSON 字段不变，只按科目调提示词细节和知识点归属
+SUBJECT_VISION_NOTES = {
+    "数学": "数学专属：公式用 LaTeX 表示（如 x^2+3x+2、\\frac{1}{2}、\\sqrt{5}、\\geq）；几何题识别已知条件、图形标注和问题；知识点归到代数/几何/函数等具体点，不要只写“数学”。",
+    "语文": "语文专属：注意古诗文默写、阅读理解、作文中的错别字、标点和病句；字形相近的字不要猜，认不准就标 [?]；知识点归到字词/古诗文/阅读/写作等具体点。",
+    "英语": "英语专属：注意单词拼写、语法、时态、介词搭配；大小写和标点按原文保留；知识点归到词汇/语法/时态/阅读等具体点。",
+    "科学": "科学专属：注意实验步骤、实验现象、概念定义和单位（米/秒、克、摄氏度等），单位错了要单独指出；知识点归到实验/概念/单位换算等具体点。",
+}
+
+# 以后加科（物理/化学/生物/历史/地理）时只往这里加一条，不改字段
+FUTURE_SUBJECT_NOTES = {}
+
+
+def subject_vision_note(subject):
+    return SUBJECT_VISION_NOTES.get(subject or "", "")
+
+
+def variant_system_prompt(subject=""):
+    base = VARIANT_SYSTEM_PROMPT
+    notes = {"数学": "数学变式：公式用 LaTeX，改数字或条件，题型和知识点不变。",
+             "语文": "语文变式：改写句子、词语或情境，考查的知识点（字词/古诗文/阅读/写作）不变，不出超纲的生僻字词。",
+             "英语": "英语变式：换单词、时态或句式，考查的知识点（词汇/语法/时态）不变，句子必须语法正确。",
+             "科学": "科学变式：换实验数据或条件，考查的概念和单位不变，实验结论必须唯一确定。"}
+    return base + ("\n" + notes[subject] if subject in notes else "")
 
 
 class LLMUnavailable(Exception):
@@ -127,9 +151,13 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     if grade:
         user_text += f"孩子年级：{grade}。"
     if subject_hint:
-        user_text += f"科目提示：{subject_hint}。"
+        user_text += f"科目提示：{subject_hint}，subject 字段就填这个科目。"
+    system_prompt = VISION_SYSTEM_PROMPT
+    note = subject_vision_note(subject_hint)
+    if note:
+        system_prompt += "\n" + note
     messages = [
-        {"role": "system", "content": VISION_SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt},
         {"role": "user", "content": [
             {"type": "text", "text": user_text},
             {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
@@ -148,14 +176,14 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
 
 
 async def question_answer(question_text, correct_steps, student_question,
-                          qa_history=None, provider=None, config=None):
+                          qa_history=None, provider=None, config=None, subject=""):
     """问这道题：只传当前题 + 正确步骤 + 该题最近问答。返回回答文本。"""
     provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
     if config:
         base_url, api_key, text_model = config["base_url"], config["api_key"], config["text_model"]
     else:
         base_url, api_key, _, text_model = _provider_cfg(provider)
-    ctx = f"题目：{question_text}\n正确步骤：\n" + "\n".join(
+    ctx = (f"科目：{subject}\n" if subject else "") + f"题目：{question_text}\n正确步骤：\n" + "\n".join(
         f"{i+1}. {s}" for i, s in enumerate(correct_steps or []))
     if qa_history:
         ctx += "\n本题之前问答：\n" + "\n".join(
@@ -195,7 +223,7 @@ async def generate_variant(orig, grade="", config=None):
                f"{i+1}. {s}" for i, s in enumerate(orig.get("solution_steps") or [])))
     if grade:
         ctx += f"\n孩子年级：{grade}。"
-    messages = [{"role": "system", "content": VARIANT_SYSTEM_PROMPT},
+    messages = [{"role": "system", "content": variant_system_prompt(orig.get("subject") or "")},
                 {"role": "user", "content": ctx + "\n请出一道变式题，只输出 JSON。"}]
     raw = await _call(text_model, messages, base_url, api_key)
     data = _parse_json(raw)
