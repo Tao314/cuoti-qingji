@@ -800,12 +800,15 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     fields, status, ai_raw = {}, "failed", ""
     try:
         fields = await llm_mod.vision_extract(str(sub / name), grade=prof["grade"],
-                                              subject_hint=subject, config=cfg)
+                                              subject_hint=subject, config=cfg,
+                                              upload_mode=True)
         ai_raw = fields.pop("ai_raw_json", "")
         status = "draft"
     except Exception as e:  # LLM 失败：保留草稿 + 手动录入兜底
         msg = str(e)
-        if "限流 429" in msg:
+        if "超时" in msg:
+            warning = "识别超时，请点“重试识别”，不要重新拍（45 秒内没认完）"
+        elif "限流 429" in msg:
             warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
         else:
             warning = f"AI 识别失败：{msg}，请手动填写"
@@ -856,13 +859,16 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     cfg = settings.get_llm_config()
     try:
         fields = await llm_mod.vision_extract(str(path), grade=prof["grade"],
-                                              subject_hint=q["subject"], config=cfg)
+                                              subject_hint=q["subject"], config=cfg,
+                                              upload_mode=True)
         ai_raw = fields.pop("ai_raw_json", "")
         status = "draft"
         warnings = fields.get("recognition_warnings") or []
     except Exception as e:
         msg = str(e)
-        if "限流 429" in msg:
+        if "超时" in msg:
+            warnings = ["识别超时，请点“重试识别”，不要重新拍（45 秒内没认完）"]
+        elif "限流 429" in msg:
             warnings = [f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"]
         else:
             warnings = [f"AI 识别失败：{msg}，请手动填写"]

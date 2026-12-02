@@ -31,6 +31,15 @@ DS_TEXT_MODEL = os.environ.get("DEEPSEEK_TEXT_MODEL", "deepseek-chat")
 
 TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "40"))
 VISION_TIMEOUT = float(os.environ.get("LLM_VISION_TIMEOUT", "60"))  # 视觉看图更慢，单独放宽
+# 上传/重识视觉总预算（秒）：视觉调用整轮（所有模型+重试）加起来不超过 45 秒，
+# 留给 nginx 反代 60 秒超时 15 秒余量，免得前端等不到响应就报 HTTP 504。
+# 上传时兜底只试主模型 + 第一个备用（2 个），429 同一模型只重试 1 次、只等 5 秒
+# （retry-after 再大也只等 5 秒），不要 5/10/20 秒三连、不要四个模型全试一遍。
+UPLOAD_VISION_TIMEOUT = 45.0
+UPLOAD_VISION_MAX_MODELS = 2
+UPLOAD_RATE_LIMIT_MAX_RETRIES = 1
+UPLOAD_RATE_LIMIT_BACKOFF = [5.0]
+UPLOAD_RATE_LIMIT_MAX_DELAY = 5.0
 # 测试连接整轮封顶（秒）：文本 + 视觉兜底加起来不超过这个数，免得用户
 # 点了按钮干等一分钟还以为没反应。文本占一半预算，视觉拿剩下的。
 TEST_PING_TOTAL_TIMEOUT = 30.0
@@ -219,12 +228,14 @@ def _retry_after_seconds(headers) -> float | None:
 
 
 async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=True,
-              rate_limit_max_retries=None, other_max_retries=None):
+              rate_limit_max_retries=None, other_max_retries=None,
+              rate_limit_backoff=None, rate_limit_max_delay=None):
     """OpenAI 兼容 chat/completions。
     重试规则：400/401/403 不重试；超时/网络/服务端 5xx 重试 other_max_retries 次
     （默认 MAX_RETRIES=1）；限流 429 单独重试 rate_limit_max_retries 次
     （默认 RATE_LIMIT_MAX_RETRIES=3）——有 retry-after 就按它等，没有就按
-    5/10/20 秒指数退避（等完再发，不连点刷）。
+    rate_limit_backoff 退避（默认 5/10/20 秒）；rate_limit_max_delay 给了就把
+    单次等待封顶（上传模式传 5 秒：retry-after 再大也只等 5 秒）。
     兜底链调用时传 rate_limit_max_retries=0、other_max_retries=0：同一模型
     429 不睡、不重试，立刻换下一个模型，避免同一模型刷 4 次拖满 60 秒预算。
     例外：400 且报错提到 response_format，说明该模型不支持 json_object，
@@ -233,6 +244,8 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
         rate_limit_max_retries = RATE_LIMIT_MAX_RETRIES
     if other_max_retries is None:
         other_max_retries = MAX_RETRIES
+    if rate_limit_backoff is None:
+        rate_limit_backoff = RATE_LIMIT_BACKOFF
     if not api_key:
         raise LLMUnavailable("未配置 API Key（请在系统设置里填 Key）")
     url = base_url.rstrip("/") + "/chat/completions"
@@ -272,7 +285,9 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
                                f"GLM 限流了，等一两分钟再点重试，不要连点")
             delay = _retry_after_seconds(r.headers)
             if delay is None:
-                delay = RATE_LIMIT_BACKOFF[min(rate_retries, len(RATE_LIMIT_BACKOFF) - 1)]
+                delay = rate_limit_backoff[min(rate_retries, len(rate_limit_backoff) - 1)]
+            if rate_limit_max_delay is not None:
+                delay = min(delay, rate_limit_max_delay)
             rate_retries += 1
             await asyncio.sleep(delay)
             continue
@@ -295,15 +310,24 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
         return content
 
 
-async def _vision_with_fallback(messages, config, total_timeout):
+async def _vision_with_fallback(messages, config, total_timeout, max_models=None,
+                              rate_limit_max_retries=0, rate_limit_backoff=None,
+                              rate_limit_max_delay=None):
     """视觉调用走兜底链：按 vision_fallback_chain 顺序试模型。
     只有 429 才换下一个模型（同一 Key、同一 base_url）；401/400/超时等
     不是模型配额问题，直接抛，不换模型白烧调用。
-    每个模型最多 1 次（429 不睡、不重试，立刻换模型）；总耗时不超过
-    total_timeout（每发超时取剩余预算，超时即停）。返回 (content, 用到的模型名)。
-    全部 429 时抛最后一次的错（已带 GLM 的 code/message，如 1302）。"""
+    max_models 给了只试前 N 个模型（上传模式传 2：主模型 + 第一个备用）；
+    不给则整条链都试（测试连接、默认视觉路径）。
+    每个模型最多 rate_limit_max_retries 次 429 重试（默认 0：429 不睡、不重试，
+    立刻换模型；上传模式传 1：同一模型只重试 1 次、只等 5 秒）。
+    总耗时不超过 total_timeout：每发都用 asyncio.wait_for 按剩余预算卡死，
+    超时即停、直接报超时，不让请求一直挂着等 nginx 先 504。返回
+    (content, 用到的模型名)。全部 429 时抛最后一次的错（已带 GLM 的
+    code/message，如 1302）。"""
     base_url, api_key = config["base_url"], config["api_key"]
     chain = vision_fallback_chain(config)
+    if max_models is not None:
+        chain = chain[:max_models]
     deadline = time.monotonic() + total_timeout
     last_err = None
     for model in chain:
@@ -311,9 +335,16 @@ async def _vision_with_fallback(messages, config, total_timeout):
         if remaining <= 1:
             break
         try:
-            content = await _call(model, messages, base_url, api_key,
-                                  timeout=remaining, json_mode=False,
-                                  rate_limit_max_retries=0, other_max_retries=0)
+            content = await asyncio.wait_for(
+                _call(model, messages, base_url, api_key,
+                      timeout=remaining, json_mode=False,
+                      rate_limit_max_retries=rate_limit_max_retries,
+                      other_max_retries=0,
+                      rate_limit_backoff=rate_limit_backoff,
+                      rate_limit_max_delay=rate_limit_max_delay),
+                timeout=remaining)
+        except (asyncio.TimeoutError, TimeoutError):
+            raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
         except LLMError as e:
             if "429" not in str(e):
                 raise
@@ -325,13 +356,17 @@ async def _vision_with_fallback(messages, config, total_timeout):
         return content, model
     if last_err is not None:
         raise LLMError(f"视觉模型全部限流（{len(chain)} 个都 429：{'、'.join(chain)}）：{last_err}")
-    raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请稍后再试")
+    raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
 
 
-async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None):
+async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None,
+                       upload_mode=False):
     """拍照 -> 结构化 JSON。返回 dict（字段见 VISION_FIELDS）。
     config：settings_store.get_llm_config() 的结果（仅内存），优先于环境变量。
-    视觉走兜底链（见 _vision_with_fallback），成功时 out 带 vision_model_used。"""
+    视觉走兜底链（见 _vision_with_fallback），成功时 out 带 vision_model_used。
+    upload_mode=True（上传/重识走 nginx 反代）：总预算 45 秒、最多试 2 个模型、
+    429 同一模型只重试 1 次等 5 秒，免得整轮拖到两三分钟、前端先等到 HTTP 504；
+    默认 False（测试连接等其他路径）：总预算 60 秒、整条兜底链、429 不重试同一模型。"""
     provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
     if config:
         base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
@@ -358,10 +393,19 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
         ]},
     ]
     # 视觉不发 response_format：很多视觉模型不支持 json_object（会 400），
-    # 靠提示词 + _parse_json 从返回文本里抠 JSON；总预算 60 秒，见兜底链。
+    # 靠提示词 + _parse_json 从返回文本里抠 JSON。
+    # upload_mode（上传/重识）：总预算 45 秒、最多 2 个模型、429 只重试 1 次等 5 秒；
+    # 默认：总预算 60 秒、整条兜底链、429 不重试同一模型。
     cfg = config or {"provider": provider, "base_url": base_url, "api_key": api_key,
                      "vision_model": vision_model}
-    raw, model_used = await _vision_with_fallback(messages, cfg, VISION_TIMEOUT)
+    if upload_mode:
+        raw, model_used = await _vision_with_fallback(
+            messages, cfg, UPLOAD_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
+            rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
+            rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
+            rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY)
+    else:
+        raw, model_used = await _vision_with_fallback(messages, cfg, VISION_TIMEOUT)
     data = _parse_json(raw)
     out = {k: data.get(k, "" if k in ("subject", "question_text", "question_type",
                                        "student_answer", "correct_answer",
