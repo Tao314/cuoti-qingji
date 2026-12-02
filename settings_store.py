@@ -20,7 +20,7 @@ SECRET_FILE = Path(os.environ.get("WQ_SECRET_FILE", BASE / "settings_secret.key"
 DEFAULTS = {
     "llm_provider": "glm",
     "glm_base_url": "https://open.bigmodel.cn/api/paas/v4",
-    "glm_vision_model": "glm-4.6v-flash",
+    "glm_vision_model": "glm-5.3-flash",
     "glm_vision_fallback_model": "",
     "glm_text_model": "glm-4.7-flash",
     "deepseek_base_url": "https://api.deepseek.com/v1",

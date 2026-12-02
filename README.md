@@ -10,9 +10,11 @@
 - 新增：每道题可问这道题，变式题和每周小结
 - 新增：登录界面，第一个注册的是管理员
 - 新增：一次上传多张图片，逐张识别、逐张核对，每道题前面打勾，只把勾选的题确认进题库（不勾的不进，仍留草稿）
-- 修复：视觉识别失败——视觉调用去掉 `response_format`（很多视觉模型不支持，会 400），超时放宽到 60 秒，上传压缩时按 EXIF 转正（横拍的照片不再横着发给模型），测试连接同时测文本和视觉（视觉用 1x1 像素探针），识别失败时核对卡上显示服务端真实报错
+- 修复：视觉识别失败——视觉调用去掉 `response_format`（很多视觉模型不支持，会 400），超时放宽到 60 秒，上传压缩时按 EXIF 转正（横拍的照片不再横着发给模型），测试连接同时测文本和视觉（视觉用 64x64 纯色小图探针，1x1 会被 GLM 报 400/1210），识别失败时核对卡上显示服务端真实报错
 - 修复：GLM 限流 429——`_call()` 遇 429 按 retry-after 等（没有就按 5/10/20 秒指数退避），最多重试 3 次；多图上传每张之间歇 2 秒再发下一张；视觉用图再压到最长边 1600px、JPEG 80；429 时核对卡写清“等一两分钟再点重试识别，不要连点”，并加“重试识别”按钮（用已存原图再识别，不用重新上传）
-- 修复：视觉 429 是模型级共享配额饱和（连 1x1 探针都 429）——视觉走兜底链：glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash，只有 429 才换模型、每个模型最多 1 次、总耗时不超 60 秒；报错带 GLM 的 code/message（如 1302 限流、1305 过载、1113 余额不足）；设置页可填“视觉备用模型”，留空=默认链、填了只用填的那个；测试连接视觉也走兜底链并报实际用到的模型
+- 修复：视觉 429 是模型级共享配额饱和（连 1x1 探针都 429）——视觉走兜底链：glm-5.3-flash → glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash，只有 429 才换模型、每个模型最多 1 次、总耗时不超 60 秒；报错带 GLM 的 code/message（如 1302 限流、1305 过载、1113 余额不足）；设置页可填“视觉备用模型”，留空=默认链、填了只用填的那个；测试连接视觉也走兜底链并报实际用到的模型
+- 修复：测试连接点了没反应——按钮一禁用就没任何变化、测试要等几十秒：点下立刻在页面写“正在测试…（最多约 30 秒）”、按钮改成“测试中…”，测完恢复；失败也写页面上，不只靠 alert；整轮封顶 30 秒（文本一半预算、视觉拿剩下），前端再兜一道 40 秒超时；探针图从 1x1 换成 64x64 纯色 PNG（GLM 不认 1x1，报 400/1210 图片格式错误）；文本 429 1305 是 GLM 高峰过载，等一等再试，不用改代码
+- 改：视觉默认模型换成 glm-5.3-flash（Tristan 账号里有【新用户专享】1500 万 GLM-5.3-Flash 资源包，赠送、生效中，付费档不像免费 glm-4.6v-flash 高峰 429）；兜底链首位也是它：glm-5.3-flash → glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash；文本模型仍是 glm-4.7-flash 免费不变
 
 版本号同步：`APP_VERSION`（app.py）/ README 本节 / `/api/health` 的 `version` 字段。
 
@@ -59,7 +61,7 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 | `LLM_PROVIDER` | `glm` / `deepseek` | `glm` |
 | `GLM_API_KEY` | 智谱 Key（open.bigmodel.cn） | — |
 | `GLM_BASE_URL` | | `https://open.bigmodel.cn/api/paas/v4` |
-| `GLM_VISION_MODEL` | | `glm-4.6v-flash` |
+| `GLM_VISION_MODEL` | | `glm-5.3-flash` |
 | `GLM_VISION_FALLBACK_MODEL` | 视觉备用模型（可选，留空=默认兜底链） | — |
 | `GLM_TEXT_MODEL` | | `glm-4.7-flash` |
 | `DEEPSEEK_API_KEY` | DeepSeek Key | — |
@@ -75,7 +77,7 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 - `GET /api/auth/status`（是否已有账号，公开）/ `POST /api/auth/register`（仅首个注册开放）/ `POST /api/auth/login` / `POST /api/auth/logout` / `GET /api/auth/me`
 - `GET /api/admin/users` / `POST /api/admin/users` / `PUT /api/admin/users/{id}`（管理员管用户：建账号、改密码、停用、改角色；不能把自己降级或停用）
 - `GET /api/profiles` / `POST /api/profiles` / `PUT /api/profiles/{id}` / `DELETE /api/profiles/{id}`（孩子管理：新建时名字/年级/学科/上限，学科默认按年级推荐四科；停用/启用；删除默认只停用档案、错题保留可再启用，`?delete_questions=true` 才连错题一起彻底删；至少保留一个启用的孩子档案；`GET /api/profiles?include_inactive=1` 登录用户可见停用的）
-- `GET /api/settings`（只返回掩码）/ `PUT /api/settings` / `POST /api/settings/test`（文本+视觉都测，只返回通/不通，不回显 Key；视觉用 1x1 像素探针）
+- `GET /api/settings`（只返回掩码）/ `PUT /api/settings` / `POST /api/settings/test`（文本+视觉都测，只返回通/不通，不回显 Key；视觉用 64x64 纯色小图探针）
 - `GET /api/subjects?profile=`（该孩子自己的学科列表；不传 profile 返回 9 科池，供设置页勾选）/ `GET /api/stats?profile=`（总数/已掌握/掌握率/连续天数/本周复习/按科分组 by_subject，按该孩子学科分组）
 - `POST /api/questions/upload`（form: profile, subject, file；只产 draft/failed，科目不在该孩子学科里返回 400，不静默归为数学；后端一次一张，前端可一次选多张逐张调，每张之间歇 2 秒防 GLM 限流，逐张核对、逐题勾选，只确认勾选的题）
 - `POST /api/questions/{id}/re-recognize?profile=`（重试识别：用已存原图再调一次视觉，不用重新上传；失败也返回 200 + failed，429 时警告写清等一两分钟再点重试）

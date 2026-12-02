@@ -1,6 +1,7 @@
 """LLM 适配层：GLM / DeepSeek 可切换，OpenAI 兼容格式。
 Key、模型名、base_url 全放环境变量，代码里不写死、不留真 Key。
-GLM 默认；DeepSeek 备用。视觉：GLM 用 glm-4.6v-flash；
+GLM 默认；DeepSeek 备用。视觉：GLM 用 glm-5.3-flash（Tristan 有 1500 万
+赠送资源包，付费档，不像免费 glm-4.6v-flash 高峰 429）；
 DeepSeek 视觉只有实验版 deepseek-v4-flash-vision-exp（deepseek-chat 不认图）。
 """
 import asyncio
@@ -20,7 +21,7 @@ PROVIDER = os.environ.get("LLM_PROVIDER", "glm").strip().lower() or "glm"
 # GLM
 GLM_BASE = os.environ.get("GLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
 GLM_KEY = os.environ.get("GLM_API_KEY", "")
-GLM_VISION_MODEL = os.environ.get("GLM_VISION_MODEL", "glm-4.6v-flash")
+GLM_VISION_MODEL = os.environ.get("GLM_VISION_MODEL", "glm-5.3-flash")
 GLM_TEXT_MODEL = os.environ.get("GLM_TEXT_MODEL", "glm-4.7-flash")
 # DeepSeek
 DS_BASE = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
@@ -30,19 +31,24 @@ DS_TEXT_MODEL = os.environ.get("DEEPSEEK_TEXT_MODEL", "deepseek-chat")
 
 TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "40"))
 VISION_TIMEOUT = float(os.environ.get("LLM_VISION_TIMEOUT", "60"))  # 视觉看图更慢，单独放宽
+# 测试连接整轮封顶（秒）：文本 + 视觉兜底加起来不超过这个数，免得用户
+# 点了按钮干等一分钟还以为没反应。文本占一半预算，视觉拿剩下的。
+TEST_PING_TOTAL_TIMEOUT = 30.0
 MAX_RETRIES = 1  # 超时/网络/服务端 5xx 只重试 1 次
 RATE_LIMIT_MAX_RETRIES = 3  # 429 单独多给机会：最多重试 3 次（共 4 发）
 # 429 无 retry-after 时的退避（秒）：5 -> 10 -> 20；有 retry-after 就按它等（上限 120 秒）。
 RATE_LIMIT_BACKOFF = [5.0, 10.0, 20.0]
 
-# 视觉兜底链（仅 GLM 免费系）：glm-4.6v-flash 高峰时段共享配额饱和会 429，
-# 连 1x1 探针都 429 说明不是图片/并发问题，是该模型本身没配额了；
-# 换同一 Key、同一 base_url 的其他 Flash 视觉模型再试。付费 glm-4.6v 更稳
-# 但要花钱，没换，等 Tristan 定。
-GLM_VISION_FALLBACK_MODELS = ["glm-4.6v-flash", "glm-4v-flash", "glm-4.1v-thinking-flash"]
+# 视觉兜底链：主模型 glm-5.3-flash（Tristan 有 1500 万赠送资源包，
+# 付费档，不走免费共享配额）；它 429 时再换免费系 glm-4.6v-flash →
+# glm-4v-flash → glm-4.1v-thinking-flash。免费 glm-4.6v-flash 高峰时段
+# 共享配额饱和会 429，连 1x1 探针都 429 说明不是图片/并发问题，
+# 是该模型本身没配额了；换同一 Key、同一 base_url 的其他视觉模型再试。
+GLM_VISION_FALLBACK_MODELS = ["glm-5.3-flash", "glm-4.6v-flash", "glm-4v-flash", "glm-4.1v-thinking-flash"]
 
-# 视觉测试探针：1x1 透明 PNG（约 68 字节），只测模型接不接受图片，不花大图 token
-PROBE_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
+# 测试连接用的探针图：64x64 纯色 PNG（base64 内嵌）。不要用 1x1：
+# GLM 视觉模型不认 1x1 的图，会报 400（code 1210 图片输入格式/解析错误）。
+PROBE_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAIAAAAlC+aJAAAAYElEQVR4nO3PQQ0AIBDAMMC/50MEj4ZkVbDtmVk/OzrgVQNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgNaA1oDWgPaBXKqA31N0fbGAAAAAElFTkSuQmCC"
 
 VISION_FIELDS = [
     "subject", "question_text", "question_type", "student_answer",
@@ -164,7 +170,7 @@ def _error_detail(r):
 def vision_fallback_chain(config):
     """视觉兜底链：主模型在前，后面跟备用。
     - GLM 且未填“视觉备用模型”：主模型 + 默认链其余模型（去重），如
-      glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash。
+      glm-5.3-flash → glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash。
     - GLM 且填了备用模型：只用 [主模型, 填的那个]（去重）。
     - DeepSeek：没有同系备用视觉模型，只用主模型。"""
     primary = (config or {}).get("vision_model") or GLM_VISION_MODEL
@@ -319,7 +325,7 @@ async def _vision_with_fallback(messages, config, total_timeout):
         return content, model
     if last_err is not None:
         raise LLMError(f"视觉模型全部限流（{len(chain)} 个都 429：{'、'.join(chain)}）：{last_err}")
-    raise LLMError("视觉调用超时（60 秒内未完成），请稍后再试")
+    raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请稍后再试")
 
 
 async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None):
@@ -476,24 +482,38 @@ async def verify_variant(orig, variant, config=None):
 
 async def test_ping(config):
     """设置页“测试连接”：文本 + 视觉都测，各报各的结果。
-    视觉探针只发 1x1 像素图（约 68 字节），只测模型接不接受图片，
+    视觉探针只发一张 64x64 纯色小图（约 200 字节 base64），只测模型接不接受图片，
     不发大图、不花多少 token。返回 (ok, message, vision_ok, vision_message)；
-    ok 为两者都通。无 Key 时直接报未填，不发起网络调用。"""
+    ok 为两者都通。无 Key 时直接报未填，不发起网络调用。
+    整轮封顶 TEST_PING_TOTAL_TIMEOUT 秒：文本占一半预算（429 只重试 1 次，
+    超时不重试），视觉拿剩下的预算走兜底链；超预算直接报超时，不让用户干等。
+    文本 429 1305（GLM 高峰过载）不用改代码，等一等再试，报错文案已经对了。
+    """
     if not config.get("api_key"):
         return False, "未填 Key，请先在系统设置里填 Key 再测试", False, "未填 Key"
+    started = time.monotonic()
+    total = TEST_PING_TOTAL_TIMEOUT
+    text_budget = total / 2
     try:
-        out = await _call(config["text_model"],
-                          [{"role": "user", "content": "ping，只回 ok"}],
-                          config["base_url"], config["api_key"], json_mode=False)
+        out = await asyncio.wait_for(
+            _call(config["text_model"],
+                  [{"role": "user", "content": "ping，只回 ok"}],
+                  config["base_url"], config["api_key"], json_mode=False,
+                  timeout=min(TIMEOUT, text_budget),
+                  rate_limit_max_retries=1, other_max_retries=0),
+            timeout=text_budget)
         text_ok, text_msg = True, f"连接正常（{config['provider']} / {config['text_model']}，返回：{out.strip()[:20]}）"
+    except (asyncio.TimeoutError, TimeoutError):
+        text_ok, text_msg = False, f"连接超时（{text_budget:g} 秒未返回），请稍后再试"
     except Exception as e:
         text_ok, text_msg = False, f"连接失败：{e}"
+    vision_budget = max(5.0, total - (time.monotonic() - started))
     try:
         out, model_used = await _vision_with_fallback(
             [{"role": "user", "content": [
                 {"type": "text", "text": "这是一张测试图片，只回 ok"},
                 {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PROBE_PNG_B64}"}},
-            ]}], config, 30)
+            ]}], config, vision_budget)
         used_note = f"（用到的模型：{model_used}）" if model_used != config["vision_model"] else ""
         vision_ok, vision_msg = True, f"连接正常（{config['provider']} / {model_used}{used_note}，返回：{out.strip()[:20]}）"
     except Exception as e:

@@ -16,7 +16,7 @@ import llm as llm_mod  # noqa: E402
 import settings_store as settings  # noqa: E402
 
 CFG = {"provider": "glm", "base_url": "https://open.bigmodel.cn/api/paas/v4",
-       "api_key": "test-key", "vision_model": "glm-4.6v-flash",
+       "api_key": "test-key", "vision_model": "glm-5.3-flash",
        "vision_fallback_model": "", "text_model": "glm-4.7-flash"}
 
 GOOD_JSON = ('{"subject": "语文", "question_text": "选出读音正确的一项", '
@@ -82,36 +82,45 @@ def _err429_1302():
     return {"code": 1302, "message": "该模型当前访问量过大，请您稍后再试"}
 
 
+def test_default_vision_model_is_glm_5_3_flash():
+    """默认视觉模型是 glm-5.3-flash：llm.py 环境变量默认、settings_store 默认、
+    空配置走兜底链时首位都是它。"""
+    assert llm_mod.GLM_VISION_MODEL == "glm-5.3-flash"
+    assert settings.DEFAULTS["glm_vision_model"] == "glm-5.3-flash"
+    assert llm_mod.vision_fallback_chain({}) == [
+        "glm-5.3-flash", "glm-4.6v-flash", "glm-4v-flash", "glm-4.1v-thinking-flash"]
+
+
 def test_fallback_chain_defaults():
-    """留空=默认链：glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash。"""
+    """留空=默认链：glm-5.3-flash → glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash。"""
     assert llm_mod.vision_fallback_chain(CFG) == [
-        "glm-4.6v-flash", "glm-4v-flash", "glm-4.1v-thinking-flash"]
+        "glm-5.3-flash", "glm-4.6v-flash", "glm-4v-flash", "glm-4.1v-thinking-flash"]
 
 
 def test_fallback_chain_custom_backup_only():
     """填了备用模型：只用 [主模型, 填的那个]，不走默认链其余模型。"""
     cfg = dict(CFG, vision_fallback_model="glm-4v-flash")
-    assert llm_mod.vision_fallback_chain(cfg) == ["glm-4.6v-flash", "glm-4v-flash"]
+    assert llm_mod.vision_fallback_chain(cfg) == ["glm-5.3-flash", "glm-4v-flash"]
 
 
 def test_vision_429_falls_back_to_second_model(tmp_path, monkeypatch):
-    """主模型 429（code 1302）时立刻换 glm-4v-flash，第二发成功；
+    """主模型 429（code 1302）时立刻换 glm-4.6v-flash，第二发成功；
     每个模型只调 1 次，不睡、不重试同一模型；返回记 vision_model_used。"""
     client = _patch(monkeypatch, [FakeResp(429, err=_err429_1302()),
                                   FakeResp(200, GOOD_JSON)])
     out = _run(llm_mod.vision_extract(_img(tmp_path), subject_hint="语文", config=CFG))
     assert out["correct_answer"] == "B"
-    assert out["vision_model_used"] == "glm-4v-flash"
+    assert out["vision_model_used"] == "glm-4.6v-flash"
     assert len(client.calls) == 2
-    assert [c["model"] for c in client.calls] == ["glm-4.6v-flash", "glm-4v-flash"]
+    assert [c["model"] for c in client.calls] == ["glm-5.3-flash", "glm-4.6v-flash"]
 
 
 def test_vision_all_models_429_reports_code(tmp_path, monkeypatch):
-    """三个模型都 429：共 3 发，报错里带 GLM 的 code 1302 和原话，不只写“限流 429”。"""
-    client = _patch(monkeypatch, [FakeResp(429, err=_err429_1302())] * 3)
+    """四个模型都 429：共 4 发，报错里带 GLM 的 code 1302 和原话，不只写“限流 429”。"""
+    client = _patch(monkeypatch, [FakeResp(429, err=_err429_1302())] * 4)
     with pytest.raises(llm_mod.LLMError) as e:
         _run(llm_mod.vision_extract(_img(tmp_path), subject_hint="语文", config=CFG))
-    assert len(client.calls) == 3
+    assert len(client.calls) == 4
     assert "1302" in str(e.value)
     assert "访问量过大" in str(e.value)
     assert "glm-4.1v-thinking-flash" in str(e.value)
@@ -147,14 +156,26 @@ def test_test_ping_vision_uses_fallback(monkeypatch):
                         json_mode=True, **kw):
         if model == "glm-4.7-flash":
             return "ok"
-        if model == "glm-4.6v-flash":
+        if model == "glm-5.3-flash":
             raise llm_mod.LLMError("限流 429：1302: 该模型当前访问量过大，请您稍后再试")
         return "ok"
 
     monkeypatch.setattr(llm_mod, "_call", fake_call)
     ok, msg, vision_ok, vision_msg = _run(llm_mod.test_ping(CFG))
     assert ok is True and vision_ok is True
-    assert "glm-4v-flash" in vision_msg
+    assert "glm-4.6v-flash" in vision_msg
+
+
+def test_test_ping_reports_default_vision_model(monkeypatch):
+    """测试连接视觉探针走新默认模型 glm-5.3-flash，消息里报它的名字。"""
+    async def fake_call(model, messages, base_url, api_key, timeout=None,
+                        json_mode=True, **kw):
+        return "ok"
+
+    monkeypatch.setattr(llm_mod, "_call", fake_call)
+    ok, msg, vision_ok, vision_msg = _run(llm_mod.test_ping(CFG))
+    assert ok is True and vision_ok is True
+    assert "glm-5.3-flash" in vision_msg
 
 
 def test_settings_fallback_model_roundtrip():
@@ -163,7 +184,7 @@ def test_settings_fallback_model_roundtrip():
     try:
         cfg = settings.get_llm_config("glm")
         assert cfg["vision_fallback_model"] == "glm-4v-flash"
-        assert llm_mod.vision_fallback_chain(cfg) == ["glm-4.6v-flash", "glm-4v-flash"]
+        assert llm_mod.vision_fallback_chain(cfg) == ["glm-5.3-flash", "glm-4v-flash"]
     finally:
         settings.set_setting("glm_vision_fallback_model", "")
     assert settings.get_llm_config("glm")["vision_fallback_model"] == ""

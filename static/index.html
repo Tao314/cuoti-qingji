@@ -218,8 +218,8 @@ img.qimg{max-width:100%;border-radius:8px;border:1px solid #E7E5D9}
       <input id="s-glm-key" type="password" placeholder="未填；已填会显示掩码，留空=不改">
       <label>DeepSeek Key（platform.deepseek.com）</label>
       <input id="s-ds-key" type="password" placeholder="未填；已填会显示掩码，留空=不改">
-      <label>视觉模型名</label><input id="s-vision" placeholder="glm-4.6v-flash">
-      <label>视觉备用模型（可选）</label><input id="s-vision-fallback" placeholder="留空=自动兜底：主模型 429 时依次换 glm-4v-flash、glm-4.1v-thinking-flash；填一个模型名则只用它作备用">
+      <label>视觉模型名</label><input id="s-vision" placeholder="glm-5.3-flash">
+      <label>视觉备用模型（可选）</label><input id="s-vision-fallback" placeholder="留空=自动兜底：主模型 429 时依次换 glm-4.6v-flash、glm-4v-flash、glm-4.1v-thinking-flash；填一个模型名则只用它作备用">
       <label>文本模型名</label><input id="s-text" placeholder="glm-4.7-flash">
       <button id="btn-save-settings" onclick="saveSettings()">保存设置</button>
       <button class="ghost" id="btn-test-settings" onclick="testSettings()">测试连接</button>
@@ -269,7 +269,7 @@ const KNOWLEDGE={
 function tex(el){ if(window.renderMathInElement){ try{ renderMathInElement(el,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}]}); }catch(e){} } }
 function mathHtml(t){ return esc(t); } // KaTeX 由 tex() 对容器统一渲染
 async function api(p,o){const r=await fetch(p,o);if(r.status===401){location.href='/login';throw new Error('请先登录');}const t=await r.json().catch(()=>({}));if(!r.ok)throw new Error(t.detail||t.message||('HTTP '+r.status));return t}
-async function withBtn(btn,fn){ if(btn.disabled) return; btn.disabled=true; try{ await fn(); }catch(e){ alert(e.message); } finally{ btn.disabled=false; } }
+async function withBtn(btn,fn){ if(!btn){ try{ await fn(); }catch(e){ alert(e.message); } return; } if(btn.disabled) return; btn.disabled=true; try{ await fn(); }catch(e){ alert(e.message); } finally{ btn.disabled=false; } }
 const TITLES={home:'首页总览',review:'错题重练',analysis:'错题分析',variant:'举一反三',plan:'学习计划',reviewq:'待审校',settings:'系统设置'};
 function setSec(id,d){ const el=$(id); if(el) el.style.display=d; }
 function setTitle(t){ const el=$('page-title'); if(el) el.textContent=t; }
@@ -475,11 +475,22 @@ async function saveSettings(){ const p=$('s-provider').value; const b={llm_provi
   if($('s-text').value) b[p+'_text_model']=$('s-text').value;
   await withBtn($('btn-save-settings'),async()=>{ await api('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   $('settings-status').textContent='已保存。Key 已加密存服务端，页面不显示完整 Key。'; $('s-glm-key').value=''; $('s-ds-key').value=''; loadSettings(); }); }
-async function testSettings(){ await withBtn($('btn-test-settings'),async()=>{ const b={llm_provider:$('s-provider').value};
-  if($('s-glm-key').value) b.glm_api_key=$('s-glm-key').value;
-  if($('s-ds-key').value) b.deepseek_api_key=$('s-ds-key').value;
-  const r=await api('/api/settings/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-  $('settings-status').textContent=r.ok?'✓ '+r.message:'✗ '+r.message; }); }
+async function testSettings(){ const btn=$('btn-test-settings'); const orig=btn?btn.textContent:'测试连接';
+  const setStatus=t=>{ const el=$('settings-status'); if(el) el.textContent=t; };
+  await withBtn(btn,async()=>{
+    // 先立刻给反馈再发请求：以前按钮一禁用就没任何变化，测试要等几十秒，用户以为点了没反应
+    setStatus('正在测试…（文本 + 视觉，最多约 30 秒）'); if(btn) btn.textContent='测试中…';
+    try{
+      const b={llm_provider:$('s-provider').value};
+      if($('s-glm-key').value) b.glm_api_key=$('s-glm-key').value;
+      if($('s-ds-key').value) b.deepseek_api_key=$('s-ds-key').value;
+      // 前端再兜一道 40 秒超时：后端整轮封顶 30 秒，万一请求挂起页面也不干等
+      const r=await Promise.race([api('/api/settings/test',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}),
+        new Promise((_,rej)=>setTimeout(()=>rej(new Error('测试超时（40 秒未返回），请稍后再试')),40000))]);
+      setStatus(r.ok?'✓ '+r.message:'✗ '+r.message);
+    }catch(e){ setStatus('✗ 测试失败：'+e.message); }  // 失败也写页面上，不只靠 alert
+    finally{ if(btn) btn.textContent=orig; }
+  }); }
 function normalizeDrafts(q){ if(q && Array.isArray(q.questions) && q.questions.length){ const items=q.questions.filter(x=>x && x.id); if(items.length) return items; } return [q]; }
 function updateConfirmBtn(){ const btn=$('btn-confirm-selected'); if(!btn) return; const n=document.querySelectorAll('.draft-check:checked').length; btn.disabled=n===0; btn.textContent=n?`确认勾选的题（${n} 道）`:'确认勾选的题'; }
 async function upload(){ const files=[...(($('photo')&&$('photo').files)||[])]; if(!files.length) return;
