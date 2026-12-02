@@ -180,16 +180,16 @@ def test_no_hardcoded_deployment_domain():
     前端只用相对路径调接口；反代示例用 <你的域名> 占位。
     注意：本文件自身不在被扫列表里（它含有作为匹配目标的字面量）。"""
     base = os.path.dirname(os.path.dirname(__file__))
-    files = ["app.py", "llm.py", "settings_store.py", "index.html", "README.md",
-             "docs/deploy.md", "deploy/wrong-question.service"]
+    files = ["app.py", "llm.py", "settings_store.py", "static/index.html", "README.md",
+             "docs/release.md", "systemd/wrong-question.service"]
     bad = ("tao" + "314", "s" + "j2", "example.com", "wrong.example")
     for rel in files:
         text = open(os.path.join(base, rel), encoding="utf-8").read()
         for b in bad:
             assert b not in text, f"{rel} 含硬编码 {b}"
         assert "http://localhost" not in text and "https://localhost" not in text
-    deploy = open(os.path.join(base, "docs/deploy.md"), encoding="utf-8").read()
+    deploy = open(os.path.join(base, "docs/release.md"), encoding="utf-8").read()
     assert "<你的域名>" in deploy
-    html = open(os.path.join(base, "index.html"), encoding="utf-8").read()
+    html = open(os.path.join(base, "static/index.html"), encoding="utf-8").read()
     assert "fetch(`http" not in html and 'fetch("http' not in html
     assert "/api/" in html and "/uploads/" in html

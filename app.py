@@ -1,6 +1,8 @@
-"""错题整理系统 Phase 0+1 脚手架：FastAPI + SQLite，单 app.py。
-本地运行，不部署、不推 GitHub。Key 全放环境变量，代码里无真 Key。
+"""错题轻记（cuoti-qingji）v0.1.0：FastAPI + SQLite，单 app.py。
+前台 static/index.html，后端服务 systemd/wrong-question.service，部署见 docs/release.md。
+Key 由家长在系统设置页自己填，代码里无真 Key。
 """
+APP_VERSION = "0.1.0"
 import json
 import os
 import sqlite3
@@ -171,7 +173,7 @@ def next_review_from(review_day, stage):
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return (BASE / "index.html").read_text(encoding="utf-8")
+    return (BASE / "static" / "index.html").read_text(encoding="utf-8")
 
 
 @app.get("/api/subjects")
@@ -787,7 +789,8 @@ def weak_points(profile: int = Query(...)):
 def health():
     cfg = settings.get_llm_config()
     secret_file = settings.SECRET_FILE
-    return {"ok": True, "llm_provider": cfg["provider"],
+    return {"ok": True, "version": APP_VERSION,
+            "llm_provider": cfg["provider"],
             "llm_configured": bool(cfg["api_key"]),
             "db_exists": DB_PATH.exists(),
             "db_size": DB_PATH.stat().st_size if DB_PATH.exists() else 0,

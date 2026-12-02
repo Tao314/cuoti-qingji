@@ -1,6 +1,15 @@
-# 错题整理系统（Phase 3：变式题 + 审校 + 每周小结）
+# 错题轻记（cuoti-qingji）
 
-前台照“学霸错题本”绿风格：左侧深绿侧边栏，右侧浅底卡片；首页总览、数学学科页、错题重练三页，公式用 KaTeX 渲染。**先做数学**（2026-12-02 Tristan 定）：上传默认 subject=数学，前台只显示数学；subject 字段保留可扩展，以后加科只改 `GRADE_SUBJECTS`/`ACTIVE_SUBJECTS`，不改表。未部署，未推 GitHub。
+前台照“学霸错题本”绿风格：左侧深绿侧边栏，右侧浅底卡片；首页总览、数学学科页、错题重练三页，公式用 KaTeX 渲染。**先做数学**（2026-12-02 Tristan 定）：上传默认 subject=数学，前台只显示数学；subject 字段保留可扩展，以后加科只改 `GRADE_SUBJECTS`/`ACTIVE_SUBJECTS`，不改表。
+
+## 版本
+
+### v0.1.0
+- 新增：拍照录入错题，AI 整理成文本
+- 新增：每天 15 分钟复习，按 1、2、4、7、15、30 天排期
+- 新增：每道题可问这道题，变式题和每周小结
+
+版本号同步：`APP_VERSION`（app.py）/ README 本节 / `/api/health` 的 `version` 字段。
 
 ## 启动
 
@@ -61,7 +70,7 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 
 ## 不写死域名
 
-系统里不写死任何域名/地址：前端调接口用相对路径（`/api/...`），图片用相对路径（`/uploads/...`），反代 `server_name` 部署时按实际域名填（见 `docs/deploy.md`，用 `<你的域名>` 占位）。LLM 的 `open.bigmodel.cn` / `api.deepseek.com` 是模型厂商接口地址，可在设置页改 base_url；KaTeX 走公共 CDN `cdn.jsdelivr.net`。`tests/test_phase3.py` 里有扫查测试，部署方域名、服务器名、示例域名一旦出现在代码/文档里即失败。
+系统里不写死任何域名/地址：前端调接口用相对路径（`/api/...`），图片用相对路径（`/uploads/...`），反代 `server_name` 部署时按实际域名填（见 `docs/release.md`，用 `<你的域名>` 占位）。LLM 的 `open.bigmodel.cn` / `api.deepseek.com` 是模型厂商接口地址，可在设置页改 base_url；KaTeX 走公共 CDN `cdn.jsdelivr.net`。`tests/test_phase3.py` 里有扫查测试，部署方域名、服务器名、示例域名一旦出现在代码/文档里即失败。
 
 ## 复习逻辑
 
@@ -72,17 +81,17 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 
 6 张表：profiles / questions / reviews / ai_qa / attachments / admin_reviews。
 SQLite WAL + `busy_timeout=5000` + 外键；图片存 `uploads/<profile>/`，库只存相对路径；
-备份要库 + 图片 + `settings_secret.key` 一起（见 `docs/deploy.md`）。种子档案：初三孩子（限 5 道）、四年级孩子（限 3 道）。
+备份要库 + 图片 + `settings_secret.key` 一起（见 `docs/release.md`）。种子档案：初三孩子（限 5 道）、四年级孩子（限 3 道）。
 
 ## 测试
 
 ```bash
-.venv/bin/python -m pytest tests/ -q
+bash scripts/test-fast.sh   # 快速：pytest 全过
+bash scripts/test-full.sh   # 全量：pytest + 启动冒烟（/api/health）
 ```
 
 ## 部署
 
-端口暂定 **8100**（fund 8000、vin-rouge 9000、Argus 7000，别撞），
-uvicorn 绑 127.0.0.1:8100。部署步骤、systemd、nginx、备份与回滚见
-`docs/deploy.md`，服务文件见 `deploy/wrong-question.service`。
-**只写了文件，没真的部署到服务器、没推 GitHub。**
+端口 **8100**（fund 8000、vin-rouge 9000、Argus 7000，别撞），
+uvicorn 绑 127.0.0.1:8100。版本、更新命令、验证项、回滚见 `docs/release.md`；
+服务文件见 `systemd/wrong-question.service`，一键安装见根目录 `install.sh`（以 root 身份跑）。
