@@ -43,9 +43,11 @@ def _img():
 
 
 def _mk_confirmed(profile=1):
-    """管理员建一道已确认的题，供普通用户复习用（无 Key 上传留草稿，手动确认）。"""
-    r = admin.post("/api/questions/upload", data={"profile": profile, "subject": "数学"},
-                   files={"file": ("t.jpg", _img(), "image/jpeg")})
+    """管理员建一道已确认的题，供普通用户复习用（手动录入建草稿，再确认）。"""
+    r = admin.post("/api/questions/manual",
+                   json={"profile": profile, "subject": "数学",
+                         "question_text": "2(x+3)=14，x=?", "student_answer": "2x+3=14",
+                         "correct_answer": "x=4"})
     assert r.status_code == 200, r.text
     q = r.json()
     r = admin.post(f"/api/questions/{q['id']}/confirm?profile={profile}", json={

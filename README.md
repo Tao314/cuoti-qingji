@@ -16,6 +16,10 @@
 - 修复：测试连接点了没反应——按钮一禁用就没任何变化、测试要等几十秒：点下立刻在页面写“正在测试…（最多约 30 秒）”、按钮改成“测试中…”，测完恢复；失败也写页面上，不只靠 alert；整轮封顶 30 秒（文本一半预算、视觉拿剩下），前端再兜一道 40 秒超时；探针图从 1x1 换成 64x64 纯色 PNG（GLM 不认 1x1，报 400/1210 图片格式错误）；文本 429 1305 是 GLM 高峰过载，等一等再试，不用改代码
 - 改：视觉默认模型换成 glm-5.3-flash（Tristan 账号里有【新用户专享】1500 万 GLM-5.3-Flash 资源包，赠送、生效中，付费档不像免费 glm-4.6v-flash 高峰 429）；兜底链首位也是它：glm-5.3-flash → glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash；文本模型仍是 glm-4.7-flash 免费不变
 - 修复：上传 HTTP 504 超时——上传/重识视觉总耗时封顶 45 秒（留给 nginx 60 秒超时 15 秒余量），兜底最多试 2 个模型（主模型 + 第一个备用），429 同一模型只重试 1 次、只等 5 秒；超时直接留草稿，核对卡写“识别超时，请点重试识别，不要重新拍”；前端 504 时写清“服务器等太久了（504），请点重试识别，不要重新拍”；反代 proxy_read_timeout 建议 90 秒（见 docs/release.md）
+- 新增：一张试卷认多道题——视觉返回 questions 数组，一张图最多建 10 道错题（共用同一张原图，每道都有“录入这道题”勾选）；没错的题不进数组，认不准的字段写空或标 [?] 不猜；旧单题格式仍兼容
+- 修复：空题——识别失败/超时/一道都没认出来时不建空题，只在前端显示失败卡写清原因（失败卡上可手动录入，题目+正确答案必填才建草稿）；重识一道有效题都没认出来时不动原题文本，只标失败；设置页加“一键清理空题”，删掉题目为空的草稿/失败题（已确认的不动），各列表也不再显示空题；“本周新增”只算有题干的真题
+- 修复：待审校计数/筛选——页头“共 N 条待审校”就取本次渲染的同一份数组，不再另算；待审校学科筛选跟随导航当前学科，不再留单独下拉；切孩子档案时待审校页正开着也重载，不再显示上一个孩子的卡
+- 学科入口全站只留一处：顶部导航里的学科切换；学科页/首页/工具区各页标题旁与筛选区的重复学科下拉全部去掉（待审校页的 `#reviewq-subject` 已删，筛选改成跟随 `curSubject`）
 
 版本号同步：`APP_VERSION`（app.py）/ README 本节 / `/api/health` 的 `version` 字段。
 
@@ -28,7 +32,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 # 打开 http://127.0.0.1:8100/
 ```
 
-无真 Key 也能跑：LLM 失败时上传保留草稿（status=failed），同一屏手动填后确认。
+无真 Key 也能跑：LLM 失败时上传不建空题，只显示失败原因，失败卡上可手动录入（题目+正确答案必填才建草稿）；复习、查看都不受影响。
 
 ## 登录（2026-12-02 Tristan 定：第一个注册的是管理员）
 
@@ -80,16 +84,18 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 - `GET /api/profiles` / `POST /api/profiles` / `PUT /api/profiles/{id}` / `DELETE /api/profiles/{id}`（孩子管理：新建时名字/年级/学科/上限，学科默认按年级推荐四科；停用/启用；删除默认只停用档案、错题保留可再启用，`?delete_questions=true` 才连错题一起彻底删；至少保留一个启用的孩子档案；`GET /api/profiles?include_inactive=1` 登录用户可见停用的）
 - `GET /api/settings`（只返回掩码）/ `PUT /api/settings` / `POST /api/settings/test`（文本+视觉都测，只返回通/不通，不回显 Key；视觉用 64x64 纯色小图探针）
 - `GET /api/subjects?profile=`（该孩子自己的学科列表；不传 profile 返回 9 科池，供设置页勾选）/ `GET /api/stats?profile=`（总数/已掌握/掌握率/连续天数/本周复习/按科分组 by_subject，按该孩子学科分组）
-- `POST /api/questions/upload`（form: profile, subject, file；只产 draft/failed，科目不在该孩子学科里返回 400，不静默归为数学；后端一次一张，前端可一次选多张逐张调，每张之间歇 2 秒防 GLM 限流，逐张核对、逐题勾选，只确认勾选的题）
-- `POST /api/questions/{id}/re-recognize?profile=`（重试识别：用已存原图再调一次视觉，不用重新上传；失败也返回 200 + failed，429 时警告写清等一两分钟再点重试）
+- `POST /api/questions/upload`（form: profile, subject, file；只产 draft/failed，科目不在该孩子学科里返回 400，不静默归为数学；后端一次一张，前端可一次选多张逐张调，每张之间歇 2 秒防 GLM 限流，逐张核对、逐题勾选，只确认勾选的题；一张图可认出多道题，最多 10 道，共用同一张原图；识别失败/一道都没认出来时不建空题，只回 questions=[] + 失败原因）
+- `POST /api/questions/manual`（JSON: profile, subject, question_text 必填，student_answer/correct_answer 等可选；手动录入建一条有题干的草稿，空题目 400）
+- `POST /api/questions/cleanup-empty-drafts?profile=`（一键清理该档案下题目为空的草稿/失败题，已确认的不动，返回删掉的数量）
+- `POST /api/questions/{id}/re-recognize?profile=`（重试识别：用已存原图再调一次视觉，不用重新上传；失败也返回 200 + failed，429 时警告写清等一两分钟再点重试；一道有效题都没认出来时不动原题文本）
 - `POST /api/questions/{id}/confirm?profile=`（题目+正确答案必填）
 - `GET /api/today?profile=`（15 分钟硬停，按 simple 1 / normal 2 / hard 3 分钟权重）
 - `POST /api/reviews`（idempotency_key 防重复）
 - `GET /api/questions?profile=&subject=&status=` / `GET /api/questions/{id}` / `PUT /api/questions/{id}` / `DELETE /api/questions/{id}`
 - `POST /api/questions/{id}/ask` / `GET /api/questions/{id}/qa`
 - `POST /api/questions/{id}/variant`（真功能：错2次以上、每题最多1道；自检不过只存 draft + needs_review，不推给孩子；无 Key 返回 502 明示去设置页填 Key）
-- `GET /api/admin/review-queue?profile=`（待审校：needs_review / 识别失败 / AI 推测错因的草稿题；家长与 Muse 后台同一处看）/ `POST /api/admin/review/{id}`（通过并进复习 + 留审校日志 admin_reviews）
-- `GET /api/weekly?profile=&week=`（每周小结：新增/复习数/做对率/薄弱 Top3/连续天数，只读）
+- `GET /api/admin/review-queue?profile=&subject=`（待审校：needs_review / 识别失败 / AI 推测错因的草稿题；家长与 Muse 后台同一处看；空题不进队列）/ `POST /api/admin/review/{id}`（通过并进复习 + 留审校日志 admin_reviews）
+- `GET /api/weekly?profile=&week=`（每周小结：新增/复习数/做对率/薄弱 Top3/连续天数，只读；新增只算有题干的真题）
 - `GET /api/weak-points?profile=` / `GET /api/health`（含 DB、uploads、密钥文件存在性）
 
 ## 变式题与审校规则

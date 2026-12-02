@@ -157,14 +157,23 @@ def _img():
     return b.getvalue()
 
 
-def _upload_failed(client):
-    """无 Key 上传一张：视觉调不通，留 failed 草稿（带原图，可重识）。"""
+def _upload_failed(client, monkeypatch):
+    """先用 mock 视觉建一道有题干的 failed 草稿（带原图，可重识）——
+    无 Key 上传失败本身不再建空题，不能再拿它当重识的起点。"""
+    async def fake_ok(*a, **k):
+        return _good_fields()
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_ok)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     assert r.status_code == 200, r.text
-    q = r.json()
-    assert q["recognition_status"] == "failed"
+    q = r.json()["questions"][0]
+    assert q["recognition_status"] == "draft"
     assert q["original_image"]
+    # 再把这道题标成 failed，模拟识别失败后重识的起点
+    with appmod.conn() as c:
+        c.execute("UPDATE questions SET recognition_status='failed', needs_review=1 WHERE id=?",
+                  (q["id"],))
     return q
 
 
@@ -181,7 +190,7 @@ def test_re_recognize_success(monkeypatch):
     """重试识别成功：用已存原图再识别，不用重新上传，变 draft。"""
     client = TestClient(appmod.app)
     ensure_login(client)
-    q = _upload_failed(client)
+    q = _upload_failed(client, monkeypatch)
 
     async def fake_extract(*a, **k):
         return _good_fields()
@@ -199,7 +208,7 @@ def test_re_recognize_429_still_failed_with_friendly_message(monkeypatch):
     """重试识别仍 429：返回 200 + failed，警告写清“等一两分钟再点重试识别，不要连点”。"""
     client = TestClient(appmod.app)
     ensure_login(client)
-    q = _upload_failed(client)
+    q = _upload_failed(client, monkeypatch)
 
     async def fake_extract(*a, **k):
         raise llm_mod.LLMError("限流 429，已重试 3 次：Rate limit exceeded。GLM 限流了，等一两分钟再点重试，不要连点")

@@ -27,8 +27,10 @@ def _img():
 
 
 def _mk(profile=1):
-    r = client.post("/api/questions/upload", data={"profile": profile, "subject": "数学"},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    r = client.post("/api/questions/manual",
+                    json={"profile": profile, "subject": "数学",
+                          "question_text": "x^2-5x+6=0，求 x", "student_answer": "x=2",
+                          "correct_answer": "x=2 或 x=3"})
     assert r.status_code == 200, r.text
     q = r.json()
     r = client.post(f"/api/questions/{q['id']}/confirm?profile={profile}", json={
@@ -102,11 +104,13 @@ def test_stats_endpoint_by_subject():
 
 
 def test_no_key_manual_flow_still_works():
-    # 即使 LLM 不可用（无真 Key），手动确认->今日任务->复习全程仍通
-    r = client.post("/api/questions/upload", data={"profile": 2, "subject": "数学"},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    # 即使 LLM 不可用（无真 Key），手动录入->确认->今日任务->复习全程仍通
+    r = client.post("/api/questions/manual",
+                    json={"profile": 2, "subject": "数学",
+                          "question_text": "1+1=?", "correct_answer": "2"})
+    assert r.status_code == 200, r.text
     q = r.json()
-    assert q["recognition_status"] == "failed"
+    assert q["recognition_status"] == "draft"
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=2", json={
         "question_text": "1+1=?", "correct_answer": "2"})
     assert r.status_code == 200 and r.json()["recognition_status"] == "confirmed"

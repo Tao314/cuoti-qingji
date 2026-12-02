@@ -38,8 +38,9 @@ def _mk_child(**kw):
 
 
 def _mk_question(profile, subject="数学"):
-    r = client.post("/api/questions/upload", data={"profile": profile, "subject": subject},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    r = client.post("/api/questions/manual",
+                    json={"profile": profile, "subject": subject,
+                          "question_text": "测试题", "correct_answer": "正解"})
     assert r.status_code == 200, r.text
     q = r.json()
     r = client.post(f"/api/questions/{q['id']}/confirm?profile={profile}", json={

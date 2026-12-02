@@ -234,11 +234,16 @@ def test_re_recognize_passes_upload_mode_and_timeout_warning(monkeypatch):
     """重识接口同样走 upload_mode；视觉超时时核对卡写“识别超时，请点重试识别”。"""
     client = TestClient(appmod.app)
     ensure_login(client)
+
+    async def fake_ok(*a, **k):
+        return _good_fields()
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_ok)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
-    q = r.json()
-    assert q["recognition_status"] == "failed"  # 无 Key：视觉调不通，留 failed 草稿
+    q = r.json()["questions"][0]
+    assert q["recognition_status"] == "draft"  # mock 视觉成功，先建一道有题干的草稿
     seen = {}
 
     async def fake_extract(*a, **k):

@@ -34,8 +34,9 @@ def _img():
 
 
 def _upload(profile, subject):
-    r = client.post("/api/questions/upload", data={"profile": profile, "subject": subject},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    r = client.post("/api/questions/manual",
+                    json={"profile": profile, "subject": subject,
+                          "question_text": "手动测试题", "correct_answer": "正解"})
     assert r.status_code == 200, r.text
     return r.json()
 

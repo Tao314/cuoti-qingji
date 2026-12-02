@@ -33,8 +33,10 @@ def _img():
 
 def _mk(profile=1, wrong=0):
     """建一道已确认的题；wrong>0 时再提交 wrong 次做错（错次数累计）。"""
-    r = client.post("/api/questions/upload", data={"profile": profile, "subject": "数学"},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    r = client.post("/api/questions/manual",
+                    json={"profile": profile, "subject": "数学",
+                          "question_text": "2(x+3)=14，x=?", "student_answer": "2x+3=14",
+                          "correct_answer": "x=4"})
     assert r.status_code == 200, r.text
     q = r.json()
     r = client.post(f"/api/questions/{q['id']}/confirm?profile={profile}", json={
@@ -137,12 +139,24 @@ def test_variant_self_check_fail_goes_to_review_queue(monkeypatch):
     assert all(x["id"] != v["id"] for x in queue)
 
 
-def test_review_queue_lists_failed_and_clears_after_confirm():
-    # 无 Key 上传失败：进待审校队列（needs_review=1）
+def test_review_queue_lists_failed_and_clears_after_confirm(monkeypatch):
+    # 低置信度识别进待审校队列（needs_review=1）；识别失败本身不再建空题，
+    # 所以这里用 mock 视觉返回一道低置信度的真题来建队列项
+    async def fake_low(*a, **k):
+        return {"questions": [{"subject": "数学", "question_text": "1+1=?",
+                               "question_type": "计算", "student_answer": "3",
+                               "correct_answer": "2", "observed_error": "算错",
+                               "error_reason": "", "knowledge_points": ["加法"],
+                               "solution_steps": ["1+1=2"], "confidence": "low",
+                               "needs_review": False}],
+                "recognition_warnings": [], "ai_raw_json": "{}",
+                "vision_model_used": "deepseek-flash"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_low)
     r = client.post("/api/questions/upload", data={"profile": 2, "subject": "数学"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
-    q = r.json()
-    assert q["recognition_status"] == "failed" and q["needs_review"] == 1
+    q = r.json()["questions"][0]
+    assert q["recognition_status"] == "draft" and q["needs_review"] == 1
     queue = client.get("/api/admin/review-queue?profile=2").json()
     assert any(x["id"] == q["id"] for x in queue)
     # 按档案隔离：1 号档案的队列里不能出现 2 号的题（OR/AND 优先级回归）

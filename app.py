@@ -815,32 +815,105 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         fields = {"recognition_warnings": [warning]}
         ai_raw = fields["recognition_warnings"][0]
         status = "failed"
-    # 3) 再写库（识别失败/低置信/模型要求复核的题进待审校队列）
-    needs_review = 1 if (status == "failed" or fields.get("needs_review")
-                         or fields.get("confidence") == "low") else 0
-    # LLM 返回的科目以用户选的为准：不在该孩子学科范围时回落到提交的科目
-    llm_subject = fields.get("subject") or subject
-    if llm_subject not in allowed:
-        llm_subject = subject
+    # 3) 再写库（识别失败/低置信/模型要求复核的题进待审校队列）。
+    # 一张图可认出多道题：fields["questions"] 是规范化后的数组，每道一行，
+    # 共用同一张原图；旧单题格式（没有 questions 数组）按一道处理。
+    # 空题干的在 llm 层已滤掉，这里再防一道；超过 10 道只取前 10 道。
+    raw_items = fields.get("questions")
+    if isinstance(raw_items, list):
+        items = [it for it in raw_items
+                 if isinstance(it, dict) and str(it.get("question_text") or "").strip()]
+    else:
+        items = [fields]
+    # 两条分支都再过一遍空题干过滤：识别失败/超时时 fields 只有
+    # recognition_warnings、没有 question_text，旧代码直接 [fields] 建了空草稿。
+    items = [it for it in items
+             if isinstance(it, dict) and str(it.get("question_text") or "").strip()]
+    truncated = len(items) > 10
+    items = items[:10]
+    top_warnings = fields.get("recognition_warnings") or []
+    if truncated:
+        top_warnings = list(top_warnings) + ["图上共认出多道错题，只取前 10 道"]
+    if not items:
+        # 识别失败/超时/一道错题都没认出来：不建空题（空题攒多了会把题库
+        # 塞满题目答案双空的草稿）。已落盘的压缩图随之删掉，不留孤儿文件；
+        # 前端只显示失败卡写清原因，用户点“重试识别”或手动录入。
+        (sub / name).unlink(missing_ok=True)
+        warning = (top_warnings or ["没有识别出做错的题，请手动填写"])[0]
+        return {"questions": [], "recognition_status": "failed",
+                "recognition_warnings": top_warnings or [warning],
+                "message": warning, "original_image": ""}
+    ds = []
     with conn() as c:
+        for i, fields_i in enumerate(items):
+            # LLM 返回的科目以用户选的为准：不在该孩子学科范围时回落到提交的科目
+            llm_subject = fields_i.get("subject") or subject
+            if llm_subject not in allowed:
+                llm_subject = subject
+            needs_review = 1 if (status == "failed" or fields_i.get("needs_review")
+                                 or fields_i.get("confidence") == "low") else 0
+            cur = c.execute(
+                """INSERT INTO questions (profile_id, subject, question_type, question_text,
+                     student_answer, correct_answer, observed_error, error_reason,
+                     knowledge_points, solution_steps, original_image, recognition_status,
+                     confidence, needs_review, ai_raw_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (profile, llm_subject, fields_i.get("question_type") or "",
+                 fields_i.get("question_text") or "", fields_i.get("student_answer") or "",
+                 fields_i.get("correct_answer") or "", fields_i.get("observed_error") or "",
+                 fields_i.get("error_reason") or "",
+                 json.dumps(fields_i.get("knowledge_points") or [], ensure_ascii=False),
+                 json.dumps(fields_i.get("solution_steps") or [], ensure_ascii=False),
+                 rel, status, fields_i.get("confidence") or "low", needs_review, ai_raw))
+            qid = cur.lastrowid
+            c.execute("INSERT INTO attachments (question_id, file_path) VALUES (?,?)", (qid, rel))
+            d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+            # 识别警告只挂第一道卡上，避免每道卡都重复同一句话
+            d["recognition_warnings"] = top_warnings if i == 0 else []
+            ds.append(d)
+    # 顶层保留第一道题的字段（旧调用方直接读 id/recognition_status 不变），
+    # 再加 questions 数组给前端一次渲染多张草稿卡。
+    return {"questions": ds, **ds[0]}
+
+
+class ManualBody(BaseModel):
+    profile: int
+    subject: str = "数学"
+    question_text: str
+    question_type: str = ""
+    student_answer: str = ""
+    correct_answer: str = ""
+    observed_error: str = ""
+    error_reason: str = ""
+    knowledge_points: list[str] | None = None
+    solution_steps: list[str] | None = None
+
+
+@app.post("/api/questions/manual")
+def manual_question(body: ManualBody, _user=Depends(current_user)):
+    """手动录入：识别失败/没填 Key 时的兜底入口（不经过 LLM）。
+    题目必填、非空——空题不建库的规矩在这里也一样；只建一条有题干的草稿，
+    确认后才进复习。无 Key 时上传不再自动留空草稿，手动填走这里。"""
+    if not body.question_text.strip():
+        raise HTTPException(400, "题目不能为空")
+    with conn() as c:
+        prof = get_profile(c, body.profile)
+        if body.subject not in profile_subjects(prof):
+            raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
         cur = c.execute(
             """INSERT INTO questions (profile_id, subject, question_type, question_text,
                  student_answer, correct_answer, observed_error, error_reason,
                  knowledge_points, solution_steps, original_image, recognition_status,
                  confidence, needs_review, ai_raw_json)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (profile, llm_subject, fields.get("question_type") or "",
-             fields.get("question_text") or "", fields.get("student_answer") or "",
-             fields.get("correct_answer") or "", fields.get("observed_error") or "",
-             fields.get("error_reason") or "",
-             json.dumps(fields.get("knowledge_points") or [], ensure_ascii=False),
-             json.dumps(fields.get("solution_steps") or [], ensure_ascii=False),
-             rel, status, fields.get("confidence") or "low", needs_review, ai_raw))
-        qid = cur.lastrowid
-        c.execute("INSERT INTO attachments (question_id, file_path) VALUES (?,?)", (qid, rel))
-        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
-        d["recognition_warnings"] = fields.get("recognition_warnings") or []
-        return d
+            (body.profile, body.subject, body.question_type or "",
+             body.question_text.strip(), body.student_answer or "",
+             body.correct_answer or "", body.observed_error or "",
+             body.error_reason or "",
+             json.dumps(body.knowledge_points or [], ensure_ascii=False),
+             json.dumps(body.solution_steps or [], ensure_ascii=False),
+             "", "draft", "low", 0, ""))
+        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
 @app.post("/api/questions/{qid}/re-recognize")
@@ -864,6 +937,13 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
         ai_raw = fields.pop("ai_raw_json", "")
         status = "draft"
         warnings = fields.get("recognition_warnings") or []
+        # 多题返回只取第一道重识本行；一道有效题都没有时 fields 置 None，
+        # 下面只标 failed，不拿空字段覆盖原题（空题就是这么攒出来的）。
+        _items = fields.get("questions")
+        if isinstance(_items, list):
+            _valid = [it for it in _items
+                      if isinstance(it, dict) and str(it.get("question_text") or "").strip()]
+            fields = _valid[0] if _valid else None
     except Exception as e:
         msg = str(e)
         if "超时" in msg:
@@ -875,6 +955,16 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
         fields = {"recognition_warnings": warnings}
         ai_raw = warnings[0]
         status = "failed"
+    if fields is None:
+        # 重识一道有效题都没认出来：只标失败，不动原题文本。
+        with conn() as c:
+            c.execute(
+                """UPDATE questions SET recognition_status='failed', needs_review=1,
+                     ai_raw_json=?, updated_at=datetime('now','localtime') WHERE id=?""",
+                (ai_raw, qid))
+            d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+            d["recognition_warnings"] = warnings or ["没有识别出做错的题，请手动填写"]
+            return d
     needs_review = 1 if (status == "failed" or fields.get("needs_review")
                          or fields.get("confidence") == "low") else 0
     with conn() as c:
@@ -1010,7 +1100,7 @@ def list_questions(profile: int = Query(...), subject: str | None = None,
                    status: str | None = None):
     with conn() as c:
         get_profile(c, profile)
-        sql = "SELECT * FROM questions WHERE profile_id=?"; args = [profile]
+        sql = "SELECT * FROM questions WHERE profile_id=? AND TRIM(question_text)<>''"; args = [profile]
         if subject:
             sql += " AND subject=?"; args.append(subject)
         if status:
@@ -1084,6 +1174,37 @@ def delete_question(qid: int, profile: int = Query(...), _user=Depends(current_u
         return {"deleted": qid}
 
 
+@app.post("/api/questions/cleanup-empty-drafts")
+def cleanup_empty_drafts(profile: int = Query(...), _user=Depends(current_user)):
+    """一键清理空题：删掉该档案下题目为空的草稿/失败题（识别失败攒下的
+    “(无题干)”空草稿），已确认/已掌握的题不动。子表（复习/问答/审校/附件）
+    跟着清；原图文件只在没有其他题再引用它时才删（多题共用一张图）。"""
+    with conn() as c:
+        get_profile(c, profile)
+        rows = c.execute(
+            """SELECT id, original_image FROM questions WHERE profile_id=?
+                 AND TRIM(question_text)='' AND recognition_status IN ('draft','failed')""",
+            (profile,)).fetchall()
+        ids = [r["id"] for r in rows]
+        images = [r["original_image"] for r in rows if r["original_image"]]
+        for qid in ids:
+            variants = [r[0] for r in c.execute(
+                "SELECT id FROM questions WHERE variant_of=?", (qid,))]
+            for vid in variants:
+                for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments"):
+                    c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (vid,))
+                c.execute("DELETE FROM questions WHERE id=?", (vid,))
+            for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments"):
+                c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
+            c.execute("DELETE FROM questions WHERE id=?", (qid,))
+        for img in images:
+            still = c.execute("SELECT COUNT(*) FROM questions WHERE original_image=?",
+                              (img,)).fetchone()[0]
+            if not still:
+                (UPLOAD_DIR / img).unlink(missing_ok=True)
+        return {"deleted": len(ids), "ids": ids}
+
+
 @app.post("/api/questions/{qid}/variant")
 async def generate_variant_endpoint(qid: int, profile: int = Query(...)):
     """变式题生成（真功能）：错2次以上、每题最多1道。
@@ -1154,21 +1275,27 @@ def _review_reason(q):
 
 
 @app.get("/api/admin/review-queue")
-def review_queue(profile: int | None = None, _user=Depends(current_user)):
+def review_queue(profile: int | None = None, subject: str | None = None,
+                 _user=Depends(current_user)):
     """待审校队列：needs_review / 识别失败 / AI 推测错因的草稿题。
     低置信度在上传时已置 needs_review=1，不再单列 confidence 条件，
     否则家长手动确认过的题永远出不了队列。
-    不传 profile 时返回两娃的（家长总览），每条带所属档案。"""
+    不传 profile 时返回两娃的（家长总览），每条带所属档案。
+    subject 传了只返回该科；空题（题干为空的失败草稿）不在队列里显示，
+    走设置页“一键清理空题”删掉。"""
     with conn() as c:
         # OR 组必须加括号，否则 AND profile_id 只绑在最后一项上（两娃隔离失效）
-        sql = """SELECT * FROM questions WHERE
-                 (needs_review=1 OR recognition_status='failed'
+        sql = """SELECT * FROM questions WHERE TRIM(question_text)<>''
+                 AND (needs_review=1 OR recognition_status='failed'
                   OR (error_reason<>'' AND recognition_status='draft'))"""
         args = []
         if profile is not None:
             get_profile(c, profile)
             sql += " AND profile_id=?"
             args.append(profile)
+        if subject:
+            sql += " AND subject=?"
+            args.append(subject)
         sql += " ORDER BY created_at DESC"
         out = []
         for r in c.execute(sql, args):
@@ -1241,8 +1368,12 @@ def weekly(profile: int = Query(...), week: str | None = None):
         monday = date.fromisoformat(week) if week else today_d - timedelta(days=today_d.weekday())
         sunday = monday + timedelta(days=6)
         ws, we = monday.isoformat(), sunday.isoformat()
+        # 本周新增：只算有题干的真题（空题草稿不算，免得“本周新增 6 道”
+        # 和实际题数对不上）；草稿/失败/已确认都算，只要题干非空。
         new_count = c.execute(
-            "SELECT COUNT(*) FROM questions WHERE profile_id=? AND substr(created_at,1,10) BETWEEN ? AND ?",
+            """SELECT COUNT(*) FROM questions WHERE profile_id=?
+                 AND TRIM(question_text)<>''
+                 AND substr(created_at,1,10) BETWEEN ? AND ?""",
             (profile, ws, we)).fetchone()[0]
         revs = c.execute(
             "SELECT result FROM reviews WHERE profile_id=? AND review_date BETWEEN ? AND ?",

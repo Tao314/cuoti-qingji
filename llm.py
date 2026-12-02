@@ -43,6 +43,9 @@ UPLOAD_RATE_LIMIT_MAX_DELAY = 5.0
 # 测试连接整轮封顶（秒）：文本 + 视觉兜底加起来不超过这个数，免得用户
 # 点了按钮干等一分钟还以为没反应。文本占一半预算，视觉拿剩下的。
 TEST_PING_TOTAL_TIMEOUT = 30.0
+# 一张图最多认出多少道错题：试卷一页常有 10-20 道题，超过只取前 10 道，
+# 并在 recognition_warnings 里说明，避免一次返回几十道把页面和复习计划撑爆。
+MAX_QUESTIONS_PER_IMAGE = 10
 MAX_RETRIES = 1  # 超时/网络/服务端 5xx 只重试 1 次
 RATE_LIMIT_MAX_RETRIES = 3  # 429 单独多给机会：最多重试 3 次（共 4 发）
 # 429 无 retry-after 时的退避（秒）：5 -> 10 -> 20；有 retry-after 就按它等（上限 120 秒）。
@@ -66,12 +69,13 @@ VISION_FIELDS = [
     "confidence", "needs_review",
 ]
 
-VISION_SYSTEM_PROMPT = """你是一名严谨的中小学作业识别与错题整理助手。任务：从作业照片中识别一道已经做错的题目，整理成结构化数据。
-基本原则：只识别照片中真实存在的内容，不得自行补充题目条件；保留学生的原始题目、手写答案和解题步骤，不得把学生的错误答案改写成正确答案；无法辨认的内容标记为不确定，不得猜测；区分照片中明确可见的错误和你推测的错误原因；正确解答必须经过独立推理，不得直接沿用学生的错误步骤；照片含多道题时只处理最明显的一道错题，不要合并多题；不得为填满字段而编造内容。
-识别要求：题目完整识别题干，保留数字、单位、符号、括号和选项，数学公式用 LaTeX 表示（如 x^2+3x+2、\\frac{1}{2}、\\sqrt{5}、\\geq）；几何题识别已知条件、图形标注和问题；不确定的字符用 [?] 占位。学生答案保留原始手写，尽量按原解题顺序，不得擅自修正，看不清的步骤明确标记。错因先指出具体错在哪一步，再判断可能涉及的知识点；无法判断学生真实思维过程时 error_reason 为空字符串；不要把计算错误直接归类为知识点不会。正确解答用该年级常规课堂方法，按步骤拆分，每步逻辑正确。
-识别质量：图片模糊、倾斜、遮挡、反光、缺少题目条件时在 recognition_warnings 中说明；关键数字或运算符无法辨认、题目条件不完整、手写步骤无法可靠识别、正确答案无法确定、题目与答案可能对应不上时，needs_review 为 true。
-照片可能横拍、旋转、文字方向不正：先按文字实际方向辨认，不要因为方向就报失败；一页多道题时只处理最明显的一道错题（有圈画、打叉或手写答案明显错误的那道），不要合并多题。
-输出格式：只输出合法 JSON，不输出 Markdown 代码块和额外解释。字段：subject（科目）、question_text（完整题目文本）、question_type（题型）、student_answer（学生原始答案）、correct_answer（正确答案）、observed_error（可观察到的具体错误）、error_reason（推测的错误原因，不能确定时为空字符串）、knowledge_points（知识点数组）、solution_steps（正确解题步骤数组）、recognition_warnings（识别问题数组）、confidence（high/medium/low）、needs_review（布尔值）。"""
+VISION_SYSTEM_PROMPT = """你是一名严谨的中小学作业识别与错题整理助手。任务：从作业照片中识别图上所有已经做错的题目，逐道整理成结构化数据。
+基本原则：只识别照片中真实存在的内容，不得自行补充题目条件；保留学生的原始题目、手写答案和解题步骤，不得把学生的错误答案改写成正确答案；无法辨认的内容标记为不确定，不得猜测；区分照片中明确可见的错误和你推测的错误原因；正确解答必须经过独立推理，不得直接沿用学生的错误步骤；不得为填满字段而编造内容。
+识别要求：每道题的题目都要完整识别题干，保留数字、单位、符号、括号和选项，不要只写题号；数学公式用 LaTeX 表示（如 x^2+3x+2、\\frac{1}{2}、\\sqrt{5}、\\geq）；几何题识别已知条件、图形标注和问题；不确定的字符用 [?] 占位。学生答案保留原始手写，尽量按原解题顺序，不得擅自修正，看不清的步骤明确标记。错因先指出具体错在哪一步，再判断可能涉及的知识点；无法判断学生真实思维过程时 error_reason 为空字符串；不要把计算错误直接归类为知识点不会。正确解答用该年级常规课堂方法，按步骤拆分，每步逻辑正确。
+只收做错的题：全对的题、没做的题不要进结果；图上没有做错的题时 questions 为空数组。
+识别质量：图片模糊、倾斜、遮挡、反光、缺少题目条件时在 recognition_warnings 中说明；关键数字或运算符无法辨认、题目条件不完整、手写步骤无法可靠识别、正确答案无法确定、题目与答案可能对应不上时，该题的 needs_review 为 true。
+照片可能横拍、旋转、文字方向不正：先按文字实际方向辨认，不要因为方向就报失败；一页多道题时逐道识别，不要只认最明显的一道、不要合并多题。
+输出格式：只输出合法 JSON，不输出 Markdown 代码块和额外解释。格式：{"questions": [...], "recognition_warnings": [...]}。questions 里的每道题字段：subject（科目）、question_text（完整题目文本，不要只写题号）、question_type（题型）、student_answer（学生原始答案）、correct_answer（正确答案）、observed_error（可观察到的具体错误）、error_reason（推测的错误原因，不能确定时为空字符串）、knowledge_points（知识点数组）、solution_steps（正确解题步骤数组）、confidence（high/medium/low）、needs_review（布尔值）。认不准的字段写空字符串或标 [?]，不要猜。"""
 
 QA_SYSTEM_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。回答简短，控制在 200 字以内。"""
 
@@ -359,6 +363,38 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
 
 
+def _normalize_vision_item(item):
+    """把视觉返回的一道题规范化：空题干的丢掉（调用方过滤），字段缺失给
+    默认值，列表字段只接受数组。返回 None 表示这条不是一道有效的题。"""
+    if not isinstance(item, dict):
+        return None
+    qtext = str(item.get("question_text") or "").strip()
+    if not qtext:
+        return None
+
+    def _s(k):
+        v = item.get(k)
+        return str(v).strip() if v is not None else ""
+
+    def _lst(k):
+        v = item.get(k)
+        if isinstance(v, list):
+            return [str(x) for x in v]
+        return [str(v)] if v else []
+
+    conf = item.get("confidence")
+    return {
+        "subject": _s("subject"), "question_text": qtext,
+        "question_type": _s("question_type"), "student_answer": _s("student_answer"),
+        "correct_answer": _s("correct_answer"), "observed_error": _s("observed_error"),
+        "error_reason": _s("error_reason"),
+        "knowledge_points": _lst("knowledge_points"),
+        "solution_steps": _lst("solution_steps"),
+        "confidence": conf if conf in ("high", "medium", "low") else "low",
+        "needs_review": bool(item.get("needs_review")),
+    }
+
+
 async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None,
                        upload_mode=False):
     """拍照 -> 结构化 JSON。返回 dict（字段见 VISION_FIELDS）。
@@ -407,12 +443,33 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     else:
         raw, model_used = await _vision_with_fallback(messages, cfg, VISION_TIMEOUT)
     data = _parse_json(raw)
-    out = {k: data.get(k, "" if k in ("subject", "question_text", "question_type",
+    # 新格式：{"questions": [...], "recognition_warnings": [...]}；
+    # 旧格式兼容：直接就是一道题的字段（没有 questions 数组时按一道处理）。
+    top_warnings = data.get("recognition_warnings")
+    top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
+    raw_items = data.get("questions")
+    if isinstance(raw_items, list):
+        total = len(raw_items)
+    elif data.get("question_text"):
+        raw_items, total = [data], 1
+    else:
+        raw_items, total = [], 0
+    items = [it for it in (_normalize_vision_item(x) for x in raw_items) if it]
+    if total > MAX_QUESTIONS_PER_IMAGE:
+        top_warnings = top_warnings + [
+            f"图上共认出 {total} 道错题，只取前 {MAX_QUESTIONS_PER_IMAGE} 道"]
+    items = items[:MAX_QUESTIONS_PER_IMAGE]
+    # 顶层字段保留第一道题的内容，供旧调用方（重识、旧测试）直接读；
+    # 新调用方读 out["questions"] 拿全部。
+    first = items[0] if items else {}
+    out = {k: first.get(k, "" if k in ("subject", "question_text", "question_type",
                                        "student_answer", "correct_answer",
                                        "observed_error", "error_reason") else
-           [] if k in ("knowledge_points", "solution_steps", "recognition_warnings") else
+           [] if k in ("knowledge_points", "solution_steps") else
            "low" if k == "confidence" else True)
-           for k in VISION_FIELDS}
+           for k in VISION_FIELDS if k != "recognition_warnings"}
+    out["questions"] = items
+    out["recognition_warnings"] = top_warnings
     out["ai_raw_json"] = raw
     out["vision_model_used"] = model_used
     return out

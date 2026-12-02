@@ -28,8 +28,11 @@ def _img():
 
 
 def _mk(profile=1, confirm=True):
-    r = client.post("/api/questions/upload", data={"profile": profile, "subject": "数学"},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    # 手动录入建草稿（无 Key 上传失败不再自动留空草稿，见 test_multi_question）
+    r = client.post("/api/questions/manual",
+                    json={"profile": profile, "subject": "数学",
+                          "question_text": "2(x+3)=14，x=?", "student_answer": "2x+3=14",
+                          "correct_answer": "x=4"})
     assert r.status_code == 200, r.text
     q = r.json()
     if confirm:
@@ -48,11 +51,14 @@ def test_profiles_seeded():
     assert len(ps) == 2 and ps[0]["grade"] == "初三" and ps[1]["grade"] == "小学四年级"
 
 
-def test_upload_without_key_keeps_draft():
-    # 无真 Key：LLM 失败，保留草稿/failed，不丢图
-    q = _mk(confirm=False)
-    assert q["recognition_status"] == "failed"
-    assert q["original_image"].startswith("1/")
+def test_upload_without_key_creates_no_empty_draft():
+    # 无真 Key：LLM 失败，不建空题，只回 questions=[] + 失败原因，不丢图路径也不留空行
+    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
+                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    q = r.json()
+    assert q["questions"] == [] and q["recognition_status"] == "failed"
+    assert q["recognition_warnings"]
 
 
 def test_confirm_requires_question_and_answer():
