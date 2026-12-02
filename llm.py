@@ -3,6 +3,7 @@ Key、模型名、base_url 全放环境变量，代码里不写死、不留真 K
 GLM 默认；DeepSeek 备用。视觉：GLM 用 glm-4.6v-flash；
 DeepSeek 视觉只有实验版 deepseek-v4-flash-vision-exp（deepseek-chat 不认图）。
 """
+import asyncio
 import base64
 import json
 import os
@@ -25,7 +26,10 @@ DS_TEXT_MODEL = os.environ.get("DEEPSEEK_TEXT_MODEL", "deepseek-chat")
 
 TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "40"))
 VISION_TIMEOUT = float(os.environ.get("LLM_VISION_TIMEOUT", "60"))  # 视觉看图更慢，单独放宽
-MAX_RETRIES = 1  # 只对可恢复错误重试 1 次
+MAX_RETRIES = 1  # 超时/网络/服务端 5xx 只重试 1 次
+RATE_LIMIT_MAX_RETRIES = 3  # 429 单独多给机会：最多重试 3 次（共 4 发）
+# 429 无 retry-after 时的退避（秒）：5 -> 10 -> 20；有 retry-after 就按它等（上限 120 秒）。
+RATE_LIMIT_BACKOFF = [5.0, 10.0, 20.0]
 
 # 视觉测试探针：1x1 透明 PNG（约 68 字节），只测模型接不接受图片，不花大图 token
 PROBE_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
@@ -145,9 +149,30 @@ def _image_mime(data: bytes) -> str:
     return "image/jpeg"
 
 
+def _retry_after_seconds(headers) -> float | None:
+    """读 429 的 retry-after（秒）；没有或不是数字时返回 None，走指数退避。
+    超过 120 秒的按 120 秒封顶，避免一次重试等太久。"""
+    raw = None
+    try:
+        raw = (headers or {}).get("retry-after")
+    except Exception:
+        raw = None
+    if raw is None:
+        return None
+    try:
+        v = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if v < 0:
+        return None
+    return min(v, 120.0)
+
+
 async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=True):
     """OpenAI 兼容 chat/completions。
-    重试规则：超时/网络/限流 429/服务端 5xx 重试 1 次；400/401/403 不重试。
+    重试规则：400/401/403 不重试；超时/网络/服务端 5xx 重试 1 次；
+    限流 429 单独重试最多 3 次——有 retry-after 就按它等，没有就按
+    5/10/20 秒指数退避（等完再发，不连点刷）。
     例外：400 且报错提到 response_format，说明该模型不支持 json_object，
     自动去掉 response_format 再试一次（视觉模型常见，如 gpt-4-vision）。"""
     if not api_key:
@@ -155,8 +180,9 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
     url = base_url.rstrip("/") + "/chat/completions"
     use_json = json_mode
     json_fallback_used = False
-    last = None
-    for attempt in range(MAX_RETRIES + 1):
+    rate_retries = 0
+    other_retries = 0
+    while True:
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
                 r = await client.post(
@@ -166,42 +192,48 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
                           "temperature": 0.2,
                           **({"response_format": {"type": "json_object"}} if use_json else {})},
                 )
-            if r.status_code == 400 and use_json and not json_fallback_used:
-                detail = _error_detail(r)
-                if "response_format" in detail.lower():
-                    json_fallback_used = True
-                    use_json = False
-                    continue  # 去掉 response_format 再试一次，不算重试次数外的额外调用
-                raise LLMError(f"请求失败 400：{detail}，不重试")
-            if r.status_code == 400:
-                raise LLMError(f"请求失败 400：{_error_detail(r)}，不重试")
-            if r.status_code == 429:
-                raise LLMError(f"限流 429，retry-after={r.headers.get('retry-after')}")
-            if r.status_code in (401, 403):
-                raise LLMError(f"认证失败 {r.status_code}：{_error_detail(r)}，不重试")
-            if r.status_code >= 500:
-                raise LLMError(f"服务端错误 {r.status_code}：{_error_detail(r)}")
-            r.raise_for_status()
+        except (httpx.TimeoutException, httpx.TransportError) as e:
+            if other_retries >= MAX_RETRIES:
+                raise LLMError(f"LLM 调用失败：超时/网络错误：{e}") from e
+            other_retries += 1
+            continue
+        if r.status_code == 400 and use_json and not json_fallback_used:
+            detail = _error_detail(r)
+            if "response_format" in detail.lower():
+                json_fallback_used = True
+                use_json = False
+                continue  # 去掉 response_format 再试一次，不算重试次数外的额外调用
+            raise LLMError(f"请求失败 400：{detail}，不重试")
+        if r.status_code == 400:
+            raise LLMError(f"请求失败 400：{_error_detail(r)}，不重试")
+        if r.status_code == 429:
+            detail = _error_detail(r)
+            if rate_retries >= RATE_LIMIT_MAX_RETRIES:
+                raise LLMError(f"限流 429，已重试 {RATE_LIMIT_MAX_RETRIES} 次：{detail}。"
+                               f"GLM 限流了，等一两分钟再点重试，不要连点")
+            delay = _retry_after_seconds(r.headers)
+            if delay is None:
+                delay = RATE_LIMIT_BACKOFF[min(rate_retries, len(RATE_LIMIT_BACKOFF) - 1)]
+            rate_retries += 1
+            await asyncio.sleep(delay)
+            continue
+        if r.status_code in (401, 403):
+            raise LLMError(f"认证失败 {r.status_code}：{_error_detail(r)}，不重试")
+        if r.status_code >= 500:
+            if other_retries >= MAX_RETRIES:
+                raise LLMError(f"LLM 调用失败：服务端错误 {r.status_code}：{_error_detail(r)}")
+            other_retries += 1
+            continue
+        if r.status_code != 200:
+            raise LLMError(f"请求失败 {r.status_code}：{_error_detail(r)}，不重试")
+        try:
             data = r.json()
             content = data["choices"][0]["message"]["content"]
-            if content is None:
-                raise LLMError("LLM 返回内容为空")
-            return content
-        except httpx.HTTPStatusError as e:
-            detail = _error_detail(e.response) if e.response is not None else ""
-            code = e.response.status_code if e.response is not None else 0
-            if 400 <= code < 500:
-                raise LLMError(f"请求失败 {code}：{detail}，不重试") from e
-            last = LLMError(f"服务端错误 {code}：{detail}")
-        except (httpx.TimeoutException, httpx.TransportError) as e:
-            last = LLMError(f"超时/网络错误：{e}")
-        except LLMError as e:
-            if "不重试" in str(e):
-                raise
-            last = e
-        if attempt == MAX_RETRIES:
-            raise LLMError(f"LLM 调用失败：{last}") from last
-    raise LLMError(str(last))
+        except Exception as e:
+            raise LLMError(f"LLM 返回解析失败：{e}") from e
+        if content is None:
+            raise LLMError("LLM 返回内容为空")
+        return content
 
 
 async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None):

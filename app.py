@@ -759,10 +759,12 @@ def _compress_image(src: Path, dst: Path):
     # 手机横拍的照片常带 EXIF 方向：先按 EXIF 转正再压缩，否则发给视觉模型的图
     # 本身就是横着的，文字方向不正、识别率大跌（真实失败照片就是横拍的语文卷）。
     im = ImageOps.exif_transpose(im)
-    im.thumbnail((2000, 2000))
+    # 视觉用图压到最长边 1600px、JPEG 80：降 token 量、少撞 GLM 限流，
+    # 手写字仍够清晰（再小会糊，1600 是经验平衡点）。
+    im.thumbnail((1600, 1600))
     if im.mode in ("RGBA", "P"):
         im = im.convert("RGB")
-    im.save(dst, "JPEG", quality=85)
+    im.save(dst, "JPEG", quality=80)
 
 
 @app.post("/api/questions/upload")
@@ -799,7 +801,12 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         ai_raw = fields.pop("ai_raw_json", "")
         status = "draft"
     except Exception as e:  # LLM 失败：保留草稿 + 手动录入兜底
-        fields = {"recognition_warnings": [f"AI 识别失败：{e}，请手动填写"]}
+        msg = str(e)
+        if "限流 429" in msg:
+            warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
+        else:
+            warning = f"AI 识别失败：{msg}，请手动填写"
+        fields = {"recognition_warnings": [warning]}
         ai_raw = fields["recognition_warnings"][0]
         status = "failed"
     # 3) 再写库（识别失败/低置信/模型要求复核的题进待审校队列）
@@ -827,6 +834,54 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         c.execute("INSERT INTO attachments (question_id, file_path) VALUES (?,?)", (qid, rel))
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
         d["recognition_warnings"] = fields.get("recognition_warnings") or []
+        return d
+
+
+@app.post("/api/questions/{qid}/re-recognize")
+async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(current_user)):
+    """重试识别：用已存的原图再调一次视觉，不用重新上传。
+    失败也返回 200 + status=failed（和上传同一口径），前端直接按核对卡重渲染，
+    429 时卡上照样显示“等一两分钟再点重试，不要连点”。"""
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        prof = get_profile(c, profile)
+    if not q["original_image"]:
+        raise HTTPException(400, "这道题没有原图，请重新上传")
+    path = UPLOAD_DIR / q["original_image"]
+    if not path.exists():
+        raise HTTPException(400, "原图找不到了，请重新上传")
+    cfg = settings.get_llm_config()
+    try:
+        fields = await llm_mod.vision_extract(str(path), grade=prof["grade"],
+                                              subject_hint=q["subject"], config=cfg)
+        ai_raw = fields.pop("ai_raw_json", "")
+        status = "draft"
+        warnings = fields.get("recognition_warnings") or []
+    except Exception as e:
+        msg = str(e)
+        if "限流 429" in msg:
+            warnings = [f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"]
+        else:
+            warnings = [f"AI 识别失败：{msg}，请手动填写"]
+        fields = {"recognition_warnings": warnings}
+        ai_raw = warnings[0]
+        status = "failed"
+    needs_review = 1 if (status == "failed" or fields.get("needs_review")
+                         or fields.get("confidence") == "low") else 0
+    with conn() as c:
+        c.execute(
+            """UPDATE questions SET question_type=?, question_text=?, student_answer=?,
+                 correct_answer=?, observed_error=?, error_reason=?, knowledge_points=?,
+                 solution_steps=?, recognition_status=?, confidence=?, needs_review=?,
+                 ai_raw_json=?, updated_at=datetime('now','localtime') WHERE id=?""",
+            (fields.get("question_type") or "", fields.get("question_text") or "",
+             fields.get("student_answer") or "", fields.get("correct_answer") or "",
+             fields.get("observed_error") or "", fields.get("error_reason") or "",
+             json.dumps(fields.get("knowledge_points") or [], ensure_ascii=False),
+             json.dumps(fields.get("solution_steps") or [], ensure_ascii=False),
+             status, fields.get("confidence") or "low", needs_review, ai_raw, qid))
+        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        d["recognition_warnings"] = warnings
         return d
 
 
