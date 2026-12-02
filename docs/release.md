@@ -21,8 +21,8 @@ tar czf wrong-backup-$(date +%F).tar.gz -C /opt/wrong-question-system wrong_ques
 cd /opt/wrong-question-system
 git pull origin main
 
-# 3. 更新依赖并重启（或直接跑 ./install.sh，一步到位）
-./install.sh
+# 3. 更新依赖并重启（或直接跑 bash install.sh，一步到位；GitHub 推文件不保留可执行权限，别用 ./install.sh）
+bash install.sh
 ```
 
 `install.sh` 会做：建 venv、装依赖、装 systemd 服务 `wrong-question`、重启服务、健康检查。

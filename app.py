@@ -36,16 +36,53 @@ INTERVALS = [1, 2, 4, 7, 15, 30]  # 天
 DAILY_MINUTES = 15
 # 时间权重（分钟）：简单 1 / 普通 2 / 综合 3
 TIME_WEIGHT = {"simple": 1, "normal": 2, "hard": 3}
-# 年级 -> 科目（2026-12-02 Tristan 改主意：数学、语文、英语、科学四科都做。
-# 物理/化学/生物/历史/地理以后再加：只往这张映射和 FUTURE_SUBJECTS 里加，不改表、不改接口。）
+# 学科池（2026-12-02 Tristan 定：每个孩子从池子里勾选，至少 1 科；
+# 以后加新科只往 SUBJECT_POOL 里加，不改表、不改接口）。
+SUBJECT_POOL = ["数学", "语文", "英语", "科学", "物理", "化学", "生物", "历史", "地理"]
+# 年级 -> 新建孩子时的默认推荐科目（不再是硬性映射，各孩子可自选）。
 GRADE_SUBJECTS = {"初三": ["数学", "语文", "英语", "科学"],
                   "小学四年级": ["数学", "语文", "英语", "科学"]}
 ACTIVE_SUBJECTS = ["数学", "语文", "英语", "科学"]
 FUTURE_SUBJECTS = ["物理", "化学", "生物", "历史", "地理"]
 
 
-def subjects_for_grade(grade):
+def default_subjects_for_grade(grade):
     return list(GRADE_SUBJECTS.get(grade, ACTIVE_SUBJECTS))
+
+
+def subjects_for_grade(grade):
+    return default_subjects_for_grade(grade)
+
+
+def normalize_subjects(subjects):
+    """校验孩子自选学科：必须在池子里、至少 1 科、去重保序。"""
+    if not isinstance(subjects, list) or not subjects:
+        raise HTTPException(400, "每个孩子至少选 1 门学科")
+    out = []
+    for s in subjects:
+        if s not in SUBJECT_POOL:
+            raise HTTPException(400, f"不在学科池里：{s}")
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def profile_subjects(prof):
+    """该孩子自己的学科列表；老库/空值时按年级默认推荐回落。"""
+    try:
+        subs = json.loads(prof["subjects"] or "[]")
+    except (json.JSONDecodeError, TypeError, KeyError):
+        subs = []
+    if not subs:
+        return default_subjects_for_grade(prof["grade"])
+    return [s for s in subs if s in SUBJECT_POOL] or default_subjects_for_grade(prof["grade"])
+
+
+def profile_out(row):
+    d = dict(row)
+    d["subjects"] = profile_subjects(row)
+    d["active"] = bool(row["active"])
+    return d
 
 app = FastAPI(title="错题整理系统")
 app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
@@ -57,6 +94,7 @@ PRAGMA busy_timeout=5000;
 CREATE TABLE IF NOT EXISTS profiles (
   id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, grade TEXT NOT NULL,
   daily_limit INTEGER NOT NULL DEFAULT 5, daily_minutes INTEGER NOT NULL DEFAULT 15,
+  subjects TEXT NOT NULL DEFAULT '[]',
   active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS questions (
@@ -156,10 +194,24 @@ def init_db():
                 ("reviewed_at", "ALTER TABLE questions ADD COLUMN reviewed_at TEXT DEFAULT ''")):
             if col not in cols:
                 c.execute(ddl)
+        # profiles 加 subjects 列：老库现有两娃迁移成按年级默认的四科
+        pcols = {r[1] for r in c.execute("PRAGMA table_info(profiles)")}
+        if "subjects" not in pcols:
+            c.execute("ALTER TABLE profiles ADD COLUMN subjects TEXT NOT NULL DEFAULT '[]'")
+        for r in c.execute("SELECT id, grade, subjects FROM profiles"):
+            try:
+                subs = json.loads(r["subjects"] or "[]")
+            except json.JSONDecodeError:
+                subs = []
+            if not subs:
+                c.execute("UPDATE profiles SET subjects=? WHERE id=?",
+                          (json.dumps(default_subjects_for_grade(r["grade"]), ensure_ascii=False), r["id"]))
         n = c.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
         if n == 0:
-            c.execute("INSERT INTO profiles (name, grade, daily_limit) VALUES ('初三孩子','初三',5)")
-            c.execute("INSERT INTO profiles (name, grade, daily_limit) VALUES ('四年级孩子','小学四年级',3)")
+            c.execute("INSERT INTO profiles (name, grade, daily_limit, subjects) VALUES ('初三孩子','初三',5,?)",
+                      (json.dumps(default_subjects_for_grade("初三"), ensure_ascii=False),))
+            c.execute("INSERT INTO profiles (name, grade, daily_limit, subjects) VALUES ('四年级孩子','小学四年级',3,?)",
+                      (json.dumps(default_subjects_for_grade("小学四年级"), ensure_ascii=False),))
 
 
 init_db()
@@ -264,6 +316,14 @@ def row2dict(r):
 
 def get_profile(c, pid):
     p = c.execute("SELECT * FROM profiles WHERE id=? AND active=1", (pid,)).fetchone()
+    if not p:
+        raise HTTPException(404, "档案不存在")
+    return p
+
+
+def get_profile_any(c, pid):
+    """管理员管孩子用：停用的档案也能取到（改/启用/删除），孩子端仍只认启用的。"""
+    p = c.execute("SELECT * FROM profiles WHERE id=?", (pid,)).fetchone()
     if not p:
         raise HTTPException(404, "档案不存在")
     return p
@@ -482,14 +542,14 @@ def update_user(uid: int, body: AdminUserUpdate, admin=Depends(require_admin)):
 
 @app.get("/api/subjects")
 def list_subjects(profile: int | None = None):
-    """按档案年级返回该年级的四科；不传 profile 返回四科并集。
-    以后加科只改 GRADE_SUBJECTS。"""
+    """按该孩子自己的学科列表返回；不传 profile 返回学科池（供设置页勾选）。
+    以后加新科只往 SUBJECT_POOL 里加。"""
     if profile is None:
-        return {"subjects": list(ACTIVE_SUBJECTS)}
+        return {"subjects": list(SUBJECT_POOL)}
     with conn() as c:
         prof = get_profile(c, profile)
         return {"profile": profile, "grade": prof["grade"],
-                "subjects": subjects_for_grade(prof["grade"])}
+                "subjects": profile_subjects(prof)}
 
 
 @app.get("/api/stats")
@@ -520,15 +580,15 @@ def stats(profile: int = Query(...)):
         while d.isoformat() in days:
             streak += 1
             d -= timedelta(days=1)
-        return {"profile": dict(prof), "total": total, "mastered": mastered,
+        return {"profile": profile_out(prof), "total": total, "mastered": mastered,
                 "mastery_rate": round(mastered / total, 2) if total else 0,
                 "due": due, "streak": streak,
                 "by_subject": [{"subject": s,
                                 "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND subject=? AND recognition_status IN ('confirmed','mastered')", (profile, s)).fetchone()[0],
                                 "mastered": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND subject=? AND mastery_status='mastered'", (profile, s)).fetchone()[0],
                                 "due": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND subject=? AND recognition_status='confirmed' AND mastery_status='learning' AND next_review_date<=?", (profile, s, date.today().isoformat())).fetchone()[0]}
-                               for s in subjects_for_grade(prof["grade"])],
-                "subjects": subjects_for_grade(prof["grade"]),
+                               for s in profile_subjects(prof)],
+                "subjects": profile_subjects(prof),
                 "week": [{"date": k, "count": v} for k, v in week.items()],
                 "week_total": sum(week.values())}
 # ---------- settings（系统设置：Key 由家长在设置页自己填） ----------
@@ -546,12 +606,12 @@ class SettingsBody(BaseModel):
 
 
 @app.get("/api/settings")
-def get_settings(_admin=Depends(require_admin)):
+def get_settings(_user=Depends(current_user)):
     return settings.get_masked_settings()
 
 
 @app.put("/api/settings")
-def update_settings(body: SettingsBody, _admin=Depends(require_admin)):
+def update_settings(body: SettingsBody, _user=Depends(current_user)):
     data = body.model_dump(exclude_none=True)
     if data.get("llm_provider") not in (None, "glm", "deepseek"):
         raise HTTPException(400, "llm_provider 只能是 glm/deepseek")
@@ -571,7 +631,7 @@ class SettingsTestBody(BaseModel):
 
 
 @app.post("/api/settings/test")
-async def test_settings(body: SettingsTestBody | None = None, _admin=Depends(require_admin)):
+async def test_settings(body: SettingsTestBody | None = None, _user=Depends(current_user)):
     cfg = settings.get_llm_config()
     if body and body.llm_provider in ("glm", "deepseek"):
         cfg = settings.get_llm_config(body.llm_provider)
@@ -582,31 +642,109 @@ async def test_settings(body: SettingsTestBody | None = None, _admin=Depends(req
     return {"ok": ok, "provider": cfg["provider"], "model": cfg["text_model"], "message": msg}
 
 
-# ---------- profiles ----------
+# ---------- profiles（孩子管理：登录用户都能设孩子） ----------
+# 每个孩子独立：名字/年级/每日上限/学科列表都可设，互不影响。
+# 删除策略：默认只停用档案，错题保留（可再启用）；彻底删除需显式
+# delete_questions=true，那时才连该孩子的错题/复习/问答一起删。
 @app.get("/api/profiles")
-def list_profiles():
+def list_profiles(request: Request, include_inactive: bool = False):
     with conn() as c:
-        return [dict(r) for r in c.execute(
-            "SELECT * FROM profiles WHERE active=1 ORDER BY id")]
+        if include_inactive:
+            rows = c.execute("SELECT * FROM profiles ORDER BY id")
+        else:
+            rows = c.execute("SELECT * FROM profiles WHERE active=1 ORDER BY id")
+        return [profile_out(r) for r in rows]
+
+
+def _check_profile_fields(name=None, grade=None, daily_limit=None, daily_minutes=None):
+    if name is not None and not (1 <= len(name.strip()) <= 20):
+        raise HTTPException(400, "孩子名字 1-20 个字符")
+    if grade is not None and not (1 <= len(grade.strip()) <= 20):
+        raise HTTPException(400, "年级 1-20 个字符")
+    if daily_limit is not None and not (1 <= daily_limit <= 10):
+        raise HTTPException(400, "每日题量上限 1-10 道")
+    if daily_minutes is not None and not (5 <= daily_minutes <= 15):
+        raise HTTPException(400, "每日分钟上限 5-15 分钟")
+
+
+class ProfileCreate(BaseModel):
+    name: str
+    grade: str
+    daily_limit: int = 5
+    daily_minutes: int = 15
+    subjects: list[str] | None = None
+
+
+@app.post("/api/profiles")
+def create_profile(body: ProfileCreate, _user=Depends(current_user)):
+    _check_profile_fields(body.name, body.grade, body.daily_limit, body.daily_minutes)
+    subs = (normalize_subjects(body.subjects) if body.subjects is not None
+            else default_subjects_for_grade(body.grade.strip()))
+    with conn() as c:
+        cur = c.execute(
+            "INSERT INTO profiles (name, grade, daily_limit, daily_minutes, subjects) VALUES (?,?,?,?,?)",
+            (body.name.strip(), body.grade.strip(), body.daily_limit, body.daily_minutes,
+             json.dumps(subs, ensure_ascii=False)))
+        return profile_out(c.execute("SELECT * FROM profiles WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
 class ProfileUpdate(BaseModel):
     name: str | None = None
+    grade: str | None = None
     daily_limit: int | None = None
     daily_minutes: int | None = None
+    subjects: list[str] | None = None
+    active: bool | None = None
 
 
 @app.put("/api/profiles/{pid}")
-def update_profile(pid: int, body: ProfileUpdate, _admin=Depends(require_admin)):
+def update_profile(pid: int, body: ProfileUpdate, _user=Depends(current_user)):
+    _check_profile_fields(body.name, body.grade, body.daily_limit, body.daily_minutes)
+    subs = normalize_subjects(body.subjects) if body.subjects is not None else None
     with conn() as c:
-        get_profile(c, pid)
+        get_profile_any(c, pid)
         if body.name is not None:
-            c.execute("UPDATE profiles SET name=? WHERE id=?", (body.name, pid))
+            c.execute("UPDATE profiles SET name=? WHERE id=?", (body.name.strip(), pid))
+        if body.grade is not None:
+            c.execute("UPDATE profiles SET grade=? WHERE id=?", (body.grade.strip(), pid))
         if body.daily_limit is not None:
             c.execute("UPDATE profiles SET daily_limit=? WHERE id=?", (body.daily_limit, pid))
         if body.daily_minutes is not None:
             c.execute("UPDATE profiles SET daily_minutes=? WHERE id=?", (body.daily_minutes, pid))
-        return dict(c.execute("SELECT * FROM profiles WHERE id=?", (pid,)).fetchone())
+        if subs is not None:
+            c.execute("UPDATE profiles SET subjects=? WHERE id=?",
+                      (json.dumps(subs, ensure_ascii=False), pid))
+        if body.active is not None:
+            if body.active is False:
+                n_active = c.execute("SELECT COUNT(*) FROM profiles WHERE active=1").fetchone()[0]
+                row = c.execute("SELECT active FROM profiles WHERE id=?", (pid,)).fetchone()
+                if row["active"] and n_active <= 1:
+                    raise HTTPException(400, "至少保留一个启用的孩子档案")
+            c.execute("UPDATE profiles SET active=? WHERE id=?", (1 if body.active else 0, pid))
+        return profile_out(c.execute("SELECT * FROM profiles WHERE id=?", (pid,)).fetchone())
+
+
+@app.delete("/api/profiles/{pid}")
+def delete_profile(pid: int, delete_questions: bool = False, _user=Depends(current_user)):
+    with conn() as c:
+        row = get_profile_any(c, pid)
+        if delete_questions:
+            # 彻底删除：先删该孩子的题（外键无级联，顺序：问答/复习/审校/附件/题）
+            c.execute("DELETE FROM ai_qa WHERE profile_id=?", (pid,))
+            c.execute("DELETE FROM reviews WHERE profile_id=?", (pid,))
+            c.execute("DELETE FROM admin_reviews WHERE profile_id=?", (pid,))
+            c.execute("DELETE FROM attachments WHERE question_id IN (SELECT id FROM questions WHERE profile_id=?)", (pid,))
+            # 变式题自引用原题：先删变式题，再删原题，否则外键报错
+            c.execute("DELETE FROM questions WHERE variant_of IN (SELECT id FROM questions WHERE profile_id=?)", (pid,))
+            c.execute("DELETE FROM questions WHERE profile_id=?", (pid,))
+            c.execute("DELETE FROM profiles WHERE id=?", (pid,))
+            return {"profile_id": pid, "deactivated": False, "questions_deleted": True}
+        if row["active"]:
+            n_active = c.execute("SELECT COUNT(*) FROM profiles WHERE active=1").fetchone()[0]
+            if n_active <= 1:
+                raise HTTPException(400, "至少保留一个启用的孩子档案")
+        c.execute("UPDATE profiles SET active=0 WHERE id=?", (pid,))
+        return {"profile_id": pid, "deactivated": True, "questions_deleted": False}
 
 
 # ---------- upload / confirm ----------
@@ -627,9 +765,9 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     # 科目校验：不在该年级四科里直接 400，不静默归为数学
     with conn() as c:
         prof = get_profile(c, profile)
-    allowed = subjects_for_grade(prof["grade"])
+    allowed = profile_subjects(prof)
     if subject not in allowed:
-        raise HTTPException(400, f"科目不在该年级范围：{subject}，可选 {','.join(allowed)}")
+        raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(allowed)}")
     if file.content_type not in ("image/jpeg", "image/png", "image/jpg", "image/webp"):
         raise HTTPException(400, "只支持 JPG/PNG/WebP 图片")
     raw = await file.read()
@@ -660,7 +798,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     # 3) 再写库（识别失败/低置信/模型要求复核的题进待审校队列）
     needs_review = 1 if (status == "failed" or fields.get("needs_review")
                          or fields.get("confidence") == "low") else 0
-    # LLM 返回的科目以用户选的为准：不在该年级范围时回落到提交的科目
+    # LLM 返回的科目以用户选的为准：不在该孩子学科范围时回落到提交的科目
     llm_subject = fields.get("subject") or subject
     if llm_subject not in allowed:
         llm_subject = subject
@@ -703,8 +841,8 @@ def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...)):
     with conn() as c:
         q = get_question(c, qid, profile)
         prof = get_profile(c, profile)
-        if body.subject is not None and body.subject not in subjects_for_grade(prof["grade"]):
-            raise HTTPException(400, f"科目不在该年级范围：{body.subject}")
+        if body.subject is not None and body.subject not in profile_subjects(prof):
+            raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
         if q["recognition_status"] == "mastered":
             raise HTTPException(400, "已掌握的题不用再确认")
         c.execute(
@@ -744,7 +882,7 @@ def today(profile: int = Query(...)):
                 break
             out.append(row2dict(r))
             used += w
-        return {"profile": dict(prof), "date": today_s, "minutes_used": used,
+        return {"profile": profile_out(prof), "date": today_s, "minutes_used": used,
                 "minutes_budget": budget, "total_due": len(rows), "questions": out}
 
 
@@ -829,13 +967,13 @@ class QuestionUpdate(BaseModel):
 
 
 @app.put("/api/questions/{qid}")
-def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _admin=Depends(require_admin)):
+def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _user=Depends(current_user)):
     with conn() as c:
         q = get_question(c, qid, profile)
         if body.subject is not None:
             prof = get_profile(c, profile)
-            if body.subject not in subjects_for_grade(prof["grade"]):
-                raise HTTPException(400, f"科目不在该年级范围：{body.subject}")
+            if body.subject not in profile_subjects(prof):
+                raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
         sets, args = [], []
         for f in ("subject", "question_text", "student_answer", "correct_answer",
                   "observed_error", "error_reason", "difficulty", "next_review_date",
@@ -857,9 +995,18 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
 
 
 @app.delete("/api/questions/{qid}")
-def delete_question(qid: int, profile: int = Query(...), _admin=Depends(require_admin)):
+def delete_question(qid: int, profile: int = Query(...), _user=Depends(current_user)):
     with conn() as c:
         get_question(c, qid, profile)
+        # 子表先清，否则外键报错（复习/问答/审校/附件都挂在这道题上）
+        for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments"):
+            c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
+        # 变式题指向原题：先清变式题的子表再删变式题
+        variants = [r[0] for r in c.execute("SELECT id FROM questions WHERE variant_of=?", (qid,))]
+        for vid in variants:
+            for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments"):
+                c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (vid,))
+            c.execute("DELETE FROM questions WHERE id=?", (vid,))
         c.execute("DELETE FROM questions WHERE id=?", (qid,))
         return {"deleted": qid}
 
@@ -934,7 +1081,7 @@ def _review_reason(q):
 
 
 @app.get("/api/admin/review-queue")
-def review_queue(profile: int | None = None, _admin=Depends(require_admin)):
+def review_queue(profile: int | None = None, _user=Depends(current_user)):
     """待审校队列：needs_review / 识别失败 / AI 推测错因的草稿题。
     低置信度在上传时已置 needs_review=1，不再单列 confidence 条件，
     否则家长手动确认过的题永远出不了队列。
@@ -973,7 +1120,7 @@ class AdminReviewBody(BaseModel):
 
 
 @app.post("/api/admin/review/{qid}")
-def admin_review(qid: int, body: AdminReviewBody, _admin=Depends(require_admin)):
+def admin_review(qid: int, body: AdminReviewBody, _user=Depends(current_user)):
     if body.action not in ("approve", "fix"):
         raise HTTPException(400, "action 只能是 approve/fix")
     with conn() as c:
@@ -1050,7 +1197,7 @@ def weekly(profile: int = Query(...), week: str | None = None):
         while d.isoformat() in days:
             streak += 1
             d -= timedelta(days=1)
-        return {"profile": dict(prof), "week_start": ws, "week_end": we,
+        return {"profile": profile_out(prof), "week_start": ws, "week_end": we,
                 "new_count": new_count, "review_count": review_count,
                 "correct_count": correct_count,
                 "correct_rate": round(correct_count / review_count, 2) if review_count else 0,

@@ -91,7 +91,7 @@ def test_unauthenticated_api_401_home_redirects_health_exempt():
     assert "错题轻记" in anon.get("/login").text
 
 
-def test_user_role_can_view_and_review_but_not_edit_or_settings():
+def test_user_role_same_permissions_except_user_management_and_password():
     r = admin.post("/api/admin/users", json={"username": "viewer", "password": "viewer123", "role": "user"})
     assert r.status_code == 200, r.text
     assert r.json()["role"] == "user"
@@ -107,15 +107,29 @@ def test_user_role_can_view_and_review_but_not_edit_or_settings():
                                           "result": "correct",
                                           "idempotency_key": "viewer-rev-1"})
     assert r.status_code == 200, r.text
-    # 普通用户：改字段、删题、系统设置、管用户一律 403
+    # 权限一致：改字段、删题、系统设置、改档案、审校通过，普通用户都能做
     assert viewer.put(f"/api/questions/{q['id']}?profile=1",
-                      json={"question_text": "改"}).status_code == 403
-    assert viewer.delete(f"/api/questions/{q['id']}?profile=1").status_code == 403
-    assert viewer.put("/api/settings", json={"llm_provider": "glm"}).status_code == 403
-    assert viewer.get("/api/settings").status_code == 403
+                      json={"question_text": "改"}).status_code == 200
+    assert viewer.put("/api/settings", json={"llm_provider": "glm"}).status_code == 200
+    assert viewer.get("/api/settings").status_code == 200
+    assert viewer.get("/api/admin/review-queue?profile=1").status_code == 200
+    assert viewer.post(f"/api/admin/review/{q['id']}",
+                       json={"profile": 1, "action": "approve"}).status_code == 200
+    assert viewer.put(f"/api/profiles/1", json={"daily_limit": 9}).status_code == 200
+    q2 = _mk_confirmed(profile=1)
+    assert viewer.delete(f"/api/questions/{q2['id']}?profile=1").status_code == 200
+    # 唯一区别：管用户（添加新用户、改密码）只管理员
+    assert viewer.post("/api/admin/users", json={"username": "x", "password": "x123456"}).status_code == 403
     assert viewer.get("/api/admin/users").status_code == 403
-    assert viewer.get("/api/admin/review-queue?profile=1").status_code == 403
-    assert viewer.put(f"/api/profiles/1", json={"daily_limit": 9}).status_code == 403
+    assert viewer.put(f"/api/admin/users/{viewer_id}", json={"password": "newpass123"}).status_code == 403
+    # 管理员改密码成功，新密码能登录、旧密码不行
+    r = admin.post("/api/admin/users", json={"username": "pwuser", "password": "pwuser123", "role": "user"})
+    assert r.status_code == 200, r.text
+    pw_id = r.json()["id"]
+    assert admin.put(f"/api/admin/users/{pw_id}", json={"password": "pwuser999"}).status_code == 200
+    pw = TestClient(appmod.app)
+    assert pw.post("/api/auth/login", json={"username": "pwuser", "password": "pwuser999"}).status_code == 200
+    assert pw.post("/api/auth/login", json={"username": "pwuser", "password": "pwuser123"}).status_code == 401
 
 
 def test_disabled_user_cannot_login():

@@ -1,0 +1,106 @@
+// 前端冒烟：用最小 DOM stub 跑 static/index.html 里的 <script>，
+// 验证 show/showSubject 不抛 null 错、多图上传逐张处理、逐题勾选开关确认按钮。
+// 用法：node tests/frontend_smoke.js static/index.html
+const fs = require('fs');
+const vm = require('vm');
+
+const html = fs.readFileSync(process.argv[2], 'utf8');
+const m = html.match(/<script>([\s\S]*)<\/script>/);
+if (!m) { console.error('no script found'); process.exit(1); }
+
+// ---- 最小 DOM stub ----
+const els = new Map();
+function makeEl(id) {
+  const el = {
+    id, style: {}, _html: '', textContent: '', value: '数学',
+    disabled: false, checked: true, files: [], dataset: {},
+    classList: { toggle() {}, add() {}, remove() {} },
+    scrollIntoView() {}, focus() {}, click() {},
+    remove() { el._removed = true; },
+    insertAdjacentHTML(_pos, s) { el._html += s; },
+    querySelectorAll() { return []; },
+  };
+  Object.defineProperty(el, 'innerHTML', {
+    get() { return el._html; },
+    set(v) { el._html = String(v); },
+  });
+  return el;
+}
+globalThis.__checked = [];
+globalThis.__confirmCalls = [];
+globalThis.document = {
+  getElementById(id) { if (!els.has(id)) els.set(id, makeEl(id)); return els.get(id); },
+  querySelectorAll(sel) {
+    if (sel === '.draft-check:checked') return globalThis.__checked;
+    return [];
+  },
+  createElement() { return makeEl('x'); },
+  body: makeEl('body'),
+};
+globalThis.window = globalThis;
+globalThis.location = { href: '' };
+globalThis.scrollTo = () => {};
+globalThis.alert = () => {};
+globalThis.confirm = () => true;
+
+// ---- fetch stub：按 URL 返回最小可用数据 ----
+let uploadCalls = 0;
+globalThis.fetch = async (url) => {
+  const u = String(url);
+  const ok = (data) => ({ status: 200, ok: true, json: async () => data });
+  const err = (status, detail) => ({ status, ok: false, json: async () => ({ detail }) });
+  if (u.includes('/api/questions/upload')) {
+    uploadCalls += 1;
+    if (uploadCalls === 2) return err(500, '识别服务挂了');
+    return ok({ id: 100 + uploadCalls, recognition_status: 'failed', question_text: '',
+      student_answer: '', correct_answer: '', observed_error: '', error_reason: '',
+      knowledge_points: [], solution_steps: [], original_image: '1/x.jpg' });
+  }
+  const cm = u.match(/\/api\/questions\/(\d+)\/confirm/);
+  if (cm) { globalThis.__confirmCalls.push(+cm[1]); return ok({ id: +cm[1], recognition_status: 'confirmed' }); }
+  if (u.includes('/api/profiles?include_inactive')) return ok([{ id: 1, name: '初三孩子', grade: '初三', daily_limit: 5, daily_minutes: 15, subjects: ['数学', '语文', '英语', '科学'], active: true }]);
+  if (u.includes('/api/profiles')) return ok([{ id: 1, name: '初三孩子', grade: '初三', daily_limit: 5, daily_minutes: 15, subjects: ['数学', '语文', '英语', '科学'], active: true }]);
+  if (u.includes('/api/subjects')) return ok({ subjects: ['数学', '语文', '英语', '科学'] });
+  if (u.includes('/api/stats')) return ok({ total: 0, mastered: 0, streak: 0, mastery_rate: 0, due: 0, by_subject: [], week: [], week_total: 0 });
+  if (u.includes('/api/today')) return ok({ minutes_used: 0, minutes_budget: 15, total_due: 0, questions: [] });
+  if (u.includes('/api/weak-points')) return ok([]);
+  if (u.includes('/api/weekly')) return ok({ new_count: 0, review_count: 0, correct_rate: 0, weak_top3: [], streak: 0, week_start: '2026-12-01', week_end: '2026-12-07' });
+  if (u.includes('/api/auth/me')) return ok({ username: 'admin', role: 'admin' });
+  if (u.includes('/api/admin/users')) return ok([]);
+  if (u.includes('/api/admin/review-queue')) return ok([]);
+  if (u.includes('/api/questions?')) return ok([]);
+  if (u.includes('/api/questions/') && u.includes('/qa')) return ok([]);
+  return ok({});
+};
+
+const testCode = `
+;(async()=>{
+  function assert(c,msg){ if(!c) throw new Error('assert failed: '+msg); }
+  await new Promise(r=>setTimeout(r,100));
+  // 1. show/showSubject：所有页 + 所有科目都不抛 null 错
+  for(const s of Object.keys(TITLES)) show(s);
+  showSubject('语文'); showSubject('英语'); showSubject('不存在的科目');
+  // 2. 多图上传：2 张，1 张成功 1 张失败
+  const photo=document.getElementById('photo');
+  photo.files=[new File(['x'],'a.jpg',{type:'image/jpeg'}), new File(['y'],'b.jpg',{type:'image/jpeg'})];
+  await upload();
+  const draftHtml=document.getElementById('draft').innerHTML;
+  assert(draftHtml.includes('draft-check'), 'draft card missing checkbox');
+  assert(draftHtml.includes('确认勾选的题'), 'missing confirm-selected button');
+  assert(draftHtml.includes('上传失败'), 'missing failure card for 2nd file');
+  // 3. 勾选开关确认按钮
+  globalThis.__checked=[{dataset:{qid:101}}];
+  updateConfirmBtn();
+  assert(document.getElementById('btn-confirm-selected').disabled===false, 'confirm btn should enable when 1 checked');
+  globalThis.__checked=[];
+  updateConfirmBtn();
+  assert(document.getElementById('btn-confirm-selected').disabled===true, 'confirm btn should disable when 0 checked');
+  // 4. 只确认勾选的题
+  globalThis.__checked=[{dataset:{qid:101}}];
+  await confirmSelected();
+  assert(JSON.stringify(globalThis.__confirmCalls)==='[101]', 'only checked question should be confirmed, got '+JSON.stringify(globalThis.__confirmCalls));
+  console.log('FRONTEND_SMOKE_PASS');
+})().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
+`;
+
+vm.runInThisContext(m[1] + '\n' + testCode);

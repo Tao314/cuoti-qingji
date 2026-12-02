@@ -48,10 +48,9 @@ def test_subjects_both_profiles_four():
         body = client.get(f"/api/subjects?profile={pid}").json()
         assert body["subjects"] == FOUR
         assert body["grade"] in ("初三", "小学四年级")
-    assert client.get("/api/subjects").json() == {"subjects": FOUR}
-    # 以后再加的科现在不在开放列表里
-    for future in ("物理", "化学", "生物", "历史", "地理"):
-        assert future not in client.get("/api/subjects").json()["subjects"]
+    # 不传 profile 返回学科池（9 科，供设置页勾选）
+    pool = client.get("/api/subjects").json()["subjects"]
+    assert pool == FOUR + ["物理", "化学", "生物", "历史", "地理"]
 
 
 def test_upload_each_of_four_subjects_kept():
@@ -67,7 +66,7 @@ def test_upload_illegal_subject_rejected_no_question_created():
         r = client.post("/api/questions/upload", data={"profile": 1, "subject": bad},
                         files={"file": ("t.jpg", _img(), "image/jpeg")})
         assert r.status_code == 400, (bad, r.text)
-        assert "不在该年级范围" in r.text
+        assert "不在该孩子学科范围" in r.text
     after = len(client.get("/api/questions?profile=1").json())
     assert after == before
 
@@ -104,7 +103,12 @@ def test_llm_subject_notes_distinct():
     assert len(set(notes.values())) == 4
     assert "LaTeX" in notes["数学"] and "错别字" in notes["语文"]
     assert "时态" in notes["英语"] and "单位" in notes["科学"]
-    assert llm_mod.subject_vision_note("物理") == ""  # 未开放的科无专属提示
+    # 学科池里的 5 科也有专属提示词（孩子勾选后识别就按科走）
+    assert "受力" in llm_mod.subject_vision_note("物理")
+    assert "方程式" in llm_mod.subject_vision_note("化学")
+    assert "遗传" in llm_mod.subject_vision_note("生物")
+    assert "年代" in llm_mod.subject_vision_note("历史")
+    assert "经纬度" in llm_mod.subject_vision_note("地理")
     assert "语文变式" in llm_mod.variant_system_prompt("语文")
     assert "数学变式" in llm_mod.variant_system_prompt("数学")
     assert "科学变式" in llm_mod.variant_system_prompt("科学")
@@ -114,7 +118,7 @@ def test_homepage_has_four_subject_pages_not_future():
     html = client.get("/").text
     for s in FOUR:
         assert s in html
-    assert "showSubject('语文')" in html and "showSubject('英语')" in html
-    assert "showSubject('科学')" in html
+    # 学科导航是动态生成的：静态页里只有容器，没有写死的物理等科入口
+    assert 'id="subject-nav"' in html
     for future in ("物理", "化学", "生物", "历史", "地理"):
-        assert future not in html
+        assert f"showSubject('{future}')" not in html

@@ -42,15 +42,17 @@ def _mk(profile=1):
 
 def test_subjects_four_per_profile_and_upload_rejects_illegal():
     four = ["数学", "语文", "英语", "科学"]
-    assert client.get("/api/subjects").json() == {"subjects": four}
+    pool = ["数学", "语文", "英语", "科学", "物理", "化学", "生物", "历史", "地理"]
+    # 不传 profile 返回学科池（设置页勾选用的全量）；每孩子只返回自己的四科
+    assert client.get("/api/subjects").json() == {"subjects": pool}
     for pid in (1, 2):
         assert client.get(f"/api/subjects?profile={pid}").json()["subjects"] == four
-    # 非法科目（以后加的物理/历史）直接 400，不静默归为数学
+    # 物理在池子里，但不在种子孩子的学科里，上传仍直接 400，不静默归为数学
     for bad in ("物理", "历史"):
         r = client.post("/api/questions/upload", data={"profile": 1, "subject": bad},
                         files={"file": ("t.jpg", _img(), "image/jpeg")})
         assert r.status_code == 400, r.text
-        assert "不在该年级范围" in r.text
+        assert "不在该孩子学科范围" in r.text
 
 
 def test_homepage_four_subjects_green_style_and_settings_entry():
@@ -59,12 +61,14 @@ def test_homepage_four_subjects_green_style_and_settings_entry():
     html = r.text
     assert "系统设置" in html and "＋ 添加错题" in html
     assert "katex" in html.lower()
-    # 四科入口都在，拍照科目选择器四科可选
+    # 学科入口是按当前孩子动态生成的（subject-nav），不是写死四科；
+    # 设置页有孩子管理卡片；物理等科只在学科池/知识角里，不写死成导航入口
+    assert 'id="subject-nav"' in html
+    assert "孩子管理" in html
     for s in ("数学", "语文", "英语", "科学"):
         assert s in html
-    # 以后再加的科现在还没有入口
     for other in ("物理", "化学", "生物", "历史", "地理"):
-        assert other not in html
+        assert f"showSubject('{other}')" not in html
 
 
 def test_settings_key_never_leaked_in_response():
