@@ -24,7 +24,11 @@ DS_VISION_MODEL = os.environ.get("DEEPSEEK_VISION_MODEL", "deepseek-v4-flash-vis
 DS_TEXT_MODEL = os.environ.get("DEEPSEEK_TEXT_MODEL", "deepseek-chat")
 
 TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "40"))
+VISION_TIMEOUT = float(os.environ.get("LLM_VISION_TIMEOUT", "60"))  # 视觉看图更慢，单独放宽
 MAX_RETRIES = 1  # 只对可恢复错误重试 1 次
+
+# 视觉测试探针：1x1 透明 PNG（约 68 字节），只测模型接不接受图片，不花大图 token
+PROBE_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
 
 VISION_FIELDS = [
     "subject", "question_text", "question_type", "student_answer",
@@ -37,6 +41,7 @@ VISION_SYSTEM_PROMPT = """你是一名严谨的中小学作业识别与错题整
 基本原则：只识别照片中真实存在的内容，不得自行补充题目条件；保留学生的原始题目、手写答案和解题步骤，不得把学生的错误答案改写成正确答案；无法辨认的内容标记为不确定，不得猜测；区分照片中明确可见的错误和你推测的错误原因；正确解答必须经过独立推理，不得直接沿用学生的错误步骤；照片含多道题时只处理最明显的一道错题，不要合并多题；不得为填满字段而编造内容。
 识别要求：题目完整识别题干，保留数字、单位、符号、括号和选项，数学公式用 LaTeX 表示（如 x^2+3x+2、\\frac{1}{2}、\\sqrt{5}、\\geq）；几何题识别已知条件、图形标注和问题；不确定的字符用 [?] 占位。学生答案保留原始手写，尽量按原解题顺序，不得擅自修正，看不清的步骤明确标记。错因先指出具体错在哪一步，再判断可能涉及的知识点；无法判断学生真实思维过程时 error_reason 为空字符串；不要把计算错误直接归类为知识点不会。正确解答用该年级常规课堂方法，按步骤拆分，每步逻辑正确。
 识别质量：图片模糊、倾斜、遮挡、反光、缺少题目条件时在 recognition_warnings 中说明；关键数字或运算符无法辨认、题目条件不完整、手写步骤无法可靠识别、正确答案无法确定、题目与答案可能对应不上时，needs_review 为 true。
+照片可能横拍、旋转、文字方向不正：先按文字实际方向辨认，不要因为方向就报失败；一页多道题时只处理最明显的一道错题（有圈画、打叉或手写答案明显错误的那道），不要合并多题。
 输出格式：只输出合法 JSON，不输出 Markdown 代码块和额外解释。字段：subject（科目）、question_text（完整题目文本）、question_type（题型）、student_answer（学生原始答案）、correct_answer（正确答案）、observed_error（可观察到的具体错误）、error_reason（推测的错误原因，不能确定时为空字符串）、knowledge_points（知识点数组）、solution_steps（正确解题步骤数组）、recognition_warnings（识别问题数组）、confidence（high/medium/low）、needs_review（布尔值）。"""
 
 QA_SYSTEM_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。回答简短，控制在 200 字以内。"""
@@ -109,16 +114,47 @@ def _parse_json(text):
     text = text.strip()
     m = re.search(r"\{.*\}", text, re.S)
     if not m:
-        raise LLMError("LLM 返回不是 JSON")
-    return json.loads(m.group(0))
+        raise LLMError(f"LLM 返回不是 JSON（前 100 字：{text[:100]!r}）")
+    try:
+        return json.loads(m.group(0))
+    except json.JSONDecodeError as e:
+        raise LLMError(f"LLM 返回 JSON 解析失败：{e}（前 100 字：{text[:100]!r}）") from e
+
+
+def _error_detail(r):
+    """把服务端返回的 error.message/code 抠出来（截 200 字），不要只报状态码。"""
+    try:
+        d = r.json()
+        err = d.get("error") or {}
+        if isinstance(err, dict):
+            code = err.get("code") or ""
+            msg = err.get("message") or ""
+            return f"{code}: {msg}".strip(": ") or str(d)[:200]
+        return str(err)[:200]
+    except Exception:
+        return (r.text or "")[:200]
+
+
+def _image_mime(data: bytes) -> str:
+    """按文件头识别真实格式，不写死 jpeg（压缩后 PIL 存的是 JPEG，但 PIL 缺失时
+    原样复制的可能是 PNG/WebP）。"""
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
 
 
 async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=True):
-    """OpenAI 兼容 chat/completions。超时/限流/临时网络错误重试 1 次；
-    参数/认证错误不重试。"""
+    """OpenAI 兼容 chat/completions。
+    重试规则：超时/网络/限流 429/服务端 5xx 重试 1 次；400/401/403 不重试。
+    例外：400 且报错提到 response_format，说明该模型不支持 json_object，
+    自动去掉 response_format 再试一次（视觉模型常见，如 gpt-4-vision）。"""
     if not api_key:
         raise LLMUnavailable("未配置 API Key（请在系统设置里填 Key）")
     url = base_url.rstrip("/") + "/chat/completions"
+    use_json = json_mode
+    json_fallback_used = False
     last = None
     for attempt in range(MAX_RETRIES + 1):
         try:
@@ -128,22 +164,43 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
                     headers={"Authorization": f"Bearer {api_key}"},
                     json={"model": model, "messages": messages,
                           "temperature": 0.2,
-                          **({"response_format": {"type": "json_object"}} if json_mode else {})},
+                          **({"response_format": {"type": "json_object"}} if use_json else {})},
                 )
+            if r.status_code == 400 and use_json and not json_fallback_used:
+                detail = _error_detail(r)
+                if "response_format" in detail.lower():
+                    json_fallback_used = True
+                    use_json = False
+                    continue  # 去掉 response_format 再试一次，不算重试次数外的额外调用
+                raise LLMError(f"请求失败 400：{detail}，不重试")
+            if r.status_code == 400:
+                raise LLMError(f"请求失败 400：{_error_detail(r)}，不重试")
             if r.status_code == 429:
-                retry_after = r.headers.get("retry-after")
-                raise LLMError(f"限流 429，retry-after={retry_after}")
+                raise LLMError(f"限流 429，retry-after={r.headers.get('retry-after')}")
             if r.status_code in (401, 403):
-                raise LLMError(f"认证失败 {r.status_code}，不重试")
+                raise LLMError(f"认证失败 {r.status_code}：{_error_detail(r)}，不重试")
+            if r.status_code >= 500:
+                raise LLMError(f"服务端错误 {r.status_code}：{_error_detail(r)}")
             r.raise_for_status()
-            return r.json()["choices"][0]["message"]["content"]
-        except (httpx.TimeoutException, httpx.TransportError, LLMError) as e:
-            last = e
-            # 认证错误不重试
-            if isinstance(e, LLMError) and "认证失败" in str(e):
+            data = r.json()
+            content = data["choices"][0]["message"]["content"]
+            if content is None:
+                raise LLMError("LLM 返回内容为空")
+            return content
+        except httpx.HTTPStatusError as e:
+            detail = _error_detail(e.response) if e.response is not None else ""
+            code = e.response.status_code if e.response is not None else 0
+            if 400 <= code < 500:
+                raise LLMError(f"请求失败 {code}：{detail}，不重试") from e
+            last = LLMError(f"服务端错误 {code}：{detail}")
+        except (httpx.TimeoutException, httpx.TransportError) as e:
+            last = LLMError(f"超时/网络错误：{e}")
+        except LLMError as e:
+            if "不重试" in str(e):
                 raise
-            if attempt == MAX_RETRIES:
-                raise LLMError(f"LLM 调用失败：{e}") from e
+            last = e
+        if attempt == MAX_RETRIES:
+            raise LLMError(f"LLM 调用失败：{last}") from last
     raise LLMError(str(last))
 
 
@@ -156,7 +213,9 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     else:
         base_url, api_key, vision_model, _ = _provider_cfg(provider)
     with open(image_path, "rb") as f:
-        b64 = base64.b64encode(f.read()).decode()
+        data = f.read()
+    b64 = base64.b64encode(data).decode()
+    mime = _image_mime(data)  # 压缩后一般是 JPEG；按文件头核对，不写死
     user_text = "请识别这张错题照片，按系统提示输出 JSON。"
     if grade:
         user_text += f"孩子年级：{grade}。"
@@ -170,10 +229,13 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": [
             {"type": "text", "text": user_text},
-            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
         ]},
     ]
-    raw = await _call(vision_model, messages, base_url, api_key)
+    # 视觉不发 response_format：很多视觉模型不支持 json_object（会 400），
+    # 靠提示词 + _parse_json 从返回文本里抠 JSON；超时放宽到 60 秒。
+    raw = await _call(vision_model, messages, base_url, api_key,
+                      timeout=VISION_TIMEOUT, json_mode=False)
     data = _parse_json(raw)
     out = {k: data.get(k, "" if k in ("subject", "question_text", "question_type",
                                        "student_answer", "correct_answer",
@@ -292,14 +354,30 @@ async def verify_variant(orig, variant, config=None):
 
 
 async def test_ping(config):
-    """设置页“测试连接”：用文本模型发一次最短请求，只返回通/不通。
-    返回 (ok, message)，不回显 Key、不把 Key 写进任何返回值或日志。"""
+    """设置页“测试连接”：文本 + 视觉都测，各报各的结果。
+    视觉探针只发 1x1 像素图（约 68 字节），只测模型接不接受图片，
+    不发大图、不花多少 token。返回 (ok, message, vision_ok, vision_message)；
+    ok 为两者都通。无 Key 时直接报未填，不发起网络调用。"""
     if not config.get("api_key"):
-        return False, "未填 Key，请先在系统设置里填 Key 再测试"
+        return False, "未填 Key，请先在系统设置里填 Key 再测试", False, "未填 Key"
     try:
         out = await _call(config["text_model"],
                           [{"role": "user", "content": "ping，只回 ok"}],
                           config["base_url"], config["api_key"], json_mode=False)
-        return True, f"连接正常（{config['provider']} / {config['text_model']}，返回：{out.strip()[:20]}）"
+        text_ok, text_msg = True, f"连接正常（{config['provider']} / {config['text_model']}，返回：{out.strip()[:20]}）"
     except Exception as e:
-        return False, f"连接失败：{e}"
+        text_ok, text_msg = False, f"连接失败：{e}"
+    try:
+        out = await _call(config["vision_model"],
+                          [{"role": "user", "content": [
+                              {"type": "text", "text": "这是一张测试图片，只回 ok"},
+                              {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PROBE_PNG_B64}"}},
+                          ]}],
+                          config["base_url"], config["api_key"],
+                          timeout=30, json_mode=False)
+        vision_ok, vision_msg = True, f"连接正常（{config['provider']} / {config['vision_model']}，返回：{out.strip()[:20]}）"
+    except Exception as e:
+        vision_ok, vision_msg = False, f"连接失败：{e}"
+    ok = text_ok and vision_ok
+    msg = f"文本：{text_msg}；视觉：{vision_msg}"
+    return ok, msg, vision_ok, vision_msg

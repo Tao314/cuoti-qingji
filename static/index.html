@@ -54,16 +54,35 @@ img.qimg{max-width:100%;border-radius:8px;border:1px solid #E7E5D9}
 .qa p{margin:4px 0}
 .kv{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px dashed #E7E5D9}
 .kv:last-child{border-bottom:0}
-@media(max-width:720px){
+.aside-meta{margin-top:16px}
+.aside-meta .meta-item+.meta-item{margin-top:16px}
+@media(max-width:768px){
+  html,body{overflow-x:hidden}
   body{display:block}
-  aside{width:100%;height:auto;position:static;padding:10px}
-  aside h1{margin:0 6px 8px}
-  aside nav{display:flex;overflow-x:auto;gap:4px}
-  aside nav a{white-space:nowrap}
+  aside{width:100%;height:auto;position:static;padding:10px 12px;overflow:visible}
+  aside h1{margin:0 6px 8px;font-size:16px}
+  aside nav{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:4px;align-items:center;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  aside nav::-webkit-scrollbar{display:none}
+  aside nav a{white-space:nowrap;flex:0 0 auto;padding:8px 10px}
+  aside nav #subject-nav{display:contents}
   aside .sub{display:none}
-  main{padding:12px}
+  .aside-meta{display:flex;gap:10px;margin-top:8px}
+  .aside-meta .meta-item{flex:1;min-width:0}
+  .aside-meta .meta-item+.meta-item{margin-top:0}
+  .aside-meta .meta-item>div{flex-wrap:wrap}
+  .aside-meta #me-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+  main{padding:12px;width:100%;max-width:none}
+  .topbar{gap:8px;margin-bottom:12px}
+  .topbar h2{font-size:18px}
+  .topbar>div{flex-wrap:wrap;justify-content:flex-end}
+  .topbar select{max-width:110px}
+  button.add{white-space:nowrap;padding:10px 14px}
+  .card{padding:12px}
   .grid4{grid-template-columns:repeat(2,1fr)}
   .grid2{grid-template-columns:1fr}
+  .kv{flex-wrap:wrap;gap:2px 8px}
+  .ring{flex-wrap:wrap}
+  .qtext,.formula{overflow-wrap:anywhere}
   button{min-height:44px}
 }
 </style></head><body>
@@ -81,11 +100,13 @@ img.qimg{max-width:100%;border-radius:8px;border:1px solid #E7E5D9}
     <a data-page="reviewq" onclick="show('reviewq')">待审校</a>
     <a data-page="settings" onclick="show('settings')">系统设置</a>
   </nav>
-  <div style="margin-top:16px"><label style="color:#bbf7d0">孩子档案</label>
+  <div class="aside-meta">
+  <div class="meta-item"><label style="color:#bbf7d0">孩子档案</label>
   <select id="profile" onchange="loadAll()"></select></div>
-  <div style="margin-top:16px"><label style="color:#bbf7d0">当前用户</label>
+  <div class="meta-item"><label style="color:#bbf7d0">当前用户</label>
   <div style="display:flex;gap:6px;align-items:center;margin-top:4px"><span id="me-name" style="font-size:13px">–</span>
   <button style="min-height:32px;padding:4px 10px;background:#052e16;color:#dcfce7" onclick="logout()">登出</button></div></div>
+  </div>
 </aside>
 <main>
   <div class="topbar">
@@ -474,6 +495,7 @@ async function upload(){ const files=[...(($('photo')&&$('photo').files)||[])]; 
 function draftCard(q,idx){ const id=q.id; const failed=q.recognition_status==='failed';
   return `<div class="card" id="draft-${id}"><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:#14532d;font-weight:700"><input type="checkbox" class="draft-check" data-qid="${id}" checked onchange="updateConfirmBtn()" style="width:auto;margin:0"> 录入这道题（第 ${idx+1} 张图）</label>
   <h3>同一屏确认（${failed?'<span class="warn">AI 识别失败或未填 Key，请手动填</span>':'草稿，确认后才进复习'}）</h3>
+  ${(failed&&(q.recognition_warnings||[]).length)?`<p class="warn">${(q.recognition_warnings||[]).map(w=>esc(w)).join('<br>')}</p>`:''}
   ${q.original_image?`<img class="qimg" src="/uploads/${q.original_image}">`:''}
   <label class="req">题目</label><textarea id="d-q-${id}" rows="2">${esc(q.question_text||'')}</textarea>
   <label>孩子错解</label><textarea id="d-s-${id}" rows="2">${esc(q.student_answer||'')}</textarea>

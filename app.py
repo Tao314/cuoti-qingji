@@ -638,8 +638,10 @@ async def test_settings(body: SettingsTestBody | None = None, _user=Depends(curr
         override = body.glm_api_key if cfg["provider"] == "glm" else body.deepseek_api_key
         if override:
             cfg = dict(cfg, api_key=override)  # 只测本次输入，不保存、不回显
-    ok, msg = await llm_mod.test_ping(cfg)
-    return {"ok": ok, "provider": cfg["provider"], "model": cfg["text_model"], "message": msg}
+    ok, msg, vision_ok, vision_msg = await llm_mod.test_ping(cfg)
+    return {"ok": ok, "provider": cfg["provider"], "model": cfg["text_model"],
+            "message": msg, "vision_ok": vision_ok, "vision_model": cfg["vision_model"],
+            "vision_message": vision_msg}
 
 
 # ---------- profiles（孩子管理：登录用户都能设孩子） ----------
@@ -752,7 +754,11 @@ def _compress_image(src: Path, dst: Path):
     if Image is None:
         dst.write_bytes(src.read_bytes())
         return
+    from PIL import ImageOps
     im = Image.open(src)
+    # 手机横拍的照片常带 EXIF 方向：先按 EXIF 转正再压缩，否则发给视觉模型的图
+    # 本身就是横着的，文字方向不正、识别率大跌（真实失败照片就是横拍的语文卷）。
+    im = ImageOps.exif_transpose(im)
     im.thumbnail((2000, 2000))
     if im.mode in ("RGBA", "P"):
         im = im.convert("RGB")
@@ -794,6 +800,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         status = "draft"
     except Exception as e:  # LLM 失败：保留草稿 + 手动录入兜底
         fields = {"recognition_warnings": [f"AI 识别失败：{e}，请手动填写"]}
+        ai_raw = fields["recognition_warnings"][0]
         status = "failed"
     # 3) 再写库（识别失败/低置信/模型要求复核的题进待审校队列）
     needs_review = 1 if (status == "failed" or fields.get("needs_review")
@@ -818,7 +825,9 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
              rel, status, fields.get("confidence") or "low", needs_review, ai_raw))
         qid = cur.lastrowid
         c.execute("INSERT INTO attachments (question_id, file_path) VALUES (?,?)", (qid, rel))
-        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        d["recognition_warnings"] = fields.get("recognition_warnings") or []
+        return d
 
 
 class ConfirmBody(BaseModel):

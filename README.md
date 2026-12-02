@@ -10,6 +10,7 @@
 - 新增：每道题可问这道题，变式题和每周小结
 - 新增：登录界面，第一个注册的是管理员
 - 新增：一次上传多张图片，逐张识别、逐张核对，每道题前面打勾，只把勾选的题确认进题库（不勾的不进，仍留草稿）
+- 修复：视觉识别失败——视觉调用去掉 `response_format`（很多视觉模型不支持，会 400），超时放宽到 60 秒，上传压缩时按 EXIF 转正（横拍的照片不再横着发给模型），测试连接同时测文本和视觉（视觉用 1x1 像素探针），识别失败时核对卡上显示服务端真实报错
 
 版本号同步：`APP_VERSION`（app.py）/ README 本节 / `/api/health` 的 `version` 字段。
 
@@ -62,7 +63,8 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 | `DEEPSEEK_BASE_URL` | | `https://api.deepseek.com/v1` |
 | `DEEPSEEK_VISION_MODEL` | 实验版 | `deepseek-v4-flash-vision-exp` |
 | `DEEPSEEK_TEXT_MODEL` | | `deepseek-chat` |
-| `LLM_TIMEOUT` | 超时（秒），重试 1 次 | `40` |
+| `LLM_TIMEOUT` | 文本超时（秒），重试 1 次 | `40` |
+| `LLM_VISION_TIMEOUT` | 视觉超时（秒），看图更慢 | `60` |
 | `WQ_DB` | SQLite 路径 | `./wrong_questions.db` |
 
 ## 接口
@@ -70,7 +72,7 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 - `GET /api/auth/status`（是否已有账号，公开）/ `POST /api/auth/register`（仅首个注册开放）/ `POST /api/auth/login` / `POST /api/auth/logout` / `GET /api/auth/me`
 - `GET /api/admin/users` / `POST /api/admin/users` / `PUT /api/admin/users/{id}`（管理员管用户：建账号、改密码、停用、改角色；不能把自己降级或停用）
 - `GET /api/profiles` / `POST /api/profiles` / `PUT /api/profiles/{id}` / `DELETE /api/profiles/{id}`（孩子管理：新建时名字/年级/学科/上限，学科默认按年级推荐四科；停用/启用；删除默认只停用档案、错题保留可再启用，`?delete_questions=true` 才连错题一起彻底删；至少保留一个启用的孩子档案；`GET /api/profiles?include_inactive=1` 登录用户可见停用的）
-- `GET /api/settings`（只返回掩码）/ `PUT /api/settings` / `POST /api/settings/test`（只返回通/不通，不回显 Key）
+- `GET /api/settings`（只返回掩码）/ `PUT /api/settings` / `POST /api/settings/test`（文本+视觉都测，只返回通/不通，不回显 Key；视觉用 1x1 像素探针）
 - `GET /api/subjects?profile=`（该孩子自己的学科列表；不传 profile 返回 9 科池，供设置页勾选）/ `GET /api/stats?profile=`（总数/已掌握/掌握率/连续天数/本周复习/按科分组 by_subject，按该孩子学科分组）
 - `POST /api/questions/upload`（form: profile, subject, file；只产 draft/failed，科目不在该孩子学科里返回 400，不静默归为数学；后端一次一张，前端可一次选多张逐张调，逐张核对、逐题勾选，只确认勾选的题）
 - `POST /api/questions/{id}/confirm?profile=`（题目+正确答案必填）
