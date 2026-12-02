@@ -112,6 +112,8 @@ def test_upload_one_image_creates_three_questions(monkeypatch):
     d = _upload_with_fake(monkeypatch, fake)
     assert len(d["questions"]) == 3
     assert _count() == before + 3
+    # 没回 is_wrong 的旧格式默认按做错了处理（老版本只认错题）
+    assert all(x["is_wrong"] is True for x in d["questions"])
     texts = [x["question_text"] for x in d["questions"]]
     assert texts == ["第 1 题：选出读音正确的一项",
                      "第 2 题：选出读音正确的一项",
@@ -175,7 +177,7 @@ def test_upload_failure_creates_no_row(monkeypatch):
 
 
 def test_upload_no_wrong_question_creates_no_row(monkeypatch):
-    """模型返回 questions=[]（图上没有做错的题）：同样不建库。"""
+    """模型返回 questions=[]（图上一道题都没识别出来）：同样不建库。"""
     async def fake(*a, **k):
         return _fields([])
 
@@ -297,7 +299,7 @@ def test_frontend_multi_question_and_reviewq_markup():
     html = open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8").read()
     # 上传进度写清“认出 y 道题”
     assert "认出 ${items.length} 道题" in html or "认出" in html
-    assert "一张图可认出多道错题" in html
+    assert "一张图可认出多道题" in html
     # 每道草稿卡都有“录入这道题”勾选，序号按道不按张图
     assert "录入这道题（第 ${idx+1} 道）" in html
     # 失败卡可手动录入；normalizeDrafts 对 questions=[] 返回空数组（不建假卡）

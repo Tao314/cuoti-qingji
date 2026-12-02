@@ -1,0 +1,176 @@
+"""识别范围改成所有题目，用户自己选哪些进题库（2026-12-02 Tristan 定）。
+
+以前只认做错的题；现在图上所有题目都认（全对/做错/没做都进结果），每道带
+is_wrong（做错了 true，全对/没做 false），草稿卡上做错的默认勾选、全对/没做
+的默认不勾选，底部“确认勾选的题”只确认勾选的，未勾选的留在草稿里。
+is_wrong 存 questions.is_wrong 列（老库自动加列，默认值 1：老题都是错题）。
+_llm 层全部 mock，不联网、不用真 Key；上传那条走 mock 的 vision_extract。
+"""
+import asyncio
+import io
+import json
+import os
+import sys
+
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.dirname(__file__))
+os.environ.setdefault("WQ_DB", "/tmp/wq_test.db")
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+import app as appmod  # noqa: E402
+import llm as llm_mod  # noqa: E402
+from auth_helper import ensure_login  # noqa: E402
+
+client = TestClient(appmod.app)
+ensure_login(client)
+ROOT = os.path.dirname(os.path.dirname(__file__))
+
+
+def _img():
+    b = io.BytesIO()
+    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    return b.getvalue()
+
+
+def _run_extract(monkeypatch, tmp_path, raw, subject_hint="语文"):
+    async def fake_fallback(messages, config, total_timeout, **kw):
+        return raw, "deepseek-flash"
+
+    monkeypatch.setattr(llm_mod, "_vision_with_fallback", fake_fallback)
+    img = tmp_path / "t.jpg"
+    img.write_bytes(_img())
+    return asyncio.run(llm_mod.vision_extract(
+        str(img), subject_hint=subject_hint,
+        config={"provider": "deepseek", "base_url": "x", "api_key": "k",
+                "vision_model": "deepseek-flash"}))
+
+
+def _item(i, wrong=True, subject="语文"):
+    # wrong=True：错解 D ≠ 答案 B；wrong=False：孩子答案就是 B，全对
+    return {"subject": subject, "question_text": f"第 {i} 题：选出读音正确的一项",
+            "question_type": "选择题", "student_answer": "D" if wrong else "B",
+            "correct_answer": "B", "knowledge_points": ["拼音"],
+            "solution_steps": ["看拼音"], "confidence": "high",
+            "needs_review": False, "is_wrong": wrong}
+
+
+def test_vision_extract_keeps_explicit_is_wrong(monkeypatch, tmp_path):
+    """模型显式回 is_wrong：做错 true、全对 false、没做（答案空）false，原样保留。"""
+    raw = json.dumps({"questions": [
+        {"question_text": "第 1 题", "student_answer": "D", "correct_answer": "B",
+         "knowledge_points": ["拼音"], "is_wrong": True},
+        {"question_text": "第 2 题", "student_answer": "B", "correct_answer": "B",
+         "knowledge_points": ["拼音"], "is_wrong": False},
+        {"question_text": "第 3 题", "student_answer": "", "correct_answer": "A",
+         "knowledge_points": ["字词"], "is_wrong": False}],
+        "recognition_warnings": []}, ensure_ascii=False)
+    out = _run_extract(monkeypatch, tmp_path, raw)
+    assert [q["is_wrong"] for q in out["questions"]] == [True, False, False]
+    assert out["is_wrong"] is True  # 顶层保留第一道题
+
+
+def test_vision_extract_infers_is_wrong_when_missing(monkeypatch, tmp_path):
+    """没回 is_wrong 时按答案推断：错解≠答案→true，写对了→false，没写→false。"""
+    raw = json.dumps({"questions": [
+        {"question_text": "第 1 题", "student_answer": "D", "correct_answer": "B",
+         "knowledge_points": ["拼音"]},
+        {"question_text": "第 2 题", "student_answer": "B", "correct_answer": "B",
+         "knowledge_points": ["拼音"]},
+        {"question_text": "第 3 题", "student_answer": "", "correct_answer": "A",
+         "knowledge_points": ["字词"]}]}, ensure_ascii=False)
+    out = _run_extract(monkeypatch, tmp_path, raw)
+    assert [q["is_wrong"] for q in out["questions"]] == [True, False, False]
+
+
+def test_upload_all_questions_created_with_is_wrong(monkeypatch):
+    """上传端到端：3 道题（2 道做错、1 道全对）建 3 行，is_wrong 存下来带回前端。"""
+    async def fake(*a, **k):
+        return {"questions": [_item(1, True), _item(2, True), _item(3, False)],
+                "recognition_warnings": [], "ai_raw_json": "{}",
+                "vision_model_used": "deepseek-flash"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake)
+    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
+                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert len(d["questions"]) == 3
+    assert [q["is_wrong"] for q in d["questions"]] == [True, True, False]
+    # 库里读出来也是布尔值（row2dict 把 0/1 转成 bool）
+    for q in d["questions"]:
+        got = client.get(f"/api/questions/{q['id']}?profile=1").json()
+        assert got["is_wrong"] is q["is_wrong"]
+
+
+def test_confirm_only_checked_questions_enter_bank(monkeypatch):
+    """只确认勾选的才进题库：前端 confirmSelected 只调勾选的 id；这里直接验接口——
+    确认做错的那道后它变 confirmed，全对那道不确认仍是 draft。"""
+    async def fake(*a, **k):
+        return {"questions": [_item(1, True), _item(2, False)],
+                "recognition_warnings": [], "ai_raw_json": "{}",
+                "vision_model_used": "deepseek-flash"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake)
+    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
+                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    qs = r.json()["questions"]
+    wrong_q, right_q = qs[0], qs[1]
+    r = client.post(f"/api/questions/{wrong_q['id']}/confirm?profile=1",
+                    json={"question_text": wrong_q["question_text"],
+                          "correct_answer": "B"})
+    assert r.status_code == 200, r.text
+    assert r.json()["recognition_status"] == "confirmed"
+    assert client.get(f"/api/questions/{right_q['id']}?profile=1").json()[
+        "recognition_status"] == "draft"
+
+
+def test_re_recognize_updates_is_wrong(monkeypatch):
+    """重识更新 is_wrong：原题是做错的，重识后模型说全对，库里跟着变 false。"""
+    async def fake_wrong(*a, **k):
+        return {"questions": [_item(1, True)], "recognition_warnings": [],
+                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_wrong)
+    d = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
+                    files={"file": ("t.jpg", _img(), "image/jpeg")}).json()
+    qid = d["questions"][0]["id"]
+    assert d["questions"][0]["is_wrong"] is True
+
+    async def fake_right(*a, **k):
+        return {"questions": [_item(1, False)], "recognition_warnings": [],
+                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_right)
+    r = client.post(f"/api/questions/{qid}/re-recognize?profile=1")
+    assert r.status_code == 200, r.text
+    assert r.json()["is_wrong"] is False
+
+
+def test_old_rows_default_is_wrong_true():
+    """老库迁移：没写 is_wrong 列就插的行（模拟旧版本数据），读出来默认 true。"""
+    with appmod.conn() as c:
+        cur = c.execute(
+            """INSERT INTO questions (profile_id, subject, question_text, correct_answer,
+                 original_image, recognition_status, confidence, needs_review)
+               VALUES (?,?,?,?,?,?,?,?)""",
+            (1, "语文", "老版本建的题", "B", "1/x.jpg", "draft", "low", 1))
+        qid = cur.lastrowid
+    got = client.get(f"/api/questions/{qid}?profile=1").json()
+    assert got["is_wrong"] is True
+
+
+def test_frontend_draft_card_default_checked_by_is_wrong():
+    """前端静态：草稿卡勾选按 is_wrong——做错默认勾选、全对/没做默认不勾选，
+    卡上标明“做错了”或“全对/没做”；确认按钮文案同步改了。"""
+    html = open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8").read()
+    assert "q.is_wrong" in html
+    assert "做错了" in html and "全对/没做" in html
+    assert "做错的默认勾选，全对/没做的默认不勾选" in html
+    assert "默认全勾" not in html
+    # 旧的“只认做错的题”文案不再出现
+    assert "没有识别出做错的题" not in html
+    assert "只认做错的题" not in html

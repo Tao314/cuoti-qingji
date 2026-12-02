@@ -1,0 +1,124 @@
+"""上传失败卡上的“重试识别”按钮。
+
+Tristan（2026-12-02 22:46）真机报：微信图上传失败“识别超时，请点重试
+识别，不要重拍（45 秒内没认完）”，但页面上找不到重试识别在哪。
+
+根因：新版多题识别里一道都没认出来时后端不建空题，只回 questions=[]
++ 失败原因；前端 renderDrafts 的失败卡只有手动录入，没有重试按钮——
+重试按钮只在 draftCard（有 id 的草稿）上才有，没草稿就没按钮。用户只能
+重新拍再传，文案却说“不要重拍”，自相矛盾。
+
+修法（选前端暂存 File，不走后端 failed 草稿）：upload() 里失败一张就把
+File 对象暂存在 failedUploads 里，失败卡上直接有“重试识别”按钮，点它拿
+同一张图再调一次 /api/questions/upload，不用重新拍；成功则失败卡换成草
+稿卡，仍失败则只改卡上的原因、按钮还在。没动后端，不建 failed 草稿，
+空题不进统计。
+"""
+import io
+import os
+import re
+import sys
+
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.dirname(__file__))
+os.environ.setdefault("WQ_DB", "/tmp/wq_test.db")
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+import app as appmod  # noqa: E402
+import llm as llm_mod  # noqa: E402
+from auth_helper import ensure_login  # noqa: E402
+
+client = TestClient(appmod.app)
+ensure_login(client)
+ROOT = os.path.dirname(os.path.dirname(__file__))
+HTML = open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8").read()
+
+
+def _fn(name):
+    i = HTML.find("function %s(" % name)
+    assert i >= 0, f"找不到函数 {name}"
+    j = HTML.find("{", i)
+    depth, k = 0, j
+    while k < len(HTML):
+        if HTML[k] == "{":
+            depth += 1
+        elif HTML[k] == "}":
+            depth -= 1
+            if depth == 0:
+                return HTML[j + 1:k]
+        k += 1
+    raise AssertionError(f"函数 {name} 大括号不配对")
+
+
+def _img():
+    b = io.BytesIO()
+    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    return b.getvalue()
+
+
+def _count(profile=2):
+    with appmod.conn() as c:
+        return c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=?",
+                         (profile,)).fetchone()[0]
+
+
+def test_failure_card_has_retry_button():
+    body = _fn("renderDrafts")
+    assert "retryFailedUpload" in body, "失败卡上必须有重试识别按钮"
+    assert "重试识别" in body, "失败卡按钮文案必须是重试识别"
+    assert "用同一张图再认一次，不用重新拍" in body, "失败卡要写清不用重新拍"
+    assert "可重新拍这张再传" not in body, "文案不能再说重新拍，和不要重拍自相矛盾"
+
+
+def test_upload_stashes_failed_file():
+    body = _fn("upload")
+    assert "failedUploads.push" in body, "上传失败时要暂存原图 File"
+    assert "retryIdx" in body, "失败卡要带上暂存下标，才能找到那张图"
+    # 两条失败分支（没认出题、请求抛错）都要暂存
+    assert body.count("failedUploads.push") >= 2, "没认出题和请求抛错都要暂存原图"
+
+
+def test_retry_failed_upload_reuploads_same_file():
+    body = _fn("retryFailedUpload")
+    assert "failedUploads[idx]" in body or "failedUploads[" in body
+    assert "FormData" in body and "/api/questions/upload" in body, \
+        "重试要拿暂存的图再调一次上传接口"
+    assert "draftCard" in body, "重试成功要把失败卡换成草稿卡"
+    assert "updateConfirmBtn" in body, "换成草稿卡后要刷新确认按钮"
+
+
+def test_retry_same_file_after_timeout(monkeypatch):
+    """后端口径：超时第一次上传回 questions=[] 且不建库；同一张图第二次
+    上传成功建草稿——前端重试拿同一张 File 再传一次就是走这条路。"""
+    before = _count()
+
+    async def fake_timeout(*a, **k):
+        raise Exception("识别超时：视觉 45 秒没返回")
+
+    async def fake_ok(*a, **k):
+        return {"questions": [{"subject": "语文", "question_text": "第 1 题：选词填空",
+                              "question_type": "选择题", "student_answer": "敏锐",
+                              "correct_answer": "灵敏", "observed_error": "选错",
+                              "error_reason": "", "knowledge_points": ["词语搭配"],
+                              "solution_steps": ["看课文原句"], "confidence": "high",
+                              "needs_review": False}],
+                "recognition_warnings": [], "ai_raw_json": "{}",
+                "vision_model_used": "deepseek-flash"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_timeout)
+    r1 = client.post("/api/questions/upload", data={"profile": 2, "subject": "语文"},
+                     files={"file": ("wechat.jpg", _img(), "image/jpeg")})
+    assert r1.status_code == 200, r1.text
+    assert r1.json()["questions"] == [], "超时一道都没认出来，不建空题"
+    assert _count() == before, "失败上传不能在库里留空题"
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_ok)
+    r2 = client.post("/api/questions/upload", data={"profile": 2, "subject": "语文"},
+                     files={"file": ("wechat.jpg", _img(), "image/jpeg")})
+    assert r2.status_code == 200, r2.text
+    assert len(r2.json()["questions"]) == 1, "同一张图重试成功应建一道草稿"
+    assert _count() == before + 1

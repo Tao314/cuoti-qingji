@@ -98,18 +98,16 @@ def test_stats_by_subject_and_list_filter():
     assert all(r["subject"] == "语文" for r in rows)
 
 
-def test_llm_subject_notes_distinct():
-    notes = {s: llm_mod.subject_vision_note(s) for s in FOUR}
-    assert all(notes.values())  # 四科都有专属提示词
-    assert len(set(notes.values())) == 4
-    assert "LaTeX" in notes["数学"] and "错别字" in notes["语文"]
-    assert "时态" in notes["英语"] and "单位" in notes["科学"]
-    # 学科池里的 5 科也有专属提示词（孩子勾选后识别就按科走）
-    assert "受力" in llm_mod.subject_vision_note("物理")
-    assert "方程式" in llm_mod.subject_vision_note("化学")
-    assert "遗传" in llm_mod.subject_vision_note("生物")
-    assert "年代" in llm_mod.subject_vision_note("历史")
-    assert "经纬度" in llm_mod.subject_vision_note("地理")
+def test_vision_prompt_is_subject_independent():
+    """视觉提示词不再按科目分（2026-12-02 Tristan 定，照他在 DeepSeek 网页版
+    的用法）：核心一句“把图片里的每一道题识别出来”，全科同一个提示词，
+    科目专属备注已删；变式题提示词仍按科分（出题要按科换考查点）。
+    识别范围（2026-12-02 Tristan 定）：图上所有题目都认，全对/做错/没做都认。"""
+    assert not hasattr(llm_mod, "subject_vision_note")
+    p = llm_mod.VISION_SYSTEM_PROMPT
+    assert len(p) < 400, len(p)
+    assert "把图片里的每一道题识别出来" in p
+    assert "LaTeX" not in p and "错别字" not in p and "时态" not in p
     assert "语文变式" in llm_mod.variant_system_prompt("语文")
     assert "数学变式" in llm_mod.variant_system_prompt("数学")
     assert "科学变式" in llm_mod.variant_system_prompt("科学")

@@ -3,9 +3,14 @@
 Key 由家长在系统设置页自己填，代码里无真 Key。
 """
 APP_VERSION = "0.1.0"
+# 升版本时只改上面两行：APP_VERSION + RELEASE_DATE（YYYY-MM-DD），
+# 前端页脚/设置页从 /api/health 读，不写死；README 版本条目同步改。
+RELEASE_DATE = "2026-12-02"
+import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -26,6 +31,24 @@ except ImportError:  # pragma: no cover
 
 import llm as llm_mod
 import settings_store as settings
+
+logger = logging.getLogger(__name__)
+
+
+async def _backfill_steps(qid, item, config, grade):
+    """第二阶段后台任务：文本模型补解题步骤，写回该题；失败步骤留空后补，不丢题。
+    上传/重识返回后才跑，不阻塞第一阶段的草稿展示。"""
+    try:
+        steps = await llm_mod.generate_solution_steps(
+            item.get("question_text") or "", item.get("student_answer") or "",
+            item.get("correct_answer") or "", item.get("knowledge_points") or [],
+            subject=item.get("subject") or "", grade=grade, config=config)
+        if steps:
+            with conn() as c:
+                c.execute("UPDATE questions SET solution_steps=? WHERE id=?",
+                          (json.dumps(steps, ensure_ascii=False), qid))
+    except Exception as e:  # 后台任务永不抛到请求里
+        logger.warning("题 %s 补步骤失败（步骤留空后补）：%s", qid, e)
 
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("WQ_DB", BASE / "wrong_questions.db"))
@@ -112,6 +135,7 @@ CREATE TABLE IF NOT EXISTS questions (
   next_review_date TEXT, mastery_status TEXT NOT NULL DEFAULT 'learning'
     CHECK (mastery_status IN ('learning','mastered')),
   wrong_count INTEGER NOT NULL DEFAULT 0, correct_count INTEGER NOT NULL DEFAULT 0,
+  is_wrong INTEGER NOT NULL DEFAULT 1,
   variant_generated INTEGER NOT NULL DEFAULT 0,
   variant_of INTEGER REFERENCES questions(id),
   is_variant INTEGER NOT NULL DEFAULT 0,
@@ -190,6 +214,7 @@ def init_db():
         for col, ddl in (
                 ("variant_of", "ALTER TABLE questions ADD COLUMN variant_of INTEGER REFERENCES questions(id)"),
                 ("is_variant", "ALTER TABLE questions ADD COLUMN is_variant INTEGER NOT NULL DEFAULT 0"),
+                ("is_wrong", "ALTER TABLE questions ADD COLUMN is_wrong INTEGER NOT NULL DEFAULT 1"),
                 ("needs_review", "ALTER TABLE questions ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0"),
                 ("reviewed_at", "ALTER TABLE questions ADD COLUMN reviewed_at TEXT DEFAULT ''")):
             if col not in cols:
@@ -311,6 +336,9 @@ def row2dict(r):
             d[k] = json.loads(d.get(k) or "[]")
         except json.JSONDecodeError:
             d[k] = []
+    # is_wrong：库里存 0/1，接口一律回布尔值，前端按它决定默认勾选
+    if "is_wrong" in d:
+        d["is_wrong"] = bool(d["is_wrong"])
     return d
 
 
@@ -807,7 +835,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     except Exception as e:  # LLM 失败：保留草稿 + 手动录入兜底
         msg = str(e)
         if "超时" in msg:
-            warning = "识别超时，请点“重试识别”，不要重新拍（45 秒内没认完）"
+            warning = "识别超时，请点“重试识别”，不要重新拍（55 秒内没认完）"
         elif "限流 429" in msg:
             warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
         else:
@@ -833,13 +861,13 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     items = items[:10]
     top_warnings = fields.get("recognition_warnings") or []
     if truncated:
-        top_warnings = list(top_warnings) + ["图上共认出多道错题，只取前 10 道"]
+        top_warnings = list(top_warnings) + ["图上共认出多道题，只取前 10 道"]
     if not items:
-        # 识别失败/超时/一道错题都没认出来：不建空题（空题攒多了会把题库
+        # 识别失败/超时/一道题都没认出来：不建空题（空题攒多了会把题库
         # 塞满题目答案双空的草稿）。已落盘的压缩图随之删掉，不留孤儿文件；
         # 前端只显示失败卡写清原因，用户点“重试识别”或手动录入。
         (sub / name).unlink(missing_ok=True)
-        warning = (top_warnings or ["没有识别出做错的题，请手动填写"])[0]
+        warning = (top_warnings or ["没有识别出题目，请手动填写"])[0]
         return {"questions": [], "recognition_status": "failed",
                 "recognition_warnings": top_warnings or [warning],
                 "message": warning, "original_image": ""}
@@ -850,21 +878,26 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
             llm_subject = fields_i.get("subject") or subject
             if llm_subject not in allowed:
                 llm_subject = subject
-            needs_review = 1 if (status == "failed" or fields_i.get("needs_review")
-                                 or fields_i.get("confidence") == "low") else 0
+            # needs_review 缺失时默认 true（与 llm 层默认值一致：AI 认出的题先过审校）；
+            # 模型显式回 false 才不进队列；低置信度也进队列。
+            needs_review = 1 if (status == "failed" or fields_i.get("needs_review", True)
+                                 or fields_i.get("confidence", "medium") == "low") else 0
+            # is_wrong：模型显式回了就用它的，没回（旧格式/mock）默认 true——
+            # 老版本只认错题，缺失即按做错了处理；全对/没做的题模型会回 false。
+            is_wrong = 1 if fields_i.get("is_wrong", True) else 0
             cur = c.execute(
                 """INSERT INTO questions (profile_id, subject, question_type, question_text,
                      student_answer, correct_answer, observed_error, error_reason,
                      knowledge_points, solution_steps, original_image, recognition_status,
-                     confidence, needs_review, ai_raw_json)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                     confidence, needs_review, is_wrong, ai_raw_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (profile, llm_subject, fields_i.get("question_type") or "",
                  fields_i.get("question_text") or "", fields_i.get("student_answer") or "",
                  fields_i.get("correct_answer") or "", fields_i.get("observed_error") or "",
                  fields_i.get("error_reason") or "",
                  json.dumps(fields_i.get("knowledge_points") or [], ensure_ascii=False),
                  json.dumps(fields_i.get("solution_steps") or [], ensure_ascii=False),
-                 rel, status, fields_i.get("confidence") or "low", needs_review, ai_raw))
+                 rel, status, fields_i.get("confidence") or "medium", needs_review, is_wrong, ai_raw))
             qid = cur.lastrowid
             c.execute("INSERT INTO attachments (question_id, file_path) VALUES (?,?)", (qid, rel))
             d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
@@ -873,6 +906,9 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
             ds.append(d)
     # 顶层保留第一道题的字段（旧调用方直接读 id/recognition_status 不变），
     # 再加 questions 数组给前端一次渲染多张草稿卡。
+    # 第二阶段：文本模型异步补解题步骤（后台任务，不阻塞这次返回；失败步骤空）。
+    for d in ds:
+        asyncio.create_task(_backfill_steps(d["id"], d, cfg, prof["grade"]))
     return {"questions": ds, **ds[0]}
 
 
@@ -947,7 +983,7 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     except Exception as e:
         msg = str(e)
         if "超时" in msg:
-            warnings = ["识别超时，请点“重试识别”，不要重新拍（45 秒内没认完）"]
+            warnings = ["识别超时，请点“重试识别”，不要重新拍（55 秒内没认完）"]
         elif "限流 429" in msg:
             warnings = [f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"]
         else:
@@ -963,24 +999,27 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
                      ai_raw_json=?, updated_at=datetime('now','localtime') WHERE id=?""",
                 (ai_raw, qid))
             d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
-            d["recognition_warnings"] = warnings or ["没有识别出做错的题，请手动填写"]
+            d["recognition_warnings"] = warnings or ["没有识别出题目，请手动填写"]
             return d
-    needs_review = 1 if (status == "failed" or fields.get("needs_review")
-                         or fields.get("confidence") == "low") else 0
+    needs_review = 1 if (status == "failed" or fields.get("needs_review", True)
+                         or fields.get("confidence", "medium") == "low") else 0
+    is_wrong = 1 if fields.get("is_wrong", True) else 0
     with conn() as c:
         c.execute(
             """UPDATE questions SET question_type=?, question_text=?, student_answer=?,
                  correct_answer=?, observed_error=?, error_reason=?, knowledge_points=?,
                  solution_steps=?, recognition_status=?, confidence=?, needs_review=?,
-                 ai_raw_json=?, updated_at=datetime('now','localtime') WHERE id=?""",
+                 is_wrong=?, ai_raw_json=?, updated_at=datetime('now','localtime') WHERE id=?""",
             (fields.get("question_type") or "", fields.get("question_text") or "",
              fields.get("student_answer") or "", fields.get("correct_answer") or "",
              fields.get("observed_error") or "", fields.get("error_reason") or "",
              json.dumps(fields.get("knowledge_points") or [], ensure_ascii=False),
              json.dumps(fields.get("solution_steps") or [], ensure_ascii=False),
-             status, fields.get("confidence") or "low", needs_review, ai_raw, qid))
+             status, fields.get("confidence") or "medium", needs_review, is_wrong, ai_raw, qid))
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
         d["recognition_warnings"] = warnings
+        # 第二阶段：文本模型异步补解题步骤（后台任务，不阻塞这次返回）。
+        asyncio.create_task(_backfill_steps(qid, d, cfg, prof["grade"]))
         return d
 
 
@@ -1471,7 +1510,7 @@ def weak_points(profile: int = Query(...)):
 def health():
     cfg = settings.get_llm_config()
     secret_file = settings.SECRET_FILE
-    return {"ok": True, "version": APP_VERSION,
+    return {"ok": True, "version": APP_VERSION, "released_at": RELEASE_DATE,
             "llm_provider": cfg["provider"],
             "llm_configured": bool(cfg["api_key"]),
             "db_exists": DB_PATH.exists(),

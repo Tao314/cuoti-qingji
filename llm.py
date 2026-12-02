@@ -31,11 +31,17 @@ DS_TEXT_MODEL = os.environ.get("DEEPSEEK_TEXT_MODEL", "deepseek-chat")
 
 TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "40"))
 VISION_TIMEOUT = float(os.environ.get("LLM_VISION_TIMEOUT", "60"))  # 视觉看图更慢，单独放宽
-# 上传/重识视觉总预算（秒）：视觉调用整轮（所有模型+重试）加起来不超过 45 秒，
-# 留给 nginx 反代 60 秒超时 15 秒余量，免得前端等不到响应就报 HTTP 504。
+# 上传/重识视觉总预算（秒）：视觉调用整轮（所有模型+重试）加起来不超过 55 秒。
+# nginx 反代 proxy_read_timeout 建议 90 秒（见 docs/release.md）；60 秒默认值
+# 只剩 5 秒余量，部署时务必按文档改成 90 秒，否则上传先报 HTTP 504。
 # 上传时兜底只试主模型 + 第一个备用（2 个），429 同一模型只重试 1 次、只等 5 秒
 # （retry-after 再大也只等 5 秒），不要 5/10/20 秒三连、不要四个模型全试一遍。
-UPLOAD_VISION_TIMEOUT = 45.0
+UPLOAD_VISION_TIMEOUT = 55.0
+# 视觉输出上限（token）：第一阶段只提 5 个字段、不生成步骤，输出量已大幅
+# 缩水；先测 3000（ChatGPT 建议值），够 10 道题用，再低会截断 JSON。
+# 识别耗时的大头是模型逐 token 生成长 JSON，不是图片上传（Tristan 实测一张
+# 图只有 302K，压缩尺寸 1600px 不再往下压，detail 不切 low，免得糊手写小字）。
+VISION_MAX_TOKENS = 3000
 UPLOAD_VISION_MAX_MODELS = 2
 UPLOAD_RATE_LIMIT_MAX_RETRIES = 1
 UPLOAD_RATE_LIMIT_BACKOFF = [5.0]
@@ -43,7 +49,7 @@ UPLOAD_RATE_LIMIT_MAX_DELAY = 5.0
 # 测试连接整轮封顶（秒）：文本 + 视觉兜底加起来不超过这个数，免得用户
 # 点了按钮干等一分钟还以为没反应。文本占一半预算，视觉拿剩下的。
 TEST_PING_TOTAL_TIMEOUT = 30.0
-# 一张图最多认出多少道错题：试卷一页常有 10-20 道题，超过只取前 10 道，
+# 一张图最多认出多少道题：试卷一页常有 10-20 道题，超过只取前 10 道，
 # 并在 recognition_warnings 里说明，避免一次返回几十道把页面和复习计划撑爆。
 MAX_QUESTIONS_PER_IMAGE = 10
 MAX_RETRIES = 1  # 超时/网络/服务端 5xx 只重试 1 次
@@ -66,16 +72,18 @@ VISION_FIELDS = [
     "subject", "question_text", "question_type", "student_answer",
     "correct_answer", "observed_error", "error_reason",
     "knowledge_points", "solution_steps", "recognition_warnings",
-    "confidence", "needs_review",
+    "confidence", "needs_review", "is_wrong",
 ]
+# 删掉的 6 个字段（subject / question_type / observed_error / error_reason /
+# confidence / needs_review）模型不再返回，后端在 _normalize_vision_item 里
+# 用默认值补：题型空、科目用上传时选的科目、置信度 medium、needs_review true，
+# 错因类字段空——提示词不为这些字段啰嗦。
 
-VISION_SYSTEM_PROMPT = """你是一名严谨的中小学作业识别与错题整理助手。任务：从作业照片中识别图上所有已经做错的题目，逐道整理成结构化数据。
-基本原则：只识别照片中真实存在的内容，不得自行补充题目条件；保留学生的原始题目、手写答案和解题步骤，不得把学生的错误答案改写成正确答案；无法辨认的内容标记为不确定，不得猜测；区分照片中明确可见的错误和你推测的错误原因；正确解答必须经过独立推理，不得直接沿用学生的错误步骤；不得为填满字段而编造内容。
-识别要求：每道题的题目都要完整识别题干，保留数字、单位、符号、括号和选项，不要只写题号；数学公式用 LaTeX 表示（如 x^2+3x+2、\\frac{1}{2}、\\sqrt{5}、\\geq）；几何题识别已知条件、图形标注和问题；不确定的字符用 [?] 占位。学生答案保留原始手写，尽量按原解题顺序，不得擅自修正，看不清的步骤明确标记。错因先指出具体错在哪一步，再判断可能涉及的知识点；无法判断学生真实思维过程时 error_reason 为空字符串；不要把计算错误直接归类为知识点不会。正确解答用该年级常规课堂方法，按步骤拆分，每步逻辑正确。
-只收做错的题：全对的题、没做的题不要进结果；图上没有做错的题时 questions 为空数组。
-识别质量：图片模糊、倾斜、遮挡、反光、缺少题目条件时在 recognition_warnings 中说明；关键数字或运算符无法辨认、题目条件不完整、手写步骤无法可靠识别、正确答案无法确定、题目与答案可能对应不上时，该题的 needs_review 为 true。
-照片可能横拍、旋转、文字方向不正：先按文字实际方向辨认，不要因为方向就报失败；一页多道题时逐道识别，不要只认最明显的一道、不要合并多题。
-输出格式：只输出合法 JSON，不输出 Markdown 代码块和额外解释。格式：{"questions": [...], "recognition_warnings": [...]}。questions 里的每道题字段：subject（科目）、question_text（完整题目文本，不要只写题号）、question_type（题型）、student_answer（学生原始答案）、correct_answer（正确答案）、observed_error（可观察到的具体错误）、error_reason（推测的错误原因，不能确定时为空字符串）、knowledge_points（知识点数组）、solution_steps（正确解题步骤数组）、confidence（high/medium/low）、needs_review（布尔值）。认不准的字段写空字符串或标 [?]，不要猜。"""
+# 视觉提示词（2026-12-02，Tristan 定的最终版，一字不改）：
+VISION_SYSTEM_PROMPT = """把图片里的每一道题识别出来。
+只输出合法 JSON，不输出其他内容：{"questions": [...]}。
+每道题只有 5 个字段：question_text、student_answer、correct_answer、knowledge_points、is_wrong。
+认不准的字段写空，不要猜。"""
 
 QA_SYSTEM_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。回答简短，控制在 200 字以内。"""
 
@@ -89,27 +97,6 @@ VARIANT_VERIFY_PROMPT = """你是一名严谨的中小学阅卷助手。任务�
 只输出合法 JSON：{"consistent": true/false, "reason": "一句话原因"}。
 consistent 为 true 当且仅当：按给出的解题步骤能推导出正确答案，且步骤本身每步都正确；
 题目有歧义、答案不唯一、步骤推不出答案、步骤有错时 consistent 为 false。"""
-
-# 科目专属识别要求：JSON 字段不变，只按科目调提示词细节和知识点归属
-SUBJECT_VISION_NOTES = {
-    "数学": "数学专属：公式用 LaTeX 表示（如 x^2+3x+2、\\frac{1}{2}、\\sqrt{5}、\\geq）；几何题识别已知条件、图形标注和问题；知识点归到代数/几何/函数等具体点，不要只写“数学”。",
-    "语文": "语文专属：注意古诗文默写、阅读理解、作文中的错别字、标点和病句；字形相近的字不要猜，认不准就标 [?]；知识点归到字词/古诗文/阅读/写作等具体点。",
-    "英语": "英语专属：注意单词拼写、语法、时态、介词搭配；大小写和标点按原文保留；知识点归到词汇/语法/时态/阅读等具体点。",
-    "科学": "科学专属：注意实验步骤、实验现象、概念定义和单位（米/秒、克、摄氏度等），单位错了要单独指出；知识点归到实验/概念/单位换算等具体点。",
-    "物理": "物理专属：公式用 LaTeX 表示，注意受力分析、电路图、单位换算（米/秒、牛、焦耳等），单位错了要单独指出；知识点归到力学/电学/光学等具体点。",
-    "化学": "化学专属：注意化学方程式、元素符号、化合价、实验现象，方程式配平要核对；知识点归到方程式/元素/实验等具体点。",
-    "生物": "生物专属：注意概念定义、结构图、实验对照，术语不要猜，认不准就标 [?]；知识点归到细胞/遗传/生态等具体点。",
-    "历史": "历史专属：注意年代、人物、事件、因果，年代数字不要猜；知识点归到朝代/事件/人物等具体点。",
-    "地理": "地理专属：注意地名、经纬度、地图、气候类型，地名不要猜；知识点归到地形/气候/区域等具体点。",
-}
-
-# 学科池已含全部 9 科，上面就是完整清单；以后加新科只往这里加一条
-FUTURE_SUBJECT_NOTES = {}
-
-
-def subject_vision_note(subject):
-    return SUBJECT_VISION_NOTES.get(subject or "", "")
-
 
 def variant_system_prompt(subject=""):
     base = VARIANT_SYSTEM_PROMPT
@@ -233,7 +220,8 @@ def _retry_after_seconds(headers) -> float | None:
 
 async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=True,
               rate_limit_max_retries=None, other_max_retries=None,
-              rate_limit_backoff=None, rate_limit_max_delay=None):
+              rate_limit_backoff=None, rate_limit_max_delay=None, max_tokens=None,
+              extra_body=None):
     """OpenAI 兼容 chat/completions。
     重试规则：400/401/403 不重试；超时/网络/服务端 5xx 重试 other_max_retries 次
     （默认 MAX_RETRIES=1）；限流 429 单独重试 rate_limit_max_retries 次
@@ -258,15 +246,17 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
     rate_retries = 0
     other_retries = 0
     while True:
+        # extra_body：透传给模型的顶层参数，如 DeepSeek 的 thinking 开关。
+        payload = {"model": model, "messages": messages, "temperature": 0.2,
+                   **({"max_tokens": max_tokens} if max_tokens else {}),
+                   **({"response_format": {"type": "json_object"}} if use_json else {})}
+        if extra_body:
+            payload.update(extra_body)
+        started = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=timeout) as client:
-                r = await client.post(
-                    url,
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    json={"model": model, "messages": messages,
-                          "temperature": 0.2,
-                          **({"response_format": {"type": "json_object"}} if use_json else {})},
-                )
+                r = await client.post(url, headers={"Authorization": f"Bearer {api_key}"},
+                                      json=payload)
         except (httpx.TimeoutException, httpx.TransportError) as e:
             if other_retries >= other_max_retries:
                 raise LLMError(f"LLM 调用失败：超时/网络错误：{e}") from e
@@ -311,12 +301,18 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
             raise LLMError(f"LLM 返回解析失败：{e}") from e
         if content is None:
             raise LLMError("LLM 返回内容为空")
+        # 耗时分段 + token 数记日志（慢的时候看是生成慢还是解析慢、烧了多少 token）：
+        # 首 token 要流式才能量，非流式这里只记整轮耗时；usage 是服务端回的用量。
+        usage = data.get("usage") or {}
+        logger.info("LLM %s 耗时 %.1fs prompt=%s completion=%s",
+                    model, time.monotonic() - started,
+                    usage.get("prompt_tokens"), usage.get("completion_tokens"))
         return content
 
 
 async def _vision_with_fallback(messages, config, total_timeout, max_models=None,
                               rate_limit_max_retries=0, rate_limit_backoff=None,
-                              rate_limit_max_delay=None):
+                              rate_limit_max_delay=None, max_tokens=None):
     """视觉调用走兜底链：按 vision_fallback_chain 顺序试模型。
     只有 429 才换下一个模型（同一 Key、同一 base_url）；401/400/超时等
     不是模型配额问题，直接抛，不换模型白烧调用。
@@ -332,6 +328,11 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     chain = vision_fallback_chain(config)
     if max_models is not None:
         chain = chain[:max_models]
+    # P0（ChatGPT 评审发现）：DeepSeek deepseek-flash 默认开思考模式（强度 high），
+    # 可能是识别慢的主因；只对 DeepSeek 关思考（extra_body thinking disabled），
+    # GLM 不受影响。思考关了要先对比准确率再决定是否长期上线（见 README）。
+    provider = ((config or {}).get("provider") or PROVIDER).lower()
+    extra_body = ({"thinking": {"type": "disabled"}} if provider == "deepseek" else None)
     deadline = time.monotonic() + total_timeout
     last_err = None
     for model in chain:
@@ -345,7 +346,9 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
                       rate_limit_max_retries=rate_limit_max_retries,
                       other_max_retries=0,
                       rate_limit_backoff=rate_limit_backoff,
-                      rate_limit_max_delay=rate_limit_max_delay),
+                      rate_limit_max_delay=rate_limit_max_delay,
+                      max_tokens=max_tokens,
+                      extra_body=extra_body),
                 timeout=remaining)
         except (asyncio.TimeoutError, TimeoutError):
             raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
@@ -363,9 +366,13 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
 
 
-def _normalize_vision_item(item):
+def _normalize_vision_item(item, subject_fallback=""):
     """把视觉返回的一道题规范化：空题干的丢掉（调用方过滤），字段缺失给
-    默认值，列表字段只接受数组。返回 None 表示这条不是一道有效的题。"""
+    默认值，列表字段只接受数组，超长的知识点/步骤截断。返回 None 表示
+    这条不是一道有效的题。
+    删掉的字段由后端补默认值（提示词不再要模型返回）：题型空、科目用上传时
+    选的科目、置信度 medium、needs_review true；错因类字段空。模型如果还
+    按旧格式回了这些字段，显式给的值保留，只在缺失时补默认。"""
     if not isinstance(item, dict):
         return None
     qtext = str(item.get("question_text") or "").strip()
@@ -376,33 +383,55 @@ def _normalize_vision_item(item):
         v = item.get(k)
         return str(v).strip() if v is not None else ""
 
-    def _lst(k):
+    def _lst(k, limit):
         v = item.get(k)
         if isinstance(v, list):
-            return [str(x) for x in v]
-        return [str(v)] if v else []
+            return [str(x) for x in v][:limit]
+        return [str(v)][:limit] if v else []
 
     conf = item.get("confidence")
+    needs_review = item.get("needs_review")
+    # is_wrong：模型显式回了就用它的；没回就按答案推断——孩子写了答案且与
+    # 正确答案不同就是做错了，没写/写对了就是全对或没做（false）。老格式
+    # （只认错题的时代）没这个字段，错解≠答案时推断为 true。
+    raw_wrong = item.get("is_wrong")
+    if isinstance(raw_wrong, bool):
+        is_wrong = raw_wrong
+    elif isinstance(raw_wrong, (int, float)):
+        is_wrong = bool(raw_wrong)
+    elif isinstance(raw_wrong, str):
+        is_wrong = raw_wrong.strip().lower() in ("true", "1", "yes", "是", "对")
+    else:
+        sa, ca = _s("student_answer"), _s("correct_answer")
+        is_wrong = bool(sa) and bool(ca) and sa != ca
     return {
-        "subject": _s("subject"), "question_text": qtext,
+        "subject": _s("subject") or subject_fallback, "question_text": qtext,
         "question_type": _s("question_type"), "student_answer": _s("student_answer"),
         "correct_answer": _s("correct_answer"), "observed_error": _s("observed_error"),
         "error_reason": _s("error_reason"),
-        "knowledge_points": _lst("knowledge_points"),
-        "solution_steps": _lst("solution_steps"),
-        "confidence": conf if conf in ("high", "medium", "low") else "low",
-        "needs_review": bool(item.get("needs_review")),
+        "knowledge_points": _lst("knowledge_points", 2),
+        "solution_steps": _lst("solution_steps", 3),
+        "confidence": conf if conf in ("high", "medium", "low") else "medium",
+        "needs_review": bool(needs_review) if needs_review is not None else True,
+        "is_wrong": is_wrong,
     }
 
 
 async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None,
                        upload_mode=False):
-    """拍照 -> 结构化 JSON。返回 dict（字段见 VISION_FIELDS）。
-    config：settings_store.get_llm_config() 的结果（仅内存），优先于环境变量。
-    视觉走兜底链（见 _vision_with_fallback），成功时 out 带 vision_model_used。
-    upload_mode=True（上传/重识走 nginx 反代）：总预算 45 秒、最多试 2 个模型、
-    429 同一模型只重试 1 次等 5 秒，免得整轮拖到两三分钟、前端先等到 HTTP 504；
-    默认 False（测试连接等其他路径）：总预算 60 秒、整条兜底链、429 不重试同一模型。"""
+    """拍照 -> 结构化 JSON（第一阶段：只做试卷录入员）。
+    认图上所有题目（全对/做错/没做都认，每道带 is_wrong，用户自己勾选哪些
+    进题库），只提 5 个字段（题目/孩子答案/正确答案/知识点/is_wrong），不生成
+    解题步骤、不分析错因；
+    步骤由第二阶段 generate_solution_steps 用文本模型异步补（见 app.py 后台任务），
+    失败步骤空、不丢题。config：settings_store.get_llm_config() 的结果（仅内存），
+    优先于环境变量。视觉走兜底链（见 _vision_with_fallback），成功时 out 带
+    vision_model_used。upload_mode=True（上传/重识走 nginx 反代）：总预算 55 秒、
+    最多试 2 个模型、429 同一模型只重试 1 次等 5 秒，免得整轮拖到两三分钟、前端
+    先等到 HTTP 504；默认 False（测试连接等其他路径）：总预算 60 秒、整条兜底链、
+    429 不重试同一模型。输出上限 VISION_MAX_TOKENS=3000（先测 3000）。
+    DeepSeek 视觉默认关思考模式（extra_body thinking disabled，见
+    _vision_with_fallback），GLM 不受影响。"""
     provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
     if config:
         base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
@@ -412,15 +441,8 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
         data = f.read()
     b64 = base64.b64encode(data).decode()
     mime = _image_mime(data)  # 压缩后一般是 JPEG；按文件头核对，不写死
-    user_text = "请识别这张错题照片，按系统提示输出 JSON。"
-    if grade:
-        user_text += f"孩子年级：{grade}。"
-    if subject_hint:
-        user_text += f"科目提示：{subject_hint}，subject 字段就填这个科目。"
+    user_text = "把图片里的每一道题识别出来。"
     system_prompt = VISION_SYSTEM_PROMPT
-    note = subject_vision_note(subject_hint)
-    if note:
-        system_prompt += "\n" + note
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": [
@@ -430,19 +452,27 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     ]
     # 视觉不发 response_format：很多视觉模型不支持 json_object（会 400），
     # 靠提示词 + _parse_json 从返回文本里抠 JSON。
-    # upload_mode（上传/重识）：总预算 45 秒、最多 2 个模型、429 只重试 1 次等 5 秒；
+    # upload_mode（上传/重识）：总预算 55 秒、最多 2 个模型、429 只重试 1 次等 5 秒；
     # 默认：总预算 60 秒、整条兜底链、429 不重试同一模型。
+    # 两路都传 max_tokens=VISION_MAX_TOKENS：输出 token 量是耗时大头。
     cfg = config or {"provider": provider, "base_url": base_url, "api_key": api_key,
                      "vision_model": vision_model}
+    # 耗时分段记日志：视觉整轮耗时 + 下面解析耗时（_call 里另记每次调用耗时和 token 数）
+    vision_started = time.monotonic()
     if upload_mode:
         raw, model_used = await _vision_with_fallback(
             messages, cfg, UPLOAD_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
             rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
             rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
-            rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY)
+            rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
+            max_tokens=VISION_MAX_TOKENS)
     else:
-        raw, model_used = await _vision_with_fallback(messages, cfg, VISION_TIMEOUT)
+        raw, model_used = await _vision_with_fallback(messages, cfg, VISION_TIMEOUT,
+                                                      max_tokens=VISION_MAX_TOKENS)
+    logger.info("视觉第一阶段耗时 %.1fs（模型 %s）", time.monotonic() - vision_started, model_used)
+    parse_started = time.monotonic()
     data = _parse_json(raw)
+    logger.info("视觉 JSON 解析耗时 %.3fs", time.monotonic() - parse_started)
     # 新格式：{"questions": [...], "recognition_warnings": [...]}；
     # 旧格式兼容：直接就是一道题的字段（没有 questions 数组时按一道处理）。
     top_warnings = data.get("recognition_warnings")
@@ -454,10 +484,10 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
         raw_items, total = [data], 1
     else:
         raw_items, total = [], 0
-    items = [it for it in (_normalize_vision_item(x) for x in raw_items) if it]
+    items = [it for it in (_normalize_vision_item(x, subject_hint) for x in raw_items) if it]
     if total > MAX_QUESTIONS_PER_IMAGE:
         top_warnings = top_warnings + [
-            f"图上共认出 {total} 道错题，只取前 {MAX_QUESTIONS_PER_IMAGE} 道"]
+            f"图上共认出 {total} 道题，只取前 {MAX_QUESTIONS_PER_IMAGE} 道"]
     items = items[:MAX_QUESTIONS_PER_IMAGE]
     # 顶层字段保留第一道题的内容，供旧调用方（重识、旧测试）直接读；
     # 新调用方读 out["questions"] 拿全部。
@@ -466,13 +496,51 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
                                        "student_answer", "correct_answer",
                                        "observed_error", "error_reason") else
            [] if k in ("knowledge_points", "solution_steps") else
-           "low" if k == "confidence" else True)
+           "medium" if k == "confidence" else True)
            for k in VISION_FIELDS if k != "recognition_warnings"}
     out["questions"] = items
     out["recognition_warnings"] = top_warnings
     out["ai_raw_json"] = raw
     out["vision_model_used"] = model_used
     return out
+
+
+STEP_SYSTEM_PROMPT = """你是一名中小学作业辅导助手，只给一道已经识别出的错题补解题步骤。
+只输出合法 JSON，不输出其他内容：{"solution_steps": [...]}。
+步骤最多 3 步，每步一句话，只按题目和正确答案推导，不编造条件、不改答案。
+语文、几何等步骤依赖原文图形、只看文字推不出来时，solution_steps 为空数组。"""
+
+
+async def generate_solution_steps(question_text, student_answer="", correct_answer="",
+                                  knowledge_points=None, subject="", grade="",
+                                  provider=None, config=None):
+    """第二阶段：只对识别出的错题，用文本模型（不传图）补解题步骤，最多 3 步。
+    由 app.py 在上传/重识后异步跑，不阻塞第一阶段的草稿展示；失败（超时、
+    限流、返回不合法）返回 []，步骤空着后补，题不丢。永不抛异常。"""
+    try:
+        provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
+        if config:
+            base_url, api_key, text_model = config["base_url"], config["api_key"], config["text_model"]
+        else:
+            base_url, api_key, _, text_model = _provider_cfg(provider)
+        ctx = (f"科目：{subject}\n" if subject else "")
+        if grade:
+            ctx += f"年级：{grade}\n"
+        ctx += (f"题目：{question_text}\n孩子错解：{student_answer}\n"
+                f"正确答案：{correct_answer}\n"
+                f"知识点：{', '.join(knowledge_points or []) or '（无）'}")
+        raw = await _call(text_model,
+                          [{"role": "system", "content": STEP_SYSTEM_PROMPT},
+                           {"role": "user", "content": ctx + "\n请补解题步骤，只输出 JSON。"}],
+                          base_url, api_key, timeout=TIMEOUT)
+        data = _parse_json(raw)
+        steps = data.get("solution_steps")
+        if not isinstance(steps, list):
+            return []
+        return [str(s).strip() for s in steps if str(s).strip()][:3]
+    except Exception as e:
+        logger.warning("补解题步骤失败（步骤留空后补）：%s", e)
+        return []
 
 
 async def question_answer(question_text, correct_steps, student_question,

@@ -1,4 +1,4 @@
-"""上传 HTTP 504 超时修复测试：上传视觉总耗时封顶 45 秒、兜底最多 2 个模型、
+"""上传 HTTP 504 超时修复测试：上传视觉总耗时封顶 55 秒、兜底最多 2 个模型、
 429 同一模型只重试 1 次（只等 5 秒）、前端 504 文案。
 _llm 层全部 mock httpx，不联网、不用真 Key；sleep 也 mock，只记秒数不真等。
 重识/上传接口走 TestClient + 测试库（与 test_multi_upload 同库）。"""
@@ -100,9 +100,9 @@ def _err429():
 
 
 def test_upload_vision_constants():
-    """上传封顶常量：总预算 45 秒（给 nginx 60 秒留 15 秒余量）、最多 2 个模型、
+    """上传封顶常量：总预算 55 秒（proxy_read_timeout 务必 90 秒，60 秒默认值只剩 5 秒余量）、最多 2 个模型、
     429 只重试 1 次、只等 5 秒；通用视觉超时仍是 60 秒（不改其他路径）。"""
-    assert llm_mod.UPLOAD_VISION_TIMEOUT == 45
+    assert llm_mod.UPLOAD_VISION_TIMEOUT == 55
     assert llm_mod.UPLOAD_VISION_MAX_MODELS == 2
     assert llm_mod.UPLOAD_RATE_LIMIT_MAX_RETRIES == 1
     assert llm_mod.UPLOAD_RATE_LIMIT_BACKOFF == [5.0]
@@ -112,7 +112,7 @@ def test_upload_vision_constants():
 
 def test_upload_vision_total_timeout_caps(tmp_path, monkeypatch):
     """上传视觉总耗时封顶：模型调用挂起时，upload_mode 下 2 秒预算内就报超时，
-    不干等到 nginx 先 504（预算用 monkeypatch 缩到 2 秒测，生产值是 45 秒）。"""
+    不干等到 nginx 先 504（预算用 monkeypatch 缩到 2 秒测，生产值是 55 秒）。"""
     monkeypatch.setattr(llm_mod, "UPLOAD_VISION_TIMEOUT", 2.0)
     calls = []
 
@@ -190,7 +190,7 @@ def test_upload_frontend_504_message():
                              "static", "index.html"), encoding="utf-8").read()
     assert "服务器等太久了（504），请点重试识别，不要重新拍" in html
     i = html.index("async function upload()")
-    body = html[i:i + 1600]
+    body = html[i:i + 4000]
     assert "/504/.test(m)" in body
     j = html.index("function renderDrafts(")
     assert "is504" in html[j:j + 800]
@@ -212,7 +212,7 @@ def _good_fields():
 
 
 def test_upload_passes_upload_mode(monkeypatch):
-    """上传接口调 vision_extract 时传 upload_mode=True（接线测试：45 秒封顶
+    """上传接口调 vision_extract 时传 upload_mode=True（接线测试：55 秒封顶
     / 2 模型 / 429 只重试 1 次只在上传路径生效）。"""
     client = TestClient(appmod.app)
     ensure_login(client)
@@ -248,7 +248,7 @@ def test_re_recognize_passes_upload_mode_and_timeout_warning(monkeypatch):
 
     async def fake_extract(*a, **k):
         seen.update(k)
-        raise llm_mod.LLMError("视觉调用超时（45 秒内未完成），请点重试识别，不要重新拍")
+        raise llm_mod.LLMError("视觉调用超时（55 秒内未完成），请点重试识别，不要重新拍")
 
     monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_extract)
     r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=1")
