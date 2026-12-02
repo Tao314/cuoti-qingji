@@ -599,9 +599,11 @@ class SettingsBody(BaseModel):
     deepseek_api_key: str | None = None
     glm_base_url: str | None = None
     glm_vision_model: str | None = None
+    glm_vision_fallback_model: str | None = None
     glm_text_model: str | None = None
     deepseek_base_url: str | None = None
     deepseek_vision_model: str | None = None
+    deepseek_vision_fallback_model: str | None = None
     deepseek_text_model: str | None = None
 
 
@@ -616,8 +618,9 @@ def update_settings(body: SettingsBody, _user=Depends(current_user)):
     if data.get("llm_provider") not in (None, "glm", "deepseek"):
         raise HTTPException(400, "llm_provider 只能是 glm/deepseek")
     for k, v in data.items():
-        # Key 为空串表示“不改”（前端留空=保留已存 Key）；模型名等空串也视为不改
-        if v == "":
+        # Key 为空串表示“不改”（前端留空=保留已存 Key）；模型名等空串也视为不改，
+        # 只有视觉备用模型例外：空串=清掉，恢复默认兜底链（前端清掉字段时要能存住）。
+        if v == "" and not k.endswith("_vision_fallback_model"):
             continue
         settings.set_setting(k, str(v))
     return settings.get_masked_settings()

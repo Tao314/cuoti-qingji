@@ -21,9 +21,11 @@ DEFAULTS = {
     "llm_provider": "glm",
     "glm_base_url": "https://open.bigmodel.cn/api/paas/v4",
     "glm_vision_model": "glm-4.6v-flash",
+    "glm_vision_fallback_model": "",
     "glm_text_model": "glm-4.7-flash",
     "deepseek_base_url": "https://api.deepseek.com/v1",
     "deepseek_vision_model": "deepseek-v4-flash-vision-exp",
+    "deepseek_vision_fallback_model": "",
     "deepseek_text_model": "deepseek-chat",
 }
 SECRET_KEYS = ("glm_api_key", "deepseek_api_key")
@@ -33,10 +35,12 @@ ENV_FALLBACK = {
     "glm_api_key": "GLM_API_KEY",
     "glm_base_url": "GLM_BASE_URL",
     "glm_vision_model": "GLM_VISION_MODEL",
+    "glm_vision_fallback_model": "GLM_VISION_FALLBACK_MODEL",
     "glm_text_model": "GLM_TEXT_MODEL",
     "deepseek_api_key": "DEEPSEEK_API_KEY",
     "deepseek_base_url": "DEEPSEEK_BASE_URL",
     "deepseek_vision_model": "DEEPSEEK_VISION_MODEL",
+    "deepseek_vision_fallback_model": "DEEPSEEK_VISION_FALLBACK_MODEL",
     "deepseek_text_model": "DEEPSEEK_TEXT_MODEL",
 }
 
@@ -113,5 +117,6 @@ def get_llm_config(provider: str | None = None) -> dict:
         "base_url": get_setting(f"{p}_base_url"),
         "api_key": get_setting(f"{p}_api_key"),
         "vision_model": get_setting(f"{p}_vision_model"),
+        "vision_fallback_model": get_setting(f"{p}_vision_fallback_model"),
         "text_model": get_setting(f"{p}_text_model"),
     }

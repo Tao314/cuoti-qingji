@@ -142,7 +142,7 @@ def test_vision_timeout_retries_once(monkeypatch):
 
 def test_test_ping_reports_text_and_vision(monkeypatch):
     """测试连接同时报文本/视觉结果；视觉失败时整体 ok=False，文本通也照实说。"""
-    async def fake_call(model, messages, base_url, api_key, timeout=None, json_mode=True):
+    async def fake_call(model, messages, base_url, api_key, timeout=None, json_mode=True, **kw):
         if model == "glm-4.7-flash":
             return "ok"
         raise llm_mod.LLMError("请求失败 400：response_format 不支持，不重试")
@@ -155,7 +155,7 @@ def test_test_ping_reports_text_and_vision(monkeypatch):
 
 
 def test_test_ping_both_ok(monkeypatch):
-    async def fake_call(model, messages, base_url, api_key, timeout=None, json_mode=True):
+    async def fake_call(model, messages, base_url, api_key, timeout=None, json_mode=True, **kw):
         return "ok"
     monkeypatch.setattr(llm_mod, "_call", fake_call)
     ok, msg, vision_ok, vision_msg = _run(llm_mod.test_ping(CFG))

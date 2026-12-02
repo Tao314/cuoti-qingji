@@ -219,6 +219,7 @@ img.qimg{max-width:100%;border-radius:8px;border:1px solid #E7E5D9}
       <label>DeepSeek Key（platform.deepseek.com）</label>
       <input id="s-ds-key" type="password" placeholder="未填；已填会显示掩码，留空=不改">
       <label>视觉模型名</label><input id="s-vision" placeholder="glm-4.6v-flash">
+      <label>视觉备用模型（可选）</label><input id="s-vision-fallback" placeholder="留空=自动兜底：主模型 429 时依次换 glm-4v-flash、glm-4.1v-thinking-flash；填一个模型名则只用它作备用">
       <label>文本模型名</label><input id="s-text" placeholder="glm-4.7-flash">
       <button id="btn-save-settings" onclick="saveSettings()">保存设置</button>
       <button class="ghost" id="btn-test-settings" onclick="testSettings()">测试连接</button>
@@ -462,6 +463,7 @@ async function loadSettings(){ const s=await api('/api/settings');
   $('s-ds-key').value='';
   const p=$('s-provider').value;
   $('s-vision').value=p==='deepseek'?(s.deepseek_vision_model||''): (s.glm_vision_model||'');
+  $('s-vision-fallback').value=p==='deepseek'?(s.deepseek_vision_fallback_model||''): (s.glm_vision_fallback_model||'');
   $('s-text').value=p==='deepseek'?(s.deepseek_text_model||''): (s.glm_text_model||'');
   $('s-glm-masked').textContent=s.glm_api_key||'未填';
   $('s-ds-masked').textContent=s.deepseek_api_key||'未填'; }
@@ -469,6 +471,7 @@ async function saveSettings(){ const p=$('s-provider').value; const b={llm_provi
   if($('s-glm-key').value) b.glm_api_key=$('s-glm-key').value;
   if($('s-ds-key').value) b.deepseek_api_key=$('s-ds-key').value;
   if($('s-vision').value) b[p+'_vision_model']=$('s-vision').value;
+  b[p+'_vision_fallback_model']=($('s-vision-fallback').value||'').trim();  // 空串=清掉，恢复默认兜底链
   if($('s-text').value) b[p+'_text_model']=$('s-text').value;
   await withBtn($('btn-save-settings'),async()=>{ await api('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   $('settings-status').textContent='已保存。Key 已加密存服务端，页面不显示完整 Key。'; $('s-glm-key').value=''; $('s-ds-key').value=''; loadSettings(); }); }

@@ -6,10 +6,14 @@ DeepSeek 视觉只有实验版 deepseek-v4-flash-vision-exp（deepseek-chat 不�
 import asyncio
 import base64
 import json
+import logging
 import os
 import re
+import time
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 PROVIDER = os.environ.get("LLM_PROVIDER", "glm").strip().lower() or "glm"
 
@@ -30,6 +34,12 @@ MAX_RETRIES = 1  # 超时/网络/服务端 5xx 只重试 1 次
 RATE_LIMIT_MAX_RETRIES = 3  # 429 单独多给机会：最多重试 3 次（共 4 发）
 # 429 无 retry-after 时的退避（秒）：5 -> 10 -> 20；有 retry-after 就按它等（上限 120 秒）。
 RATE_LIMIT_BACKOFF = [5.0, 10.0, 20.0]
+
+# 视觉兜底链（仅 GLM 免费系）：glm-4.6v-flash 高峰时段共享配额饱和会 429，
+# 连 1x1 探针都 429 说明不是图片/并发问题，是该模型本身没配额了；
+# 换同一 Key、同一 base_url 的其他 Flash 视觉模型再试。付费 glm-4.6v 更稳
+# 但要花钱，没换，等 Tristan 定。
+GLM_VISION_FALLBACK_MODELS = ["glm-4.6v-flash", "glm-4v-flash", "glm-4.1v-thinking-flash"]
 
 # 视觉测试探针：1x1 透明 PNG（约 68 字节），只测模型接不接受图片，不花大图 token
 PROBE_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8Xw8AAwMCAO+ip1sAAAAASUVORK5CYII="
@@ -126,17 +136,51 @@ def _parse_json(text):
 
 
 def _error_detail(r):
-    """把服务端返回的 error.message/code 抠出来（截 200 字），不要只报状态码。"""
+    """把服务端返回的错误抠出来：优先 error.code + error.message（GLM 常见：
+    1302 限流、1305 服务过载、1113 余额不足），其次顶层 code/msg/message，
+    再退回原始文本；截 200 字，不要只报状态码。"""
     try:
         d = r.json()
-        err = d.get("error") or {}
-        if isinstance(err, dict):
-            code = err.get("code") or ""
-            msg = err.get("message") or ""
-            return f"{code}: {msg}".strip(": ") or str(d)[:200]
-        return str(err)[:200]
     except Exception:
         return (r.text or "")[:200]
+    if isinstance(d, dict):
+        err = d.get("error")
+        if isinstance(err, dict):
+            code = err.get("code")
+            msg = err.get("message") or err.get("msg") or ""
+            code_s = "" if code is None else str(code)
+            detail = f"{code_s}: {msg}".strip(": ") if (code_s or msg) else ""
+            return detail[:200] or str(d)[:200]
+        if isinstance(err, str) and err:
+            return err[:200]
+        code = d.get("code")
+        msg = d.get("message") or d.get("msg") or ""
+        if code is not None or msg:
+            return f"{code}: {msg}".strip(": ")[:200]
+        return str(d)[:200]
+    return str(d)[:200]
+
+
+def vision_fallback_chain(config):
+    """视觉兜底链：主模型在前，后面跟备用。
+    - GLM 且未填“视觉备用模型”：主模型 + 默认链其余模型（去重），如
+      glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash。
+    - GLM 且填了备用模型：只用 [主模型, 填的那个]（去重）。
+    - DeepSeek：没有同系备用视觉模型，只用主模型。"""
+    primary = (config or {}).get("vision_model") or GLM_VISION_MODEL
+    provider = ((config or {}).get("provider") or PROVIDER).lower()
+    if provider != "glm":
+        return [primary]
+    backup = ((config or {}).get("vision_fallback_model") or "").strip()
+    if backup:
+        chain = [primary, backup]
+    else:
+        chain = [primary] + [m for m in GLM_VISION_FALLBACK_MODELS if m != primary]
+    out = []
+    for m in chain:
+        if m and m not in out:
+            out.append(m)
+    return out
 
 
 def _image_mime(data: bytes) -> str:
@@ -168,13 +212,21 @@ def _retry_after_seconds(headers) -> float | None:
     return min(v, 120.0)
 
 
-async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=True):
+async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=True,
+              rate_limit_max_retries=None, other_max_retries=None):
     """OpenAI 兼容 chat/completions。
-    重试规则：400/401/403 不重试；超时/网络/服务端 5xx 重试 1 次；
-    限流 429 单独重试最多 3 次——有 retry-after 就按它等，没有就按
+    重试规则：400/401/403 不重试；超时/网络/服务端 5xx 重试 other_max_retries 次
+    （默认 MAX_RETRIES=1）；限流 429 单独重试 rate_limit_max_retries 次
+    （默认 RATE_LIMIT_MAX_RETRIES=3）——有 retry-after 就按它等，没有就按
     5/10/20 秒指数退避（等完再发，不连点刷）。
+    兜底链调用时传 rate_limit_max_retries=0、other_max_retries=0：同一模型
+    429 不睡、不重试，立刻换下一个模型，避免同一模型刷 4 次拖满 60 秒预算。
     例外：400 且报错提到 response_format，说明该模型不支持 json_object，
     自动去掉 response_format 再试一次（视觉模型常见，如 gpt-4-vision）。"""
+    if rate_limit_max_retries is None:
+        rate_limit_max_retries = RATE_LIMIT_MAX_RETRIES
+    if other_max_retries is None:
+        other_max_retries = MAX_RETRIES
     if not api_key:
         raise LLMUnavailable("未配置 API Key（请在系统设置里填 Key）")
     url = base_url.rstrip("/") + "/chat/completions"
@@ -193,7 +245,7 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
                           **({"response_format": {"type": "json_object"}} if use_json else {})},
                 )
         except (httpx.TimeoutException, httpx.TransportError) as e:
-            if other_retries >= MAX_RETRIES:
+            if other_retries >= other_max_retries:
                 raise LLMError(f"LLM 调用失败：超时/网络错误：{e}") from e
             other_retries += 1
             continue
@@ -208,8 +260,9 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
             raise LLMError(f"请求失败 400：{_error_detail(r)}，不重试")
         if r.status_code == 429:
             detail = _error_detail(r)
-            if rate_retries >= RATE_LIMIT_MAX_RETRIES:
-                raise LLMError(f"限流 429，已重试 {RATE_LIMIT_MAX_RETRIES} 次：{detail}。"
+            if rate_retries >= rate_limit_max_retries:
+                retried = (f"，已重试 {rate_retries} 次" if rate_retries else "")
+                raise LLMError(f"限流 429{retried}：{detail}。"
                                f"GLM 限流了，等一两分钟再点重试，不要连点")
             delay = _retry_after_seconds(r.headers)
             if delay is None:
@@ -220,7 +273,7 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
         if r.status_code in (401, 403):
             raise LLMError(f"认证失败 {r.status_code}：{_error_detail(r)}，不重试")
         if r.status_code >= 500:
-            if other_retries >= MAX_RETRIES:
+            if other_retries >= other_max_retries:
                 raise LLMError(f"LLM 调用失败：服务端错误 {r.status_code}：{_error_detail(r)}")
             other_retries += 1
             continue
@@ -236,9 +289,43 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
         return content
 
 
+async def _vision_with_fallback(messages, config, total_timeout):
+    """视觉调用走兜底链：按 vision_fallback_chain 顺序试模型。
+    只有 429 才换下一个模型（同一 Key、同一 base_url）；401/400/超时等
+    不是模型配额问题，直接抛，不换模型白烧调用。
+    每个模型最多 1 次（429 不睡、不重试，立刻换模型）；总耗时不超过
+    total_timeout（每发超时取剩余预算，超时即停）。返回 (content, 用到的模型名)。
+    全部 429 时抛最后一次的错（已带 GLM 的 code/message，如 1302）。"""
+    base_url, api_key = config["base_url"], config["api_key"]
+    chain = vision_fallback_chain(config)
+    deadline = time.monotonic() + total_timeout
+    last_err = None
+    for model in chain:
+        remaining = deadline - time.monotonic()
+        if remaining <= 1:
+            break
+        try:
+            content = await _call(model, messages, base_url, api_key,
+                                  timeout=remaining, json_mode=False,
+                                  rate_limit_max_retries=0, other_max_retries=0)
+        except LLMError as e:
+            if "429" not in str(e):
+                raise
+            last_err = e
+            logger.warning("视觉模型 %s 限流 429，换下一个模型再试：%s", model, e)
+            continue
+        if model != chain[0]:
+            logger.info("视觉兜底成功，用到的模型：%s（主模型 %s 限流）", model, chain[0])
+        return content, model
+    if last_err is not None:
+        raise LLMError(f"视觉模型全部限流（{len(chain)} 个都 429：{'、'.join(chain)}）：{last_err}")
+    raise LLMError("视觉调用超时（60 秒内未完成），请稍后再试")
+
+
 async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None):
     """拍照 -> 结构化 JSON。返回 dict（字段见 VISION_FIELDS）。
-    config：settings_store.get_llm_config() 的结果（仅内存），优先于环境变量。"""
+    config：settings_store.get_llm_config() 的结果（仅内存），优先于环境变量。
+    视觉走兜底链（见 _vision_with_fallback），成功时 out 带 vision_model_used。"""
     provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
     if config:
         base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
@@ -265,9 +352,10 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
         ]},
     ]
     # 视觉不发 response_format：很多视觉模型不支持 json_object（会 400），
-    # 靠提示词 + _parse_json 从返回文本里抠 JSON；超时放宽到 60 秒。
-    raw = await _call(vision_model, messages, base_url, api_key,
-                      timeout=VISION_TIMEOUT, json_mode=False)
+    # 靠提示词 + _parse_json 从返回文本里抠 JSON；总预算 60 秒，见兜底链。
+    cfg = config or {"provider": provider, "base_url": base_url, "api_key": api_key,
+                     "vision_model": vision_model}
+    raw, model_used = await _vision_with_fallback(messages, cfg, VISION_TIMEOUT)
     data = _parse_json(raw)
     out = {k: data.get(k, "" if k in ("subject", "question_text", "question_type",
                                        "student_answer", "correct_answer",
@@ -276,6 +364,7 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
            "low" if k == "confidence" else True)
            for k in VISION_FIELDS}
     out["ai_raw_json"] = raw
+    out["vision_model_used"] = model_used
     return out
 
 
@@ -400,14 +489,13 @@ async def test_ping(config):
     except Exception as e:
         text_ok, text_msg = False, f"连接失败：{e}"
     try:
-        out = await _call(config["vision_model"],
-                          [{"role": "user", "content": [
-                              {"type": "text", "text": "这是一张测试图片，只回 ok"},
-                              {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PROBE_PNG_B64}"}},
-                          ]}],
-                          config["base_url"], config["api_key"],
-                          timeout=30, json_mode=False)
-        vision_ok, vision_msg = True, f"连接正常（{config['provider']} / {config['vision_model']}，返回：{out.strip()[:20]}）"
+        out, model_used = await _vision_with_fallback(
+            [{"role": "user", "content": [
+                {"type": "text", "text": "这是一张测试图片，只回 ok"},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{PROBE_PNG_B64}"}},
+            ]}], config, 30)
+        used_note = f"（用到的模型：{model_used}）" if model_used != config["vision_model"] else ""
+        vision_ok, vision_msg = True, f"连接正常（{config['provider']} / {model_used}{used_note}，返回：{out.strip()[:20]}）"
     except Exception as e:
         vision_ok, vision_msg = False, f"连接失败：{e}"
     ok = text_ok and vision_ok

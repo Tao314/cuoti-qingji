@@ -12,6 +12,7 @@
 - 新增：一次上传多张图片，逐张识别、逐张核对，每道题前面打勾，只把勾选的题确认进题库（不勾的不进，仍留草稿）
 - 修复：视觉识别失败——视觉调用去掉 `response_format`（很多视觉模型不支持，会 400），超时放宽到 60 秒，上传压缩时按 EXIF 转正（横拍的照片不再横着发给模型），测试连接同时测文本和视觉（视觉用 1x1 像素探针），识别失败时核对卡上显示服务端真实报错
 - 修复：GLM 限流 429——`_call()` 遇 429 按 retry-after 等（没有就按 5/10/20 秒指数退避），最多重试 3 次；多图上传每张之间歇 2 秒再发下一张；视觉用图再压到最长边 1600px、JPEG 80；429 时核对卡写清“等一两分钟再点重试识别，不要连点”，并加“重试识别”按钮（用已存原图再识别，不用重新上传）
+- 修复：视觉 429 是模型级共享配额饱和（连 1x1 探针都 429）——视觉走兜底链：glm-4.6v-flash → glm-4v-flash → glm-4.1v-thinking-flash，只有 429 才换模型、每个模型最多 1 次、总耗时不超 60 秒；报错带 GLM 的 code/message（如 1302 限流、1305 过载、1113 余额不足）；设置页可填“视觉备用模型”，留空=默认链、填了只用填的那个；测试连接视觉也走兜底链并报实际用到的模型
 
 版本号同步：`APP_VERSION`（app.py）/ README 本节 / `/api/health` 的 `version` 字段。
 
@@ -59,6 +60,7 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 | `GLM_API_KEY` | 智谱 Key（open.bigmodel.cn） | — |
 | `GLM_BASE_URL` | | `https://open.bigmodel.cn/api/paas/v4` |
 | `GLM_VISION_MODEL` | | `glm-4.6v-flash` |
+| `GLM_VISION_FALLBACK_MODEL` | 视觉备用模型（可选，留空=默认兜底链） | — |
 | `GLM_TEXT_MODEL` | | `glm-4.7-flash` |
 | `DEEPSEEK_API_KEY` | DeepSeek Key | — |
 | `DEEPSEEK_BASE_URL` | | `https://api.deepseek.com/v1` |
