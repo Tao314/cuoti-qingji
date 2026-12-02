@@ -1,0 +1,796 @@
+"""错题整理系统 Phase 0+1 脚手架：FastAPI + SQLite，单 app.py。
+本地运行，不部署、不推 GitHub。Key 全放环境变量，代码里无真 Key。
+"""
+import json
+import os
+import sqlite3
+import uuid
+from datetime import date, timedelta
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+try:
+    from PIL import Image
+except ImportError:  # pragma: no cover
+    Image = None
+
+import llm as llm_mod
+import settings_store as settings
+
+BASE = Path(__file__).resolve().parent
+DB_PATH = Path(os.environ.get("WQ_DB", BASE / "wrong_questions.db"))
+UPLOAD_DIR = BASE / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
+
+INTERVALS = [1, 2, 4, 7, 15, 30]  # 天
+DAILY_MINUTES = 15
+# 时间权重（分钟）：简单 1 / 普通 2 / 综合 3
+TIME_WEIGHT = {"simple": 1, "normal": 2, "hard": 3}
+# 年级 -> 科目（2026-12-02 Tristan 定：先做数学，其他科以后加。
+# subject 字段保留可扩展：以后加科只改这张映射，不改表。）
+GRADE_SUBJECTS = {"初三": ["数学"], "小学四年级": ["数学"]}
+ACTIVE_SUBJECTS = ["数学"]
+
+app = FastAPI(title="错题整理系统")
+app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+
+SCHEMA = """
+PRAGMA journal_mode=WAL;
+PRAGMA foreign_keys=ON;
+PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS profiles (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, grade TEXT NOT NULL,
+  daily_limit INTEGER NOT NULL DEFAULT 5, daily_minutes INTEGER NOT NULL DEFAULT 15,
+  active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS questions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  subject TEXT NOT NULL DEFAULT '数学', question_type TEXT DEFAULT '',
+  question_text TEXT NOT NULL DEFAULT '', student_answer TEXT DEFAULT '',
+  correct_answer TEXT DEFAULT '', observed_error TEXT DEFAULT '',
+  error_reason TEXT DEFAULT '', knowledge_points TEXT DEFAULT '[]',
+  solution_steps TEXT DEFAULT '[]', original_image TEXT DEFAULT '',
+  recognition_status TEXT NOT NULL DEFAULT 'draft'
+    CHECK (recognition_status IN ('draft','confirmed','mastered','failed')),
+  confidence TEXT DEFAULT 'low' CHECK (confidence IN ('high','medium','low')),
+  difficulty TEXT NOT NULL DEFAULT 'normal' CHECK (difficulty IN ('simple','normal','hard')),
+  interval_stage INTEGER NOT NULL DEFAULT 0 CHECK (interval_stage BETWEEN 0 AND 6),
+  next_review_date TEXT, mastery_status TEXT NOT NULL DEFAULT 'learning'
+    CHECK (mastery_status IN ('learning','mastered')),
+  wrong_count INTEGER NOT NULL DEFAULT 0, correct_count INTEGER NOT NULL DEFAULT 0,
+  variant_generated INTEGER NOT NULL DEFAULT 0,
+  variant_of INTEGER REFERENCES questions(id),
+  is_variant INTEGER NOT NULL DEFAULT 0,
+  needs_review INTEGER NOT NULL DEFAULT 0,
+  reviewed_at TEXT DEFAULT '',
+  ai_raw_json TEXT DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS admin_reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
+  profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  reviewer TEXT NOT NULL DEFAULT 'muse', action TEXT NOT NULL DEFAULT 'approve',
+  note TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
+  profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  review_date TEXT NOT NULL, result TEXT NOT NULL CHECK (result IN ('correct','wrong')),
+  duration_seconds INTEGER NOT NULL DEFAULT 0 CHECK (duration_seconds >= 0),
+  answer_note TEXT DEFAULT '', idempotency_key TEXT UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS ai_qa (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
+  profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  question_text TEXT NOT NULL, answer_text TEXT DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'success' CHECK (status IN ('success','failed')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS attachments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
+  file_path TEXT NOT NULL, file_type TEXT NOT NULL DEFAULT 'image',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_q_profile ON questions(profile_id, subject, next_review_date);
+CREATE INDEX IF NOT EXISTS idx_r_profile ON reviews(profile_id, review_date);
+CREATE INDEX IF NOT EXISTS idx_qa_q ON ai_qa(question_id, created_at);
+"""
+
+
+def conn():
+    c = sqlite3.connect(DB_PATH)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA foreign_keys=ON")
+    c.execute("PRAGMA busy_timeout=5000")
+    return c
+
+
+def init_db():
+    with conn() as c:
+        c.executescript(SCHEMA)
+        # 老库迁移：CREATE TABLE IF NOT EXISTS 不会给旧表加列
+        cols = {r[1] for r in c.execute("PRAGMA table_info(questions)")}
+        for col, ddl in (
+                ("variant_of", "ALTER TABLE questions ADD COLUMN variant_of INTEGER REFERENCES questions(id)"),
+                ("is_variant", "ALTER TABLE questions ADD COLUMN is_variant INTEGER NOT NULL DEFAULT 0"),
+                ("needs_review", "ALTER TABLE questions ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0"),
+                ("reviewed_at", "ALTER TABLE questions ADD COLUMN reviewed_at TEXT DEFAULT ''")):
+            if col not in cols:
+                c.execute(ddl)
+        n = c.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
+        if n == 0:
+            c.execute("INSERT INTO profiles (name, grade, daily_limit) VALUES ('初三孩子','初三',5)")
+            c.execute("INSERT INTO profiles (name, grade, daily_limit) VALUES ('四年级孩子','小学四年级',3)")
+
+
+init_db()
+
+
+def row2dict(r):
+    d = dict(r)
+    for k in ("knowledge_points", "solution_steps"):
+        try:
+            d[k] = json.loads(d.get(k) or "[]")
+        except json.JSONDecodeError:
+            d[k] = []
+    return d
+
+
+def get_profile(c, pid):
+    p = c.execute("SELECT * FROM profiles WHERE id=? AND active=1", (pid,)).fetchone()
+    if not p:
+        raise HTTPException(404, "档案不存在")
+    return p
+
+
+def get_question(c, qid, pid=None):
+    q = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
+    if not q:
+        raise HTTPException(404, "错题不存在")
+    if pid is not None and q["profile_id"] != pid:
+        raise HTTPException(403, "不属于该档案")
+    return q
+
+
+def next_review_from(review_day, stage):
+    """从上次实际复习日算，不从理论计划日累加。stage 为做对后新阶段。"""
+    if stage >= len(INTERVALS):
+        return None  # 已掌握
+    return (review_day + timedelta(days=INTERVALS[stage])).isoformat()
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return (BASE / "index.html").read_text(encoding="utf-8")
+
+
+@app.get("/api/subjects")
+def list_subjects():
+    """当前开放科目：只数学。以后加科只改 GRADE_SUBJECTS/ACTIVE_SUBJECTS。"""
+    return {"subjects": list(ACTIVE_SUBJECTS)}
+
+
+@app.get("/api/stats")
+def stats(profile: int = Query(...)):
+    """首页/重练/学科页共用的统计：总数/已掌握/掌握率/连续天数/本周复习。"""
+    with conn() as c:
+        prof = get_profile(c, profile)
+        total = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND recognition_status IN ('confirmed','mastered')",
+                          (profile,)).fetchone()[0]
+        mastered = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND mastery_status='mastered'",
+                             (profile,)).fetchone()[0]
+        due = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND recognition_status='confirmed' AND mastery_status='learning' AND next_review_date<=?",
+                        (profile, date.today().isoformat())).fetchone()[0]
+        # 本周复习：最近 7 天按天计数
+        week = {}
+        for i in range(6, -1, -1):
+            d = (date.today() - timedelta(days=i)).isoformat()
+            week[d] = 0
+        for r in c.execute("SELECT review_date, COUNT(*) n FROM reviews WHERE profile_id=? AND review_date>=? GROUP BY review_date",
+                           (profile, (date.today() - timedelta(days=6)).isoformat())):
+            week[r["review_date"]] = r["n"]
+        # 连续学习天数：从今天（或昨天）往回数有复习记录的天数
+        streak = 0
+        d = date.today()
+        days = {r[0] for r in c.execute("SELECT DISTINCT review_date FROM reviews WHERE profile_id=?", (profile,))}
+        if d.isoformat() not in days:
+            d -= timedelta(days=1)
+        while d.isoformat() in days:
+            streak += 1
+            d -= timedelta(days=1)
+        return {"profile": dict(prof), "total": total, "mastered": mastered,
+                "mastery_rate": round(mastered / total, 2) if total else 0,
+                "due": due, "streak": streak,
+                "week": [{"date": k, "count": v} for k, v in week.items()],
+                "week_total": sum(week.values())}
+# ---------- settings（系统设置：Key 由家长在设置页自己填） ----------
+# Key 存 settings 表（Fernet 加密），接口只返回掩码，永不返回完整 Key。
+class SettingsBody(BaseModel):
+    llm_provider: str | None = None
+    glm_api_key: str | None = None
+    deepseek_api_key: str | None = None
+    glm_base_url: str | None = None
+    glm_vision_model: str | None = None
+    glm_text_model: str | None = None
+    deepseek_base_url: str | None = None
+    deepseek_vision_model: str | None = None
+    deepseek_text_model: str | None = None
+
+
+@app.get("/api/settings")
+def get_settings():
+    return settings.get_masked_settings()
+
+
+@app.put("/api/settings")
+def update_settings(body: SettingsBody):
+    data = body.model_dump(exclude_none=True)
+    if data.get("llm_provider") not in (None, "glm", "deepseek"):
+        raise HTTPException(400, "llm_provider 只能是 glm/deepseek")
+    for k, v in data.items():
+        # Key 为空串表示“不改”（前端留空=保留已存 Key）；模型名等空串也视为不改
+        if v == "":
+            continue
+        settings.set_setting(k, str(v))
+    return settings.get_masked_settings()
+
+
+class SettingsTestBody(BaseModel):
+    # 仅测试本次输入、不保存时可传；不传则测已保存的配置
+    llm_provider: str | None = None
+    glm_api_key: str | None = None
+    deepseek_api_key: str | None = None
+
+
+@app.post("/api/settings/test")
+async def test_settings(body: SettingsTestBody | None = None):
+    cfg = settings.get_llm_config()
+    if body and body.llm_provider in ("glm", "deepseek"):
+        cfg = settings.get_llm_config(body.llm_provider)
+        override = body.glm_api_key if cfg["provider"] == "glm" else body.deepseek_api_key
+        if override:
+            cfg = dict(cfg, api_key=override)  # 只测本次输入，不保存、不回显
+    ok, msg = await llm_mod.test_ping(cfg)
+    return {"ok": ok, "provider": cfg["provider"], "model": cfg["text_model"], "message": msg}
+
+
+# ---------- profiles ----------
+@app.get("/api/profiles")
+def list_profiles():
+    with conn() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM profiles WHERE active=1 ORDER BY id")]
+
+
+class ProfileUpdate(BaseModel):
+    name: str | None = None
+    daily_limit: int | None = None
+    daily_minutes: int | None = None
+
+
+@app.put("/api/profiles/{pid}")
+def update_profile(pid: int, body: ProfileUpdate):
+    with conn() as c:
+        get_profile(c, pid)
+        if body.name is not None:
+            c.execute("UPDATE profiles SET name=? WHERE id=?", (body.name, pid))
+        if body.daily_limit is not None:
+            c.execute("UPDATE profiles SET daily_limit=? WHERE id=?", (body.daily_limit, pid))
+        if body.daily_minutes is not None:
+            c.execute("UPDATE profiles SET daily_minutes=? WHERE id=?", (body.daily_minutes, pid))
+        return dict(c.execute("SELECT * FROM profiles WHERE id=?", (pid,)).fetchone())
+
+
+# ---------- upload / confirm ----------
+def _compress_image(src: Path, dst: Path):
+    if Image is None:
+        dst.write_bytes(src.read_bytes())
+        return
+    im = Image.open(src)
+    im.thumbnail((2000, 2000))
+    if im.mode in ("RGBA", "P"):
+        im = im.convert("RGB")
+    im.save(dst, "JPEG", quality=85)
+
+
+@app.post("/api/questions/upload")
+async def upload_question(profile: int = Form(...), subject: str = Form("数学"),
+                          file: UploadFile = File(...)):
+    # 先做数学：非数学科目一律归为数学（字段保留，以后加科放开此处即可）
+    subject = "数学" if subject not in ACTIVE_SUBJECTS else subject
+    if file.content_type not in ("image/jpeg", "image/png", "image/jpg", "image/webp"):
+        raise HTTPException(400, "只支持 JPG/PNG/WebP 图片")
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "图片超过 5MB")
+    with conn() as c:
+        prof = get_profile(c, profile)
+    # 1) 先落盘（不持有写事务调 AI）
+    sub = UPLOAD_DIR / str(profile)
+    sub.mkdir(exist_ok=True)
+    name = f"{uuid.uuid4().hex}.jpg"
+    tmp = sub / f"tmp-{name}"
+    tmp.write_bytes(raw)
+    _compress_image(tmp, sub / name)
+    tmp.unlink(missing_ok=True)
+    rel = f"{profile}/{name}"
+    # 2) 调 AI（事务外；Key 来自设置页，设置优先于环境变量）
+    cfg = settings.get_llm_config()
+    fields, status, ai_raw = {}, "failed", ""
+    try:
+        fields = await llm_mod.vision_extract(str(sub / name), grade=prof["grade"],
+                                              subject_hint=subject, config=cfg)
+        ai_raw = fields.pop("ai_raw_json", "")
+        status = "draft"
+    except Exception as e:  # LLM 失败：保留草稿 + 手动录入兜底
+        fields = {"recognition_warnings": [f"AI 识别失败：{e}，请手动填写"]}
+        status = "failed"
+    # 3) 再写库（识别失败/低置信/模型要求复核的题进待审校队列）
+    needs_review = 1 if (status == "failed" or fields.get("needs_review")
+                         or fields.get("confidence") == "low") else 0
+    with conn() as c:
+        cur = c.execute(
+            """INSERT INTO questions (profile_id, subject, question_type, question_text,
+                 student_answer, correct_answer, observed_error, error_reason,
+                 knowledge_points, solution_steps, original_image, recognition_status,
+                 confidence, needs_review, ai_raw_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (profile, fields.get("subject") or subject, fields.get("question_type") or "",
+             fields.get("question_text") or "", fields.get("student_answer") or "",
+             fields.get("correct_answer") or "", fields.get("observed_error") or "",
+             fields.get("error_reason") or "",
+             json.dumps(fields.get("knowledge_points") or [], ensure_ascii=False),
+             json.dumps(fields.get("solution_steps") or [], ensure_ascii=False),
+             rel, status, fields.get("confidence") or "low", needs_review, ai_raw))
+        qid = cur.lastrowid
+        c.execute("INSERT INTO attachments (question_id, file_path) VALUES (?,?)", (qid, rel))
+        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+class ConfirmBody(BaseModel):
+    question_text: str
+    student_answer: str = ""
+    correct_answer: str
+    subject: str | None = None
+    question_type: str | None = None
+    observed_error: str | None = None
+    error_reason: str | None = None
+    knowledge_points: list[str] | None = None
+    solution_steps: list[str] | None = None
+    difficulty: str | None = None
+
+
+@app.post("/api/questions/{qid}/confirm")
+def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...)):
+    if not body.question_text.strip() or not body.correct_answer.strip():
+        raise HTTPException(400, "题目、正确答案必须确认后才能进复习计划")
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        if q["recognition_status"] == "mastered":
+            raise HTTPException(400, "已掌握的题不用再确认")
+        c.execute(
+            """UPDATE questions SET question_text=?, student_answer=?, correct_answer=?,
+                 subject=COALESCE(?,subject), question_type=COALESCE(?,question_type),
+                 observed_error=COALESCE(?,observed_error), error_reason=COALESCE(?,error_reason),
+                 knowledge_points=COALESCE(?,knowledge_points),
+                 solution_steps=COALESCE(?,solution_steps),
+                 difficulty=COALESCE(?,difficulty),
+                 recognition_status='confirmed', interval_stage=0,
+                 next_review_date=?, needs_review=0, updated_at=datetime('now','localtime') WHERE id=?""",
+            (body.question_text, body.student_answer, body.correct_answer,
+             body.subject, body.question_type, body.observed_error, body.error_reason,
+             json.dumps(body.knowledge_points, ensure_ascii=False) if body.knowledge_points is not None else None,
+             json.dumps(body.solution_steps, ensure_ascii=False) if body.solution_steps is not None else None,
+             body.difficulty,
+             (date.today() + timedelta(days=1)).isoformat(), qid))
+        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+# ---------- today / reviews ----------
+@app.get("/api/today")
+def today(profile: int = Query(...)):
+    with conn() as c:
+        prof = get_profile(c, profile)
+        today_s = date.today().isoformat()
+        rows = c.execute(
+            """SELECT * FROM questions WHERE profile_id=? AND recognition_status='confirmed'
+               AND mastery_status='learning' AND next_review_date<=? ORDER BY next_review_date, wrong_count DESC""",
+            (profile, today_s)).fetchall()
+        out, used = [], 0
+        limit = prof["daily_limit"]
+        budget = prof["daily_minutes"] or DAILY_MINUTES
+        for r in rows:
+            w = TIME_WEIGHT.get(r["difficulty"], 2)
+            if len(out) >= limit or used + w > budget:
+                break
+            out.append(row2dict(r))
+            used += w
+        return {"profile": dict(prof), "date": today_s, "minutes_used": used,
+                "minutes_budget": budget, "total_due": len(rows), "questions": out}
+
+
+class ReviewBody(BaseModel):
+    question_id: int
+    profile: int
+    result: str  # correct / wrong
+    duration_seconds: int = 0
+    idempotency_key: str | None = None
+
+
+@app.post("/api/reviews")
+def submit_review(body: ReviewBody):
+    if body.result not in ("correct", "wrong"):
+        raise HTTPException(400, "result 只能是 correct/wrong")
+    with conn() as c:
+        q = get_question(c, body.question_id, body.profile)
+        if q["recognition_status"] != "confirmed":
+            raise HTTPException(400, "草稿题不能复习，先确认")
+        if body.idempotency_key:
+            dup = c.execute("SELECT * FROM reviews WHERE idempotency_key=?",
+                            (body.idempotency_key,)).fetchone()
+            if dup:
+                return {"duplicate": True, "review": dict(dup)}
+        today_d = date.today()
+        if body.result == "correct":
+            stage = min(q["interval_stage"] + 1, len(INTERVALS))
+            nxt = next_review_from(today_d, stage)
+            mastered = stage >= len(INTERVALS)
+            c.execute("""UPDATE questions SET interval_stage=?, correct_count=correct_count+1,
+                         next_review_date=?, mastery_status=?, recognition_status=?,
+                         updated_at=datetime('now','localtime') WHERE id=?""",
+                      (stage, nxt, "mastered" if mastered else "learning",
+                       "mastered" if mastered else "confirmed", body.question_id))
+        else:  # 做错退回第一档，次日再来
+            stage = 0
+            c.execute("""UPDATE questions SET interval_stage=0, wrong_count=wrong_count+1,
+                         next_review_date=?, updated_at=datetime('now','localtime') WHERE id=?""",
+                      ((today_d + timedelta(days=1)).isoformat(), body.question_id))
+        cur = c.execute(
+            """INSERT INTO reviews (question_id, profile_id, review_date, result,
+                 duration_seconds, idempotency_key) VALUES (?,?,?,?,?,?)""",
+            (body.question_id, body.profile, today_d.isoformat(), body.result,
+             max(0, body.duration_seconds), body.idempotency_key))
+        return {"duplicate": False,
+                "review": dict(c.execute("SELECT * FROM reviews WHERE id=?", (cur.lastrowid,)).fetchone())}
+
+
+# ---------- questions CRUD ----------
+@app.get("/api/questions")
+def list_questions(profile: int = Query(...), subject: str | None = None,
+                   status: str | None = None):
+    with conn() as c:
+        get_profile(c, profile)
+        sql = "SELECT * FROM questions WHERE profile_id=?"; args = [profile]
+        if subject:
+            sql += " AND subject=?"; args.append(subject)
+        if status:
+            sql += " AND recognition_status=?"; args.append(status)
+        sql += " ORDER BY created_at DESC"
+        return [row2dict(r) for r in c.execute(sql, args)]
+
+
+@app.get("/api/questions/{qid}")
+def get_one(qid: int, profile: int = Query(...)):
+    with conn() as c:
+        return row2dict(get_question(c, qid, profile))
+
+
+class QuestionUpdate(BaseModel):
+    subject: str | None = None
+    question_text: str | None = None
+    student_answer: str | None = None
+    correct_answer: str | None = None
+    observed_error: str | None = None
+    error_reason: str | None = None
+    knowledge_points: list[str] | None = None
+    solution_steps: list[str] | None = None
+    difficulty: str | None = None
+    next_review_date: str | None = None
+    mastery_status: str | None = None
+
+
+@app.put("/api/questions/{qid}")
+def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...)):
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        sets, args = [], []
+        for f in ("subject", "question_text", "student_answer", "correct_answer",
+                  "observed_error", "error_reason", "difficulty", "next_review_date",
+                  "mastery_status"):
+            v = getattr(body, f)
+            if v is not None:
+                sets.append(f"{f}=?"); args.append(v)
+        for f in ("knowledge_points", "solution_steps"):
+            v = getattr(body, f)
+            if v is not None:
+                sets.append(f"{f}=?"); args.append(json.dumps(v, ensure_ascii=False))
+        if body.mastery_status == "mastered":
+            sets.append("recognition_status='mastered'")
+        if not sets:
+            return row2dict(q)
+        sets.append("updated_at=datetime('now','localtime')")
+        c.execute(f"UPDATE questions SET {', '.join(sets)} WHERE id=?", (*args, qid))
+        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+@app.delete("/api/questions/{qid}")
+def delete_question(qid: int, profile: int = Query(...)):
+    with conn() as c:
+        get_question(c, qid, profile)
+        c.execute("DELETE FROM questions WHERE id=?", (qid,))
+        return {"deleted": qid}
+
+
+@app.post("/api/questions/{qid}/variant")
+async def generate_variant_endpoint(qid: int, profile: int = Query(...)):
+    """变式题生成（真功能）：错2次以上、每题最多1道。
+    无 Key 返回 502 明示去设置页填 Key；自检不过的变式只存 draft +
+    needs_review，不直接推给孩子。变式题不计入原题复习次数。"""
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        prof = get_profile(c, profile)
+        orig = row2dict(q)
+    if orig["wrong_count"] < 2:
+        raise HTTPException(400, "错2次以上才出变式题")
+    if orig["variant_generated"] >= 1:
+        raise HTTPException(400, "同一道题最多1道变式题")
+    with conn() as c:
+        existed = c.execute("SELECT id FROM questions WHERE variant_of=?", (qid,)).fetchone()
+        if existed:
+            raise HTTPException(400, "同一道题最多1道变式题")
+    cfg = settings.get_llm_config()
+    if not cfg["api_key"]:
+        raise HTTPException(502, "未配置 API Key，请先在系统设置里填 Key（GLM/DeepSeek）再生成变式题")
+    try:
+        variant = await llm_mod.generate_variant(orig, grade=prof["grade"], config=cfg)
+    except llm_mod.LLMUnavailable as e:
+        raise HTTPException(502, f"变式题生成失败：{e}")
+    except Exception as e:
+        raise HTTPException(502, f"变式题生成失败：{e}")
+    # 自检：纯规则 + LLM 二次核验，任一不过都标 needs_review、不直接推
+    issues = llm_mod.variant_self_check(orig, variant)
+    verified, verify_reason = await llm_mod.verify_variant(orig, variant, config=cfg)
+    if not verified:
+        issues.append(f"LLM 自检不通过：{verify_reason}" if verify_reason else "LLM 自检不通过")
+    needs_review = 1 if issues else 0
+    with conn() as c:
+        cur = c.execute(
+            """INSERT INTO questions (profile_id, subject, question_type, question_text,
+                 student_answer, correct_answer, observed_error, error_reason,
+                 knowledge_points, solution_steps, original_image, recognition_status,
+                 confidence, difficulty, interval_stage, next_review_date,
+                 variant_of, is_variant, needs_review, ai_raw_json)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (profile, orig["subject"], orig["question_type"], variant["question_text"],
+             "", variant["correct_answer"], "", "",
+             json.dumps(orig["knowledge_points"], ensure_ascii=False),
+             json.dumps(variant["solution_steps"], ensure_ascii=False),
+             "", "confirmed" if not needs_review else "draft",
+             "high" if not needs_review else "low", variant["difficulty"], 0,
+             (date.today() + timedelta(days=1)).isoformat() if not needs_review else None,
+             qid, 1, needs_review, variant.get("ai_raw_json", "")))
+        vid = cur.lastrowid
+        c.execute("UPDATE questions SET variant_generated=1, updated_at=datetime('now','localtime') WHERE id=?", (qid,))
+        out = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (vid,)).fetchone())
+    out["self_check_issues"] = issues
+    out["verified"] = verified
+    return out
+
+
+# ---------- admin review queue（Muse 后台审校 + 家长同一处看） ----------
+def _review_reason(q):
+    if q["needs_review"]:
+        return "需人工复核"
+    if q["recognition_status"] == "failed":
+        return "识别失败"
+    if q["confidence"] == "low":
+        return "识别置信度低"
+    if q["error_reason"] and q["recognition_status"] == "draft":
+        return "AI 推测错因待确认"
+    return "待审校"
+
+
+@app.get("/api/admin/review-queue")
+def review_queue(profile: int | None = None):
+    """待审校队列：needs_review / 识别失败 / AI 推测错因的草稿题。
+    低置信度在上传时已置 needs_review=1，不再单列 confidence 条件，
+    否则家长手动确认过的题永远出不了队列。
+    不传 profile 时返回两娃的（家长总览），每条带所属档案。"""
+    with conn() as c:
+        # OR 组必须加括号，否则 AND profile_id 只绑在最后一项上（两娃隔离失效）
+        sql = """SELECT * FROM questions WHERE
+                 (needs_review=1 OR recognition_status='failed'
+                  OR (error_reason<>'' AND recognition_status='draft'))"""
+        args = []
+        if profile is not None:
+            get_profile(c, profile)
+            sql += " AND profile_id=?"
+            args.append(profile)
+        sql += " ORDER BY created_at DESC"
+        out = []
+        for r in c.execute(sql, args):
+            d = row2dict(r)
+            d["review_reason"] = _review_reason(r)
+            out.append(d)
+        return out
+
+
+class AdminReviewBody(BaseModel):
+    profile: int | None = None
+    action: str = "approve"  # approve / fix
+    note: str = ""
+    question_text: str | None = None
+    student_answer: str | None = None
+    correct_answer: str | None = None
+    observed_error: str | None = None
+    error_reason: str | None = None
+    knowledge_points: list[str] | None = None
+    solution_steps: list[str] | None = None
+    next_review_date: str | None = None
+
+
+@app.post("/api/admin/review/{qid}")
+def admin_review(qid: int, body: AdminReviewBody):
+    if body.action not in ("approve", "fix"):
+        raise HTTPException(400, "action 只能是 approve/fix")
+    with conn() as c:
+        q = get_question(c, qid, body.profile)
+        sets, args = [], []
+        for f in ("question_text", "student_answer", "correct_answer",
+                  "observed_error", "error_reason"):
+            v = getattr(body, f)
+            if v is not None:
+                sets.append(f"{f}=?"); args.append(v)
+        for f in ("knowledge_points", "solution_steps"):
+            v = getattr(body, f)
+            if v is not None:
+                sets.append(f"{f}=?"); args.append(json.dumps(v, ensure_ascii=False))
+        sets.append("needs_review=0")
+        sets.append("reviewed_at=datetime('now','localtime')")
+        if body.action == "approve":
+            # 通过：题目+正确答案齐全才进复习计划，否则仍留草稿
+            qtext = body.question_text if body.question_text is not None else q["question_text"]
+            cans = body.correct_answer if body.correct_answer is not None else q["correct_answer"]
+            if qtext.strip() and cans.strip():
+                sets.append("recognition_status='confirmed'")
+                sets.append("interval_stage=0")
+                nxt = body.next_review_date or (date.today() + timedelta(days=1)).isoformat()
+                sets.append("next_review_date=?"); args.append(nxt)
+        sets.append("updated_at=datetime('now','localtime')")
+        c.execute(f"UPDATE questions SET {', '.join(sets)} WHERE id=?", (*args, qid))
+        cur = c.execute(
+            "INSERT INTO admin_reviews (question_id, profile_id, reviewer, action, note) VALUES (?,?,?,?,?)",
+            (qid, q["profile_id"], "muse", body.action, body.note or ""))
+        log = dict(c.execute("SELECT * FROM admin_reviews WHERE id=?", (cur.lastrowid,)).fetchone())
+        out = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    out["review_log"] = log
+    return out
+
+
+# ---------- weekly summary ----------
+@app.get("/api/weekly")
+def weekly(profile: int = Query(...), week: str | None = None):
+    """每周小结：week 传本周一日期（YYYY-MM-DD），默认本周。
+    新增题数、本周复习数/做对率、薄弱 Top3、连续天数。只读展示。"""
+    with conn() as c:
+        prof = get_profile(c, profile)
+        today_d = date.today()
+        monday = date.fromisoformat(week) if week else today_d - timedelta(days=today_d.weekday())
+        sunday = monday + timedelta(days=6)
+        ws, we = monday.isoformat(), sunday.isoformat()
+        new_count = c.execute(
+            "SELECT COUNT(*) FROM questions WHERE profile_id=? AND substr(created_at,1,10) BETWEEN ? AND ?",
+            (profile, ws, we)).fetchone()[0]
+        revs = c.execute(
+            "SELECT result FROM reviews WHERE profile_id=? AND review_date BETWEEN ? AND ?",
+            (profile, ws, we)).fetchall()
+        review_count = len(revs)
+        correct_count = sum(1 for r in revs if r["result"] == "correct")
+        # 薄弱 Top3：本周做错的题涉及的知识点加权；本周无做错则退回全量排行
+        agg = {}
+        for r in c.execute(
+                """SELECT q.knowledge_points FROM reviews r JOIN questions q ON q.id=r.question_id
+                   WHERE r.profile_id=? AND r.review_date BETWEEN ? AND ? AND r.result='wrong'""",
+                (profile, ws, we)):
+            for kp in json.loads(r["knowledge_points"] or "[]"):
+                agg[kp] = agg.get(kp, 0) + 1
+        if not agg:
+            for r in c.execute(
+                    "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND recognition_status IN ('confirmed','mastered')",
+                    (profile,)):
+                for kp in json.loads(r["knowledge_points"] or "[]"):
+                    agg[kp] = agg.get(kp, 0) + max(1, r["wrong_count"])
+        days = {r[0] for r in c.execute("SELECT DISTINCT review_date FROM reviews WHERE profile_id=?", (profile,))}
+        streak, d = 0, today_d
+        if d.isoformat() not in days:
+            d -= timedelta(days=1)
+        while d.isoformat() in days:
+            streak += 1
+            d -= timedelta(days=1)
+        return {"profile": dict(prof), "week_start": ws, "week_end": we,
+                "new_count": new_count, "review_count": review_count,
+                "correct_count": correct_count,
+                "correct_rate": round(correct_count / review_count, 2) if review_count else 0,
+                "weak_top3": [{"knowledge_point": k, "score": v}
+                              for k, v in sorted(agg.items(), key=lambda x: -x[1])[:3]],
+                "streak": streak}
+
+
+# ---------- ask / qa ----------
+class AskBody(BaseModel):
+    profile: int
+    question: str
+
+
+@app.post("/api/questions/{qid}/ask")
+async def ask_question(qid: int, body: AskBody):
+    with conn() as c:
+        q = get_question(c, qid, body.profile)
+        hist = c.execute(
+            "SELECT question_text, answer_text FROM ai_qa WHERE question_id=? AND status='success' ORDER BY created_at DESC LIMIT 3",
+            (qid,)).fetchall()
+    steps = json.loads(q["solution_steps"] or "[]")
+    try:
+        answer = await llm_mod.question_answer(
+            q["question_text"], steps, body.question,
+            qa_history=[(r["question_text"], r["answer_text"]) for r in hist],
+            config=settings.get_llm_config())
+        status = "success"
+    except Exception as e:
+        answer = f"AI 暂不可用：{e}，可重试或请家长帮忙"
+        status = "failed"
+    with conn() as c:
+        cur = c.execute(
+            "INSERT INTO ai_qa (question_id, profile_id, question_text, answer_text, status) VALUES (?,?,?,?,?)",
+            (qid, body.profile, body.question, answer, status))
+        rec = dict(c.execute("SELECT * FROM ai_qa WHERE id=?", (cur.lastrowid,)).fetchone())
+    if status == "failed":
+        raise HTTPException(502, answer)
+    return rec
+
+
+@app.get("/api/questions/{qid}/qa")
+def list_qa(qid: int, profile: int = Query(...)):
+    with conn() as c:
+        get_question(c, qid, profile)
+        return [dict(r) for r in c.execute(
+            "SELECT * FROM ai_qa WHERE question_id=? ORDER BY created_at", (qid,))]
+
+
+# ---------- weak points ----------
+@app.get("/api/weak-points")
+def weak_points(profile: int = Query(...)):
+    with conn() as c:
+        get_profile(c, profile)
+        rows = c.execute(
+            "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND recognition_status IN ('confirmed','mastered')",
+            (profile,)).fetchall()
+        agg = {}
+        for r in rows:
+            for kp in json.loads(r["knowledge_points"] or "[]"):
+                agg[kp] = agg.get(kp, 0) + max(1, r["wrong_count"])
+        return [{"knowledge_point": k, "score": v}
+                for k, v in sorted(agg.items(), key=lambda x: -x[1])]
+
+
+@app.get("/api/health")
+def health():
+    cfg = settings.get_llm_config()
+    secret_file = settings.SECRET_FILE
+    return {"ok": True, "llm_provider": cfg["provider"],
+            "llm_configured": bool(cfg["api_key"]),
+            "db_exists": DB_PATH.exists(),
+            "db_size": DB_PATH.stat().st_size if DB_PATH.exists() else 0,
+            "uploads_exists": UPLOAD_DIR.exists(),
+            "uploads_files": sum(1 for _ in UPLOAD_DIR.rglob("*") if _.is_file()),
+            "settings_secret_exists": secret_file.exists()}

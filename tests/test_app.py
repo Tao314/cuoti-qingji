@@ -1,0 +1,110 @@
+import io
+import os
+import sys
+from datetime import date, timedelta
+
+import pytest
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+os.environ["WQ_DB"] = "/tmp/wq_test.db"
+if os.path.exists("/tmp/wq_test.db"):
+    os.remove("/tmp/wq_test.db")
+
+from fastapi.testclient import TestClient  # noqa: E402
+import app as appmod  # noqa: E402
+
+client = TestClient(appmod.app)
+
+
+def _img():
+    b = io.BytesIO()
+    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    return b.getvalue()
+
+
+def _mk(profile=1, confirm=True):
+    r = client.post("/api/questions/upload", data={"profile": profile, "subject": "数学"},
+                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    q = r.json()
+    if confirm:
+        r = client.post(f"/api/questions/{q['id']}/confirm?profile={profile}", json={
+            "question_text": "2(x+3)=14，x=?", "student_answer": "2x+3=14",
+            "correct_answer": "x=4", "observed_error": "去括号漏乘 3",
+            "error_reason": "", "knowledge_points": ["去括号"],
+            "solution_steps": ["2x+6=14", "2x=8", "x=4"]})
+        assert r.status_code == 200, r.text
+        q = r.json()
+    return q
+
+
+def test_profiles_seeded():
+    ps = client.get("/api/profiles").json()
+    assert len(ps) == 2 and ps[0]["grade"] == "初三" and ps[1]["grade"] == "小学四年级"
+
+
+def test_upload_without_key_keeps_draft():
+    # 无真 Key：LLM 失败，保留草稿/failed，不丢图
+    q = _mk(confirm=False)
+    assert q["recognition_status"] == "failed"
+    assert q["original_image"].startswith("1/")
+
+
+def test_confirm_requires_question_and_answer():
+    q = _mk(confirm=False)
+    r = client.post(f"/api/questions/{q['id']}/confirm?profile=1",
+                    json={"question_text": "", "correct_answer": ""})
+    assert r.status_code == 400
+
+
+def test_isolation_other_profile_cannot_read_or_review():
+    q = _mk(profile=1)
+    assert client.get(f"/api/questions/{q['id']}?profile=2").status_code == 403
+    r = client.post("/api/reviews", json={"question_id": q["id"], "profile": 2,
+                                          "result": "correct", "idempotency_key": "iso-1"})
+    assert r.status_code == 403
+
+
+def test_review_correct_advances_next_date_from_actual_day():
+    q = _mk(profile=1)
+    # 把下次复习日改到今天，让它到期
+    client.put(f"/api/questions/{q['id']}?profile=1",
+               json={"next_review_date": date.today().isoformat()})
+    r = client.post("/api/reviews", json={"question_id": q["id"], "profile": 1,
+                                          "result": "correct", "idempotency_key": "rev-1"})
+    assert r.status_code == 200, r.text
+    got = client.get(f"/api/questions/{q['id']}?profile=1").json()
+    assert got["interval_stage"] == 1
+    assert got["next_review_date"] == (date.today() + timedelta(days=2)).isoformat()
+
+
+def test_review_wrong_resets_to_first_stage_tomorrow():
+    q = _mk(profile=1)
+    client.post("/api/reviews", json={"question_id": q["id"], "profile": 1,
+                                      "result": "wrong", "idempotency_key": "rev-2"})
+    got = client.get(f"/api/questions/{q['id']}?profile=1").json()
+    assert got["interval_stage"] == 0 and got["wrong_count"] == 1
+    assert got["next_review_date"] == (date.today() + timedelta(days=1)).isoformat()
+
+
+def test_idempotent_review_not_double_counted():
+    q = _mk(profile=1)
+    body = {"question_id": q["id"], "profile": 1, "result": "correct",
+            "idempotency_key": "dup-1"}
+    a = client.post("/api/reviews", json=body).json()
+    b = client.post("/api/reviews", json=body).json()
+    assert b["duplicate"] is True and a["review"]["id"] == b["review"]["id"]
+    assert client.get(f"/api/questions/{q['id']}?profile=1").json()["correct_count"] == 1
+
+
+def test_today_15min_hard_stop_and_weak_points():
+    for i in range(3):
+        q = _mk(profile=2)
+        client.put(f"/api/questions/{q['id']}?profile=2",
+                   json={"next_review_date": date.today().isoformat(), "difficulty": "hard"})
+    t = client.get("/api/today?profile=2").json()
+    # 四年级限 3 道、15 分钟；hard 每道 3 分钟，3 道=9 分钟内
+    assert t["minutes_used"] <= 15 and len(t["questions"]) <= 3
+    w = client.get("/api/weak-points?profile=2").json()
+    assert any(x["knowledge_point"] == "去括号" for x in w)

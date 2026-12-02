@@ -1,0 +1,19 @@
+[Unit]
+Description=错题整理系统（FastAPI + SQLite，数学先行）
+After=network.target
+
+[Service]
+Type=simple
+# 部署时把下面路径改成 服务器上的实际代码目录（示例用占位路径，不写死本地路径）
+WorkingDirectory=/opt/wrong-question-system
+# 用哪个用户跑就改成哪个用户；不要用 root 跑
+User=www-data
+Group=www-data
+ExecStart=/opt/wrong-question-system/.venv/bin/uvicorn app:app --host 127.0.0.1 --port 8100
+Restart=on-failure
+RestartSec=5
+# Key 不放这里：由家长在系统设置页自己填，存服务端加密；环境变量只作本地开发后备
+Environment=WQ_DB=/opt/wrong-question-system/wrong_questions.db
+
+[Install]
+WantedBy=multi-user.target

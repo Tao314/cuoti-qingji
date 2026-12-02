@@ -1,0 +1,267 @@
+"""LLM 适配层：GLM / DeepSeek 可切换，OpenAI 兼容格式。
+Key、模型名、base_url 全放环境变量，代码里不写死、不留真 Key。
+GLM 默认；DeepSeek 备用。视觉：GLM 用 glm-4.6v-flash；
+DeepSeek 视觉只有实验版 deepseek-v4-flash-vision-exp（deepseek-chat 不认图）。
+"""
+import base64
+import json
+import os
+import re
+
+import httpx
+
+PROVIDER = os.environ.get("LLM_PROVIDER", "glm").strip().lower() or "glm"
+
+# GLM
+GLM_BASE = os.environ.get("GLM_BASE_URL", "https://open.bigmodel.cn/api/paas/v4")
+GLM_KEY = os.environ.get("GLM_API_KEY", "")
+GLM_VISION_MODEL = os.environ.get("GLM_VISION_MODEL", "glm-4.6v-flash")
+GLM_TEXT_MODEL = os.environ.get("GLM_TEXT_MODEL", "glm-4.7-flash")
+# DeepSeek
+DS_BASE = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+DS_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
+DS_VISION_MODEL = os.environ.get("DEEPSEEK_VISION_MODEL", "deepseek-v4-flash-vision-exp")
+DS_TEXT_MODEL = os.environ.get("DEEPSEEK_TEXT_MODEL", "deepseek-chat")
+
+TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "40"))
+MAX_RETRIES = 1  # 只对可恢复错误重试 1 次
+
+VISION_FIELDS = [
+    "subject", "question_text", "question_type", "student_answer",
+    "correct_answer", "observed_error", "error_reason",
+    "knowledge_points", "solution_steps", "recognition_warnings",
+    "confidence", "needs_review",
+]
+
+VISION_SYSTEM_PROMPT = """你是一名严谨的中小学作业识别与错题整理助手。任务：从作业照片中识别一道已经做错的题目，整理成结构化数据。
+基本原则：只识别照片中真实存在的内容，不得自行补充题目条件；保留学生的原始题目、手写答案和解题步骤，不得把学生的错误答案改写成正确答案；无法辨认的内容标记为不确定，不得猜测；区分照片中明确可见的错误和你推测的错误原因；正确解答必须经过独立推理，不得直接沿用学生的错误步骤；照片含多道题时只处理最明显的一道错题，不要合并多题；不得为填满字段而编造内容。
+识别要求：题目完整识别题干，保留数字、单位、符号、括号和选项，数学公式用 LaTeX 表示（如 x^2+3x+2、\\frac{1}{2}、\\sqrt{5}、\\geq）；几何题识别已知条件、图形标注和问题；不确定的字符用 [?] 占位。学生答案保留原始手写，尽量按原解题顺序，不得擅自修正，看不清的步骤明确标记。错因先指出具体错在哪一步，再判断可能涉及的知识点；无法判断学生真实思维过程时 error_reason 为空字符串；不要把计算错误直接归类为知识点不会。正确解答用该年级常规课堂方法，按步骤拆分，每步逻辑正确。
+识别质量：图片模糊、倾斜、遮挡、反光、缺少题目条件时在 recognition_warnings 中说明；关键数字或运算符无法辨认、题目条件不完整、手写步骤无法可靠识别、正确答案无法确定、题目与答案可能对应不上时，needs_review 为 true。
+输出格式：只输出合法 JSON，不输出 Markdown 代码块和额外解释。字段：subject（科目）、question_text（完整题目文本）、question_type（题型）、student_answer（学生原始答案）、correct_answer（正确答案）、observed_error（可观察到的具体错误）、error_reason（推测的错误原因，不能确定时为空字符串）、knowledge_points（知识点数组）、solution_steps（正确解题步骤数组）、recognition_warnings（识别问题数组）、confidence（high/medium/low）、needs_review（布尔值）。"""
+
+QA_SYSTEM_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。回答简短，控制在 200 字以内。"""
+
+VARIANT_SYSTEM_PROMPT = """你是一名严谨的中小学数学变式题出题助手。任务：把一道已经做错的数学题改编成一道新的变式题。
+要求：只改数字或条件，题型和知识点不变，难度与原题相当，适合该年级常规课堂方法；
+变式题必须有唯一确定的正确答案，解题步骤每步逻辑正确，步骤最后一步要能推出正确答案；
+不得照抄原题（题目文本必须与原题不同），不得编造超纲方法，不得留 [?] 占位。
+输出格式：只输出合法 JSON，不输出 Markdown 代码块和额外解释。字段：question_text（变式题目文本，公式用 LaTeX）、correct_answer（正确答案）、solution_steps（正确解题步骤数组）、difficulty（simple/normal/hard 三档之一）。"""
+
+VARIANT_VERIFY_PROMPT = """你是一名严谨的中小学数学阅卷助手。任务：检查一道变式题的答案与步骤是否自洽。
+只输出合法 JSON：{"consistent": true/false, "reason": "一句话原因"}。
+consistent 为 true 当且仅当：按给出的解题步骤能推导出正确答案，且步骤本身每步都正确；
+题目有歧义、答案不唯一、步骤推不出答案、步骤有错时 consistent 为 false。"""
+
+
+class LLMUnavailable(Exception):
+    pass
+
+
+class LLMError(Exception):
+    pass
+
+
+def _provider_cfg(provider):
+    if provider == "deepseek":
+        return DS_BASE, DS_KEY, DS_VISION_MODEL, DS_TEXT_MODEL
+    return GLM_BASE, GLM_KEY, GLM_VISION_MODEL, GLM_TEXT_MODEL
+
+
+def active_provider():
+    return PROVIDER
+
+
+def _parse_json(text):
+    text = text.strip()
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise LLMError("LLM 返回不是 JSON")
+    return json.loads(m.group(0))
+
+
+async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=True):
+    """OpenAI 兼容 chat/completions。超时/限流/临时网络错误重试 1 次；
+    参数/认证错误不重试。"""
+    if not api_key:
+        raise LLMUnavailable("未配置 API Key（请在系统设置里填 Key）")
+    url = base_url.rstrip("/") + "/chat/completions"
+    last = None
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                r = await client.post(
+                    url,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json={"model": model, "messages": messages,
+                          "temperature": 0.2,
+                          **({"response_format": {"type": "json_object"}} if json_mode else {})},
+                )
+            if r.status_code == 429:
+                retry_after = r.headers.get("retry-after")
+                raise LLMError(f"限流 429，retry-after={retry_after}")
+            if r.status_code in (401, 403):
+                raise LLMError(f"认证失败 {r.status_code}，不重试")
+            r.raise_for_status()
+            return r.json()["choices"][0]["message"]["content"]
+        except (httpx.TimeoutException, httpx.TransportError, LLMError) as e:
+            last = e
+            # 认证错误不重试
+            if isinstance(e, LLMError) and "认证失败" in str(e):
+                raise
+            if attempt == MAX_RETRIES:
+                raise LLMError(f"LLM 调用失败：{e}") from e
+    raise LLMError(str(last))
+
+
+async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None):
+    """拍照 -> 结构化 JSON。返回 dict（字段见 VISION_FIELDS）。
+    config：settings_store.get_llm_config() 的结果（仅内存），优先于环境变量。"""
+    provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
+    if config:
+        base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
+    else:
+        base_url, api_key, vision_model, _ = _provider_cfg(provider)
+    with open(image_path, "rb") as f:
+        b64 = base64.b64encode(f.read()).decode()
+    user_text = "请识别这张错题照片，按系统提示输出 JSON。"
+    if grade:
+        user_text += f"孩子年级：{grade}。"
+    if subject_hint:
+        user_text += f"科目提示：{subject_hint}。"
+    messages = [
+        {"role": "system", "content": VISION_SYSTEM_PROMPT},
+        {"role": "user", "content": [
+            {"type": "text", "text": user_text},
+            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}},
+        ]},
+    ]
+    raw = await _call(vision_model, messages, base_url, api_key)
+    data = _parse_json(raw)
+    out = {k: data.get(k, "" if k in ("subject", "question_text", "question_type",
+                                       "student_answer", "correct_answer",
+                                       "observed_error", "error_reason") else
+           [] if k in ("knowledge_points", "solution_steps", "recognition_warnings") else
+           "low" if k == "confidence" else True)
+           for k in VISION_FIELDS}
+    out["ai_raw_json"] = raw
+    return out
+
+
+async def question_answer(question_text, correct_steps, student_question,
+                          qa_history=None, provider=None, config=None):
+    """问这道题：只传当前题 + 正确步骤 + 该题最近问答。返回回答文本。"""
+    provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
+    if config:
+        base_url, api_key, text_model = config["base_url"], config["api_key"], config["text_model"]
+    else:
+        base_url, api_key, _, text_model = _provider_cfg(provider)
+    ctx = f"题目：{question_text}\n正确步骤：\n" + "\n".join(
+        f"{i+1}. {s}" for i, s in enumerate(correct_steps or []))
+    if qa_history:
+        ctx += "\n本题之前问答：\n" + "\n".join(
+            f"问：{q}\n答：{a}" for q, a in qa_history[-3:])
+    messages = [
+        {"role": "system", "content": QA_SYSTEM_PROMPT},
+        {"role": "user", "content": ctx + f"\n孩子现在问：{student_question}"},
+    ]
+    # 问答不强制 JSON
+    if not api_key:
+        raise LLMUnavailable("未配置 API Key（请在系统设置里填 Key）")
+    url = base_url.rstrip("/") + "/chat/completions"
+    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+        r = await client.post(url, headers={"Authorization": f"Bearer {api_key}"},
+                              json={"model": text_model, "messages": messages,
+                                    "temperature": 0.3})
+        r.raise_for_status()
+        return r.json()["choices"][0]["message"]["content"].strip()
+
+
+async def generate_variant(orig, grade="", config=None):
+    """变式题生成：改数/改条件，题型+知识点不变。返回 dict
+    {question_text, correct_answer, solution_steps, difficulty}。
+    config：settings_store.get_llm_config() 的结果（仅内存），优先于环境变量。"""
+    provider = ((config or {}).get("provider") or PROVIDER).lower()
+    if config:
+        base_url, api_key, text_model = config["base_url"], config["api_key"], config["text_model"]
+    else:
+        base_url, api_key, _, text_model = _provider_cfg(provider)
+    if not api_key:
+        raise LLMUnavailable("未配置 API Key（请在系统设置里填 Key）")
+    kps = orig.get("knowledge_points") or []
+    ctx = (f"原题：{orig.get('question_text')}\n题型：{orig.get('question_type')}\n"
+           f"知识点：{', '.join(kps) if kps else '（无）'}\n"
+           f"原题正确答案：{orig.get('correct_answer')}\n"
+           f"原题正确步骤：\n" + "\n".join(
+               f"{i+1}. {s}" for i, s in enumerate(orig.get("solution_steps") or [])))
+    if grade:
+        ctx += f"\n孩子年级：{grade}。"
+    messages = [{"role": "system", "content": VARIANT_SYSTEM_PROMPT},
+                {"role": "user", "content": ctx + "\n请出一道变式题，只输出 JSON。"}]
+    raw = await _call(text_model, messages, base_url, api_key)
+    data = _parse_json(raw)
+    return {
+        "question_text": (data.get("question_text") or "").strip(),
+        "correct_answer": (data.get("correct_answer") or "").strip(),
+        "solution_steps": [str(s) for s in (data.get("solution_steps") or [])],
+        "difficulty": data.get("difficulty") if data.get("difficulty") in ("simple", "normal", "hard") else "normal",
+        "ai_raw_json": raw,
+    }
+
+
+def variant_self_check(orig, variant):
+    """纯规则自检（不调 LLM）：返回问题清单，空清单=通过。
+    变式题必须与原题不同、有答案、有步骤、步骤能提到答案、无占位。"""
+    issues = []
+    q = (variant.get("question_text") or "").strip()
+    a = (variant.get("correct_answer") or "").strip()
+    steps = variant.get("solution_steps") or []
+    if not q:
+        issues.append("变式题题干为空")
+    elif q == (orig.get("question_text") or "").strip():
+        issues.append("变式题与原题完全相同")
+    if not a:
+        issues.append("变式题没有正确答案")
+    if not steps:
+        issues.append("变式题没有解题步骤")
+    elif a and not any(a in s for s in steps):
+        issues.append("解题步骤最后推不出正确答案")
+    if "[?]" in q or "[?]" in a or any("[?]" in s for s in steps):
+        issues.append("变式题含未识别占位 [?]")
+    return issues
+
+
+async def verify_variant(orig, variant, config=None):
+    """LLM 二次核验：答案+步骤是否自洽。返回 (consistent, reason)。
+    调用失败时返回 (False, 原因)，由调用方标 needs_review 而不是直接放行。"""
+    provider = ((config or {}).get("provider") or PROVIDER).lower()
+    if config:
+        base_url, api_key, text_model = config["base_url"], config["api_key"], config["text_model"]
+    else:
+        base_url, api_key, _, text_model = _provider_cfg(provider)
+    ctx = (f"变式题：{variant.get('question_text')}\n"
+           f"给出的正确答案：{variant.get('correct_answer')}\n"
+           f"给出的解题步骤：\n" + "\n".join(
+               f"{i+1}. {s}" for i, s in enumerate(variant.get("solution_steps") or [])))
+    try:
+        raw = await _call(text_model,
+                          [{"role": "system", "content": VARIANT_VERIFY_PROMPT},
+                           {"role": "user", "content": ctx}],
+                          base_url, api_key)
+        data = _parse_json(raw)
+        return bool(data.get("consistent")), str(data.get("reason") or "")
+    except Exception as e:
+        return False, f"自检调用失败：{e}"
+
+
+async def test_ping(config):
+    """设置页“测试连接”：用文本模型发一次最短请求，只返回通/不通。
+    返回 (ok, message)，不回显 Key、不把 Key 写进任何返回值或日志。"""
+    if not config.get("api_key"):
+        return False, "未填 Key，请先在系统设置里填 Key 再测试"
+    try:
+        out = await _call(config["text_model"],
+                          [{"role": "user", "content": "ping，只回 ok"}],
+                          config["base_url"], config["api_key"], json_mode=False)
+        return True, f"连接正常（{config['provider']} / {config['text_model']}，返回：{out.strip()[:20]}）"
+    except Exception as e:
+        return False, f"连接失败：{e}"
