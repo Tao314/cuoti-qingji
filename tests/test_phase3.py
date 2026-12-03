@@ -47,7 +47,7 @@ def _mk(profile=1, wrong=0):
         "solution_steps": ["2x+6=14", "2x=8", "x=4"]})
     assert r.status_code == 200, r.text
     q = r.json()
-    # 两道审核：家长确认后补 Muse 审核，否则进不了复习
+    # 家长确认即收录（2026-12-03：Muse 审核不再是关卡，兼容接口仍可调，不卡收录）
     r = client.post(f"/api/admin/review/{q['id']}/muse",
                     json={"profile": profile, "action": "approve"})
     assert r.status_code == 200, r.text
@@ -167,7 +167,7 @@ def test_review_queue_lists_failed_and_clears_after_confirm(monkeypatch):
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     q = r.json()["questions"][0]
     # 第一步卡片文本是空的，进不了待审校队列；先 re_recognize 填文本
-    # （低置信度 → needs_review=1），再走队列/确认/Muse 审核
+    # （低置信度 → needs_review=1），再走队列/确认（家长确认即收录）
     monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_low)
     r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=2")
     assert r.status_code == 200, r.text
@@ -179,21 +179,13 @@ def test_review_queue_lists_failed_and_clears_after_confirm(monkeypatch):
     q1 = client.get("/api/admin/review-queue?profile=1").json()
     assert all(x["profile_id"] == 1 for x in q1)
     assert all(x["id"] != q["id"] for x in q1)
-    # 家长手动确认后：只过家长这道关，Muse 还没审，仍留在待审校（待 Muse 审核）
+    # 家长手动确认后：只认家长这一道确认，直接正式收录、出待审校队列，
+    # 不经过 Muse 审核、不留“待 Muse 审核”状态
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=2", json={
         "question_text": "1+1=?", "correct_answer": "2"})
     assert r.status_code == 200
     assert r.json()["needs_review"] == 0
     assert r.json()["parent_reviewed"] == 1
-    assert r.json()["collection_status"] == "pending_collected"
-    queue = client.get("/api/admin/review-queue?profile=2").json()
-    assert any(x["id"] == q["id"] for x in queue)
-    assert [x for x in queue if x["id"] == q["id"]][0]["review_reason"] == "待 Muse 审核"
-    # Muse 审核通过：两道都过，正式收录，出队列
-    r = client.post(f"/api/admin/review/{q['id']}/muse",
-                    json={"profile": 2, "action": "approve"})
-    assert r.status_code == 200, r.text
-    assert r.json()["muse_reviewed"] == 1
     assert r.json()["collection_status"] == "collected"
     queue = client.get("/api/admin/review-queue?profile=2").json()
     assert all(x["id"] != q["id"] for x in queue)

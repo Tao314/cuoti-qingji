@@ -73,7 +73,7 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
     if q["recognition_status"] != "confirmed":
         raise HTTPException(400, "草稿题不能复习，先确认")
     if q["collection_status"] != "collected":
-        raise HTTPException(400, "两道审核还没都通过，先过审再复习")
+        raise HTTPException(400, "还没家长确认收录，先确认再复习")
     if (q["review_status"] or "pending") != "pending":
         raise HTTPException(400, "这道题已归档或在回收站，不能再复习")
     if strict:
@@ -526,13 +526,15 @@ def _kp_candidates(c, subject, grade):
 
 
 def _maybe_admit(c, qid):
-    """两道审核都通过才正式收录：collection_status 置 collected，之后才能进复习。
+    """家长确认即正式收录：collection_status 置 collected，之后才能进复习。
+    （2026-12-03 Tristan 定：Muse 审核不再是关卡，只认家长这一道确认；
+    muse_reviewed 列还留着兼容老接口，但不再参与收录判断。）
     没切题（needs_manual_crop）的不论如何都不收。调用方负责事务。"""
-    q = c.execute("SELECT muse_reviewed, parent_reviewed, needs_manual_crop, collection_status"
+    q = c.execute("SELECT parent_reviewed, needs_manual_crop, collection_status"
                   " FROM questions WHERE id=?", (qid,)).fetchone()
     if not q:
         return False
-    if q["muse_reviewed"] and q["parent_reviewed"] and not q["needs_manual_crop"] \
+    if q["parent_reviewed"] and not q["needs_manual_crop"] \
             and q["collection_status"] != "collected":
         c.execute("UPDATE questions SET collection_status='collected',"
                   " updated_at=datetime('now','localtime') WHERE id=?", (qid,))
@@ -543,7 +545,7 @@ def _maybe_admit(c, qid):
 def _review_candidates(c, profile_id, today_s):
     """每日复习候选池：已确认、学习中、待复习、分析成功、未标记困难、未删除、
     已纳入巩固；按 P0/P1/P2/P3 动态优先级排（跨学科混排，默认不按学科分组）。
-    两道审核是硬门：collection_status 不是 collected 的不进复习（待审校）。"""
+    收录是硬门：collection_status 不是 collected 的不进复习（待家长确认）。"""
     rows = c.execute("""SELECT * FROM questions WHERE profile_id=?
                         AND recognition_status='confirmed' AND mastery_status='learning'
                         AND review_status='pending' AND analysis_status='success'
@@ -1001,7 +1003,8 @@ def init_db():
             "  AND NOT EXISTS (SELECT 1 FROM ai_tasks WHERE question_id=questions.id"
             "   AND task_type='analysis' AND status IN ('pending','processing','success'))"
             "))")
-        # 两道审核关卡（2026-12-03 Tristan 定）：已收录的老题两道都算通过，不卡住
+        # 家长确认即收录（2026-12-03 Tristan 定，Muse 审核不再是关卡）：
+        # 已收录的老题两道都算通过，不卡住
         c.execute("UPDATE questions SET muse_reviewed=1, parent_reviewed=1 WHERE collection_status='collected'")
         # 已收录的老题：正确答案是家长确认过的，记 confirmed_answer、答案状态 confident。
         c.execute("UPDATE questions SET confirmed_answer=correct_answer, answer_status='confident'"
@@ -2519,6 +2522,107 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
         return d
 
 
+@app.post("/api/questions/{qid}/recognize")
+async def recognize_card(qid: int, profile: int = Query(...), _user=Depends(current_user)):
+    """第二步单题识别（2026-12-03 Tristan 定）：卡片上“识别错题”，拿这张卡的
+    单题切片图（original_image）再让视觉模型处理一次，只认这一道题。
+    能点：已切出切片的草稿卡（original_sliced=1、有切片图、没待人工切题，
+    还没确认）；已确认/已掌握的题、没切片的题（手动录入/待切题）点不了，
+    直接 400。做完写回：题干（只认印的字，选项也转文字）、孩子答案、
+    正确答案、判对错、错因（固定 7 类 + 待判断，不猜）、知识点（只从标准库
+    候选里选，1 主最多 2 辅，匹配不上标准库的名字直接丢掉、不编新词）、
+    单题切片图路径不动（原图底线：只改文本，不动原图文件）。
+    识别失败（超时/限流/没返回可用内容）也返回 200 + recognition_status=
+    'failed' + 原因（和上传/重识同一口径），不拿空字段覆盖原题，卡上可再点
+    一次重试。识别本身不建分析任务：确认时才建（补步骤，见 confirm）。"""
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        prof = get_profile(c, profile)
+    if q["recognition_status"] in ("confirmed", "mastered"):
+        raise HTTPException(400, "已确认/已掌握的题不用再识别")
+    if q["needs_manual_crop"] or not q["original_image"] or not q["original_sliced"]:
+        raise HTTPException(400, "这张卡片还没有单题切片，先切题（或人工框选切题）再识别")
+    path = UPLOAD_DIR / q["original_image"]
+    if not path.exists():
+        raise HTTPException(400, "单题切片图找不到了，请重新上传")
+    orig_rel = q["original_image"]
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        cands = [name for _, name in _kp_candidates(c, q["subject"] or "", prof["grade"])]
+    try:
+        res = await llm_mod.vision_recognize_card(
+            str(path), subject=q["subject"] or "", grade=prof["grade"],
+            config=cfg, candidate_kps=cands)
+        ai_raw = res.pop("ai_raw_json", "")
+    except Exception as e:
+        msg = str(e)
+        if "超时" in msg:
+            warnings = ["单题识别超时，请再点一次“识别错题”，不要重新拍（55 秒内没认完）"]
+        elif "限流 429" in msg:
+            warnings = [f"GLM 限流了（429），等一两分钟再点“识别错题”，不要连点（{msg}）"]
+        else:
+            warnings = [f"单题识别失败：{msg}，请手动填写"]
+        with conn() as c:
+            c.execute(
+                """UPDATE questions SET recognition_status='failed', needs_review=1,
+                     ai_raw_json=?, updated_at=datetime('now','localtime') WHERE id=?""",
+                (warnings[0], qid))
+            d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        d["recognition_warnings"] = warnings
+        return d
+    sa = str(res.get("student_answer") or "")
+    ca = str(res.get("correct_answer") or "")
+    qtext = _scrub_handwriting_leak(str(res.get("question_text") or ""), sa)
+    opts = [_scrub_handwriting_leak(str(o), sa)
+            for o in (res.get("options") or []) if str(o).strip()]
+    opts = [o for o in opts if o.strip()][:8]
+    # 判对错以答案为准重算：有正确答案时孩子答案一致=答对、不一致=答错；
+    # 没写答案=没做，不算做错；正确答案空着才沿用模型初判。
+    if sa.strip() and ca.strip():
+        is_wrong = 1 if sa.strip() != ca.strip() else 0
+    elif not sa.strip():
+        is_wrong = 0
+    else:
+        is_wrong = 1 if res.get("is_wrong", True) else 0
+    et = str(res.get("error_type") or "待判断")
+    if et not in ERROR_TYPES:
+        et = "待判断"
+    err_reason = str(res.get("error_reason") or "").strip()
+    # 知识点：只留能匹配上标准库的名字（按年级校验），第 1 个是主知识点，
+    # 最多再带 2 个辅助；匹配不上的名字直接丢掉，不建新词、不留自由文字。
+    kp_names = []
+    with conn() as c:
+        for name in (res.get("knowledge_points") or []):
+            kid = _match_kp_id(c, q["subject"] or "", name, grade=prof["grade"])
+            if kid:
+                kname = c.execute(
+                    "SELECT name FROM knowledge_points WHERE id=?", (kid,)).fetchone()["name"]
+                if kname not in kp_names:
+                    kp_names.append(kname)
+            if len(kp_names) >= 3:
+                break
+    ans_status = res.get("answer_status") \
+        if res.get("answer_status") in ("confident", "uncertain", "not_applicable") \
+        else "uncertain"
+    needs_review = 0 if (qtext.strip() and ca.strip()) else 1
+    with conn() as c:
+        c.execute(
+            """UPDATE questions SET question_text=?, student_answer=?, correct_answer=?,
+                 options=?, error_reason=?, error_type=?, knowledge_points=?,
+                 ai_error_type=?, ai_knowledge_points=?, is_wrong=?,
+                 recognition_status='draft', needs_review=?, ai_raw_json=?,
+                 answer_status=?, updated_at=datetime('now','localtime') WHERE id=?""",
+            (qtext, sa, ca, json.dumps(opts, ensure_ascii=False),
+             err_reason, et, json.dumps(kp_names, ensure_ascii=False),
+             et, json.dumps(kp_names, ensure_ascii=False), is_wrong,
+             needs_review, ai_raw, ans_status, qid))
+        _sync_question_kps(c, qid)
+        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    assert d["original_image"] == orig_rel  # 原图路径不动
+    d["recognition_warnings"] = []
+    return d
+
+
 class CropBody(BaseModel):
     profile: int
     bbox: list[float]  # [x, y, w, h]，0-1000 相对坐标
@@ -2526,7 +2630,7 @@ class CropBody(BaseModel):
 
 @app.post("/api/questions/{qid}/crop")
 def manual_crop(qid: int, body: CropBody, _user=Depends(current_user)):
-    """人工切题（框选裁剪，借鉴 ZhiTi 的框选切题）：模型没给坐标的题，家长/Muse
+    """人工切题（框选裁剪，借鉴 ZhiTi 的框选切题）：模型没给坐标的题，家长
     在审核页框选这道题的区域裁出单题原图；切完才能过审。
     只裁出新切片存为 original_image；整张临时原图（source_image）在没人再用
     时删掉；已有的切片/文本一律不动。"""
@@ -2617,7 +2721,7 @@ class RotateBody(BaseModel):
 @app.post("/api/questions/{qid}/rotate")
 def rotate_question_image(qid: int, body: RotateBody, _user=Depends(current_user)):
     """审核页手动摆正原图：点左转/右转 90°，图片文件原地转、保存后生效。
-    只动图片文件：文本、知识点、错因、判题、两道审核状态一律不动。
+    只动图片文件：文本、知识点、错因、判题、确认状态一律不动。
     有切片就转切片（original_image），没切片的待切题转暂存整张图
     （source_image），切题框选看到的就是摆正后的图。转完方向状态记
     'confirmed'（人工确认过方向），“方向待确认”标记随之消失。"""
@@ -2713,7 +2817,8 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
              (date.today() + timedelta(days=1)).isoformat(),
              body.correct_answer,
              "success" if had_success else "pending", qid))
-        # 家长审核是第二道关：确认时可改选项、判题；两道都过才正式收录
+        # 家长确认即正式收录（2026-12-03 Tristan 定：只认家长这一道确认，
+        # Muse 审核不再是关卡）：确认时可改选项、判题；_maybe_admit 只看家长确认
         if body.options is not None:
             _opts = [_scrub_handwriting_leak(str(o), body.student_answer or "")
                      for o in body.options if str(o).strip()]
@@ -3055,19 +3160,16 @@ async def generate_variant_endpoint(qid: int, profile: int = Query(...)):
     return out
 
 
-# ---------- admin review queue（Muse 后台审校 + 家长同一处看） ----------
+# ---------- admin review queue（家长待审校） ----------
 def _review_reason(q):
     if q["recognition_status"] == "failed":
         return "识别失败"
     if q["needs_manual_crop"]:
         return "待人工切题"
     if q["collection_status"] == "pending_collected":
-        m, p = q["muse_reviewed"], q["parent_reviewed"]
-        if not m and not p:
-            return "待两道审核"
-        if not m:
-            return "待 Muse 审核"
-        return "待家长审核"
+        # 只有家长这一道确认：没确认就是待家长确认，没有“待 Muse 审核”状态
+        # （2026-12-03 Tristan 定：Muse 审核不再卡收录）。
+        return "待家长确认"
     if q["needs_review"]:
         return "需人工复核"
     if q["confidence"] == "low":
@@ -3080,9 +3182,9 @@ def _review_reason(q):
 @app.get("/api/admin/review-queue")
 def review_queue(profile: int | None = None, subject: str | None = None,
                  _user=Depends(current_user)):
-    """待审校队列：needs_review / 识别失败 / AI 推测错因的草稿题 + 两道审核
-    任一道没过的题（collection_status 还是 pending_collected 的都留在这里，
-    两道都通过收录后才出队列）。
+    """待审校队列：needs_review / 识别失败 / AI 推测错因的草稿题 + 家长还没确认
+    的题（collection_status 还是 pending_collected 的都留在这里，
+    家长确认收录后才出队列）。
     低置信度在上传时已置 needs_review=1，不再单列 confidence 条件，
     否则家长手动确认过的题永远出不了队列。
     不传 profile 时返回两娃的（家长总览），每条带所属档案。
@@ -3130,6 +3232,8 @@ class AdminReviewBody(BaseModel):
 
 @app.post("/api/admin/review/{qid}")
 def admin_review(qid: int, body: AdminReviewBody, _user=Depends(current_user)):
+    """后台复核（兼容接口）：改文本、清 needs_review；2026-12-03 起不再是收录
+    关卡——收录只看家长确认（_maybe_admit），调不调这里都不卡录入。"""
     if body.action not in ("approve", "fix"):
         raise HTTPException(400, "action 只能是 approve/fix")
     with conn() as c:
@@ -3148,7 +3252,8 @@ def admin_review(qid: int, body: AdminReviewBody, _user=Depends(current_user)):
                 sets.append(f"{f}=?"); args.append(json.dumps(v, ensure_ascii=False))
         sets.append("needs_review=0")
         sets.append("reviewed_at=datetime('now','localtime')")
-        # 这是 Muse 的审核动作：approve/fix 都过 Muse 这道关（fix 是改好即解决）
+        # 兼容动作：approve/fix 只记 muse_reviewed=1（fix 是改好即解决），
+        # 不再是收录关卡，收录只看家长确认
         sets.append("muse_reviewed=1")
         if body.action == "approve":
             # 通过：题目+正确答案齐全才进复习计划，否则仍留草稿
@@ -3161,8 +3266,7 @@ def admin_review(qid: int, body: AdminReviewBody, _user=Depends(current_user)):
                 sets.append("next_review_date=?"); args.append(nxt)
         sets.append("updated_at=datetime('now','localtime')")
         c.execute(f"UPDATE questions SET {', '.join(sets)} WHERE id=?", (*args, qid))
-        # 两道都过才收录（家长那道可能早就过了）；变式题本身是 collected，
-        # 这里不影响它
+        # 收录只看家长确认（_maybe_admit）；变式题本身是 collected，这里不影响它
         _maybe_admit(c, qid)
         # 通过进复习：分析任务上传时已建，这里只补建（去重）
         _updated = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
@@ -3197,11 +3301,12 @@ class MuseReviewBody(BaseModel):
 
 @app.post("/api/admin/review/{qid}/muse")
 def muse_review(qid: int, body: MuseReviewBody, _user=Depends(current_user)):
-    """Muse 审核（两道关里的 Muse 那道）：核对题干/答案/选项/配图/判题对错，
-    发现问题直接改文本；改完以最后一次修改为准，重新分析不覆盖人工改过的
-    内容（只补空字段，错因/知识点改过记 manual）。
+    """Muse 审核（兼容接口，2026-12-03 起不再是收录关卡）：核对题干/答案/
+    选项/配图/判题对错，发现问题直接改文本；改完以最后一次修改为准，
+    重新分析不覆盖人工改过的内容（只补空字段，错因/知识点改过记 manual）。
     原始图只读：这里不改 original_image、不删附件、不覆盖切片。
-    approve/fix 通过本道关；reject 不通过、留待审校；两道都过才收录进复习。"""
+    approve/fix 只记 muse_reviewed=1，reject 只记日志；调不调都不卡收录，
+    收录只看家长确认。"""
     if body.action not in ("approve", "fix", "reject"):
         raise HTTPException(400, "action 只能是 approve/fix/reject")
     with conn() as c:

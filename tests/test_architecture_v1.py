@@ -55,7 +55,7 @@ def _mk(profile=1, text="2(x+3)=14，x=?", subject="数学", kps=None, steps=Non
         "solution_steps": steps if steps is not None else ["2x+6=14", "2x=8", "x=4"]})
     assert r.status_code == 200, r.text
     confirmed = r.json()
-    # 两道审核：家长确认后补 Muse 审核，否则进不了复习；返回确认结果 +
+    # 家长确认即收录（Muse 审核不再是关卡，兼容接口仍可调）；返回确认结果 +
     # Muse 审核结果的合并（analysis_task/duplicate_of 只在确认返回里有）
     r = client.post(f"/api/admin/review/{q['id']}/muse",
                     json={"profile": profile, "action": "approve"})

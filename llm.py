@@ -124,6 +124,23 @@ bbox：[x1,y1,x2,y2]，0-1000 整数，框不出来时 null；bbox_status：ok /
 
 SLICE_SYSTEM_PROMPT = SLICE_TASK_PROMPT + "\n" + SLICE_FORMAT_PROMPT
 
+# 单题识别提示词（2026-12-03 Tristan 定，两步录入第二步：卡片上“识别错题”，
+# 拿单题切片图再识别一次）：只认这一道题——题干/选项只认印的字、孩子答案
+# 原样录、给简洁正确答案、判对错、错因固定 7 类 + 待判断（不猜）、知识点
+# 只从候选里选（1 主最多 2 辅）。第一段任务说明家长可在设置页改；第二段
+# 输出格式固定只读。prompt_key="recognize"，和切题（slice）/整图识别
+# （vision）/文本分析（analyze）各用各的 key，不混用。
+RECOGNIZE_TASK_PROMPT = """识别这张单题切片图里的这一道题，只认这一道题。
+题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
+给出简洁正确答案（不写步骤），不确定留空、不编造；对照正确答案判对错：孩子答案和正确答案一致是答对，不一致是答错，没写答案是没做（不算做错）。
+错因只从固定 7 类里选，推不出来选待判断，不猜；知识点只从给出的候选里选，1 个主知识点、最多 2 个辅助，选不到留空，不要编新词。"""
+
+RECOGNIZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
+只输出合法 JSON，不输出其他内容：{"question_text": "...", "student_answer": "...", "correct_answer": "...", "is_wrong": true/false, "options": [...], "error_type": "...", "error_reason": "...", "knowledge_points": [...], "answer_status": "confident / uncertain / not_applicable"}。
+error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计算错误/表达错误/粗心失误/待判断；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，无就 []。"""
+
+RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
+
 QA_TASK_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。"""
 
 QA_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
@@ -713,6 +730,119 @@ async def vision_slice_regions(image_path, provider=None, config=None, task_inst
             "ai_raw_json": raw, "vision_model_used": model_used}
 
 
+# 固定错因 8 个值（7 类 + 待判断）：单题识别只许回这些，别的都归待判断。
+RECOGNIZE_ERROR_TYPES = ("概念不清", "知识遗忘", "方法错误", "审题错误",
+                         "计算错误", "表达错误", "粗心失误", "待判断")
+
+
+def _normalize_recognize_item(data):
+    """单题识别返回规范化：接受裸对象或 {"questions": [一道]}；
+    题干和孩子答案双空返回 None（调用方按识别失败处理，不拿空字段覆盖原题）。
+    错因不在固定 8 值里一律归待判断（不猜）；知识点最多 3 个（1 主最多 2 辅）；
+    is_wrong 没给默认 true（有正确答案可再按答案重算，见 app.py）。"""
+    if isinstance(data, dict) and isinstance(data.get("questions"), list):
+        items = [x for x in data["questions"] if isinstance(x, dict)]
+        data = items[0] if items else {}
+    if not isinstance(data, dict):
+        return None
+    qtext = str(data.get("question_text") or "").strip()
+    sa = str(data.get("student_answer") or "").strip()
+    if not qtext and not sa:
+        return None
+
+    def _s(k):
+        v = data.get(k)
+        return str(v).strip() if v is not None else ""
+
+    raw_wrong = data.get("is_wrong")
+    if isinstance(raw_wrong, bool):
+        is_wrong = raw_wrong
+    elif isinstance(raw_wrong, (int, float)):
+        is_wrong = bool(raw_wrong)
+    elif isinstance(raw_wrong, str):
+        is_wrong = raw_wrong.strip().lower() in ("true", "1", "yes", "是", "对")
+    else:
+        is_wrong = True
+    opts = data.get("options")
+    options = [str(o).strip() for o in opts if str(o).strip()][:8] \
+        if isinstance(opts, list) else []
+    kps = data.get("knowledge_points")
+    kps = [str(x).strip() for x in kps if str(x).strip()][:3] \
+        if isinstance(kps, list) else []
+    et = _s("error_type")
+    if et not in RECOGNIZE_ERROR_TYPES:
+        et = "待判断"
+    ca = _s("correct_answer")
+    return {
+        "question_text": qtext, "student_answer": sa, "correct_answer": ca,
+        "is_wrong": is_wrong, "options": options, "error_type": et,
+        "error_reason": _s("error_reason"), "knowledge_points": kps,
+        "answer_status": _parse_answer_status(data.get("answer_status"), ca),
+    }
+
+
+async def vision_recognize_card(image_path, subject="", grade="", config=None,
+                                task_instruction=None, candidate_kps=None):
+    """两步录入第二步：单题识别。拿一张单题切片图再让视觉模型处理一次，
+    只认这一道题：题干/选项只认印的字、孩子答案原样录、简洁正确答案、
+    判对错、错因固定 7 类 + 待判断、知识点只从候选里选（1 主最多 2 辅）。
+    走 prompt_key="recognize"（build_system_prompt("recognize")），不走
+    切题（slice）/整图识别（vision）的 key；候选知识点名只进 user 消息，
+    不动 system 提示词。返回规范化后的一道题 + ai_raw_json +
+    vision_model_used。题干答案双空、JSON 解析失败、超时/限流都抛
+    LLMError，调用方按识别失败处理（不建空题、不覆盖原题）。
+    预算走上传那套：55 秒、最多 2 个模型、429 只重试 1 次等 5 秒。"""
+    provider = ((config or {}).get("provider") or PROVIDER).lower()
+    if config:
+        base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
+    else:
+        base_url, api_key, vision_model, _ = _provider_cfg(provider)
+    with open(image_path, "rb") as f:
+        data = f.read()
+    b64 = base64.b64encode(data).decode()
+    mime = _image_mime(data)
+    user_text = "识别这张单题切片图里的这一道题。"
+    if subject:
+        user_text += f"科目：{subject}。"
+    if grade:
+        user_text += f"年级：{grade}。"
+    if candidate_kps:
+        names = [str(x).strip() for x in candidate_kps if str(x).strip()]
+        if names:
+            user_text += ("\n候选知识点（只从下面选 1 个主知识点、最多 2 个辅助；"
+                          "选不到就留空，不要编新词）：" + "、".join(names))
+    system_prompt = build_system_prompt("recognize", task_instruction)
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": [
+            {"type": "text", "text": user_text},
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+        ]},
+    ]
+    cfg = config or {"provider": provider, "base_url": base_url, "api_key": api_key,
+                     "vision_model": vision_model}
+    started = time.monotonic()
+    try:
+        raw, model_used = await _vision_with_fallback(
+            messages, cfg, UPLOAD_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
+            rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
+            rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
+            rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
+            max_tokens=VISION_MAX_TOKENS)
+    except Exception:
+        _log_prompt_call("recognize", cfg.get("vision_model", ""), False)
+        raise
+    _log_prompt_call("recognize", model_used, True)
+    logger.info("单题识别耗时 %.1fs（模型 %s）", time.monotonic() - started, model_used)
+    data = _parse_json(raw)
+    item = _normalize_recognize_item(data)
+    if item is None:
+        raise LLMError("单题识别没有返回可用内容（题干和孩子答案都空）")
+    item["ai_raw_json"] = raw
+    item["vision_model_used"] = model_used
+    return item
+
+
 STEP_TASK_PROMPT = """你是一名中小学作业辅导助手，只给一道已经识别出的错题补解题步骤。
 步骤最多 3 步，每步一句话，只按题目和正确答案推导，不编造条件、不改答案。
 语文、几何等步骤依赖原文图形、只看文字推不出来时，solution_steps 为空数组。"""
@@ -845,6 +975,7 @@ KP_SUMMARY_SYSTEM_PROMPT = KP_SUMMARY_TASK_PROMPT + "\n" + KP_SUMMARY_FORMAT_PRO
 PROMPT_STAGES = {
     "vision": "识别",
     "slice": "切题",
+    "recognize": "单题识别",
     "analyze": "分析",
     "variant": "变式（出题）",
     "variant_verify": "变式核验",
@@ -855,6 +986,7 @@ PROMPT_STAGES = {
 TASK_PROMPTS = {
     "vision": VISION_TASK_PROMPT,
     "slice": SLICE_TASK_PROMPT,
+    "recognize": RECOGNIZE_TASK_PROMPT,
     "analyze": ANALYZE_TASK_PROMPT,
     "variant": VARIANT_TASK_PROMPT,
     "variant_verify": VARIANT_VERIFY_TASK_PROMPT,
@@ -866,6 +998,7 @@ OUTPUT_FORMAT_VERSION = 1
 OUTPUT_FORMATS = {
     "vision": VISION_FORMAT_PROMPT,
     "slice": SLICE_FORMAT_PROMPT,
+    "recognize": RECOGNIZE_FORMAT_PROMPT,
     "analyze": ANALYZE_FORMAT_PROMPT,
     "variant": VARIANT_FORMAT_PROMPT,
     "variant_verify": VARIANT_VERIFY_FORMAT_PROMPT,

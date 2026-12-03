@@ -22,7 +22,7 @@ from auth_helper import ensure_login  # noqa: E402
 client = TestClient(appmod.app)
 ensure_login(client)
 
-STAGES = {"vision", "analyze", "variant", "variant_verify", "steps", "qa", "kp_summary", "slice"}
+STAGES = {"vision", "analyze", "variant", "variant_verify", "steps", "qa", "kp_summary", "slice", "recognize"}
 FIXED_HEAD = "以下输出格式为固定约束，优先级高于上面的任务说明"
 
 
@@ -43,7 +43,7 @@ def _viewer_client():
 
 
 def test_prompt_seed_defaults():
-    """初始化：8 个环节都有记录，任务说明 = 代码默认，格式只读且带固定约束句，
+    """初始化：9 个环节都有记录，任务说明 = 代码默认，格式只读且带固定约束句，
     格式版本 1；VISION 任务说明是 Tristan 原句。"""
     stages = _get_prompts()
     assert set(stages) == STAGES
@@ -179,6 +179,6 @@ def test_admin_prompts_readonly_and_viewer_forbidden():
     assert viewer.get("/api/admin/prompts/history").status_code == 403
     r = client.get("/api/admin/prompts")
     assert r.status_code == 200, r.text
-    assert len(r.json()) == 8
+    assert len(r.json()) == 9
     r = client.get("/api/admin/prompts/history", params={"limit": 5})
     assert r.status_code == 200 and len(r.json()) <= 5

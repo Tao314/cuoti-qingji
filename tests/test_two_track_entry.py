@@ -1,6 +1,6 @@
-"""两轨录入 + 两道审核验收测试（2026-12-03 Tristan 定）：
+"""两轨录入 + 家长确认收录验收测试（2026-12-03 Tristan 定）：
 原始图只存切片（一题一张，只含这一道题）、干净文本不含手写痕迹、
-两道审核（Muse + 家长）都通过才收录进复习；原图永久保留、只改文本。
+家长确认即收录进复习（Muse 审核不再是关卡）；原图永久保留、只改文本。
 """
 import io
 import json
@@ -184,7 +184,7 @@ def test_upload_slices_per_question_and_drops_whole_image(monkeypatch):
 def test_upload_without_bbox_marks_manual_crop_and_blocks_gates(monkeypatch):
     """没框出来不建空卡：0 张卡片、sliced_failed=2，整张图留下来给人工框选。
     待人工切题的老行（needs_manual_crop=1）：队列里标“待人工切题”，
-    两道关都过不了，非法框选也切不了。"""
+    家长确认和 Muse 兼容接口都拦，非法框选也切不了。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_no_bbox)
     before = client.get("/api/questions?profile=1").json()
@@ -196,7 +196,7 @@ def test_upload_without_bbox_marks_manual_crop_and_blocks_gates(monkeypatch):
     assert r.json()["manual_crop_sources"]
     assert (appmod.UPLOAD_DIR / r.json()["manual_crop_sources"][0]).exists()
     assert client.get("/api/questions?profile=1").json() == before  # 没建空题行
-    # 待切题老行：队列理由 + 两道关都拦
+    # 待切题老行：队列理由 + 家长确认拦
     ids, src = _legacy_manual_crop_rows(2)
     q1 = ids[0]
     queue = client.get("/api/admin/review-queue?profile=1").json()
@@ -214,8 +214,8 @@ def test_upload_without_bbox_marks_manual_crop_and_blocks_gates(monkeypatch):
     assert r.status_code == 400
 
 
-def test_manual_crop_then_both_gates_admit(monkeypatch):
-    """人工框选切题出卡片（crop-new）：切完才能过审；两道都过才收录进复习；
+def test_manual_crop_then_parent_confirm_admits(monkeypatch):
+    """人工框选切题出卡片（crop-new）：切完才能过审；家长确认即收录进复习；
     源图是上传结果里的、框选可反复用，不删。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_no_bbox)
@@ -245,21 +245,18 @@ def test_manual_crop_then_both_gates_admit(monkeypatch):
         "bbox": [0, 500, 1000, 500]})
     assert r.status_code == 200, r.text
     assert (appmod.UPLOAD_DIR / src).exists()
-    # 两道关：家长先过仍待收录，Muse 再过才收录进复习
+    # 家长确认即收录：确认前不在今日复习，分析跑完后在今日复习，不等 Muse
     out = _confirm(q1["id"], question_text="第一题：2+3=?", correct_answer="5")
-    assert out["parent_reviewed"] == 1 and out["collection_status"] == "pending_collected"
+    assert out["parent_reviewed"] == 1 and out["collection_status"] == "collected"
     _drive_worker()
     _wait_for(q1["id"], lambda g: g["analysis_status"] == "success")
-    today = client.get("/api/today?profile=1").json()
-    assert all(t["id"] != q1["id"] for t in today["questions"])
-    out = _muse_approve(q1["id"])
-    assert out["muse_reviewed"] == 1 and out["collection_status"] == "collected"
     today = client.get("/api/today?profile=1").json()
     assert any(t["id"] == q1["id"] for t in today["questions"])
 
 
-def test_parent_confirm_alone_does_not_admit_and_review_blocked(monkeypatch):
-    """家长只过一道关：不收录、不进复习、直接交卷也被拦；Muse 再过才放行。"""
+def test_parent_confirm_admits_and_review_open(monkeypatch):
+    """家长确认即收录：不收录前不进复习、直接交卷被拦；确认后收录，
+    直接交卷放行，不等 Muse（分析跑完进今日复习由上一测试覆盖）。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
@@ -267,33 +264,33 @@ def test_parent_confirm_alone_does_not_admit_and_review_blocked(monkeypatch):
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     q = r.json()["questions"][0]
     # 第一步卡片文本是空的，进不了待审校队列；先 re_recognize 填文本
-    # （第二步识别走这个接口），再走两道审核
+    # （第二步识别走这个接口），再走家长确认收录
     monkeypatch.setattr(appmod.llm_mod, "vision_extract", _vision_two_bbox)
     r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=1")
     assert r.status_code == 200, r.text
     assert r.json()["question_text"] == "第一题：2+3=?"
     queue = client.get("/api/admin/review-queue?profile=1").json()
-    assert [x for x in queue if x["id"] == q["id"]][0]["review_reason"] == "待两道审核"
+    assert [x for x in queue if x["id"] == q["id"]][0]["review_reason"] == "待家长确认"
+    r = client.post("/api/reviews", json={"question_id": q["id"], "profile": 1,
+                                          "result": "correct", "idempotency_key": "gate-0"})
+    assert r.status_code == 400  # 还没确认收录，不能复习
     out = _confirm(q["id"], question_text="第一题：2+3=?", correct_answer="5")
     assert out["parent_reviewed"] == 1 and out["muse_reviewed"] == 0
-    assert out["collection_status"] == "pending_collected"
+    assert out["collection_status"] == "collected"
     queue = client.get("/api/admin/review-queue?profile=1").json()
-    assert [x for x in queue if x["id"] == q["id"]][0]["review_reason"] == "待 Muse 审核"
-    _drive_worker()
-    _wait_for(q["id"], lambda g: g["analysis_status"] == "success")
-    today = client.get("/api/today?profile=1").json()
-    assert all(t["id"] != q["id"] for t in today["questions"])
+    assert all(x["id"] != q["id"] for x in queue)
     r = client.post("/api/reviews", json={"question_id": q["id"], "profile": 1,
                                           "result": "correct", "idempotency_key": "gate-1"})
-    assert r.status_code == 400
-    _muse_approve(q["id"])
-    r = client.post("/api/reviews", json={"question_id": q["id"], "profile": 1,
-                                          "result": "correct", "idempotency_key": "gate-2"})
-    assert r.status_code == 200, r.text
+    assert r.status_code == 200, r.text  # 确认收录后直接交卷放行，不等 Muse
+    _drive_worker()
+    _wait_for(q["id"], lambda g: g["analysis_status"] == "success")
+    # 注意：上面已交卷一次（答对进一档），今日复习里这道题已不在待复习之列；
+    # 这里只验“确认收录后直接交卷放行”，进今日复习由上一测试覆盖。
 
 
 def test_muse_approve_first_then_parent(monkeypatch):
-    """Muse 先过：队列理由变“待家长审核”，家长确认后收录。"""
+    """Muse 兼容接口先调：队列理由仍是“待家长确认”，家长确认后收录
+    （Muse 先调也不提前收录，收录只看家长确认）。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
@@ -305,14 +302,15 @@ def test_muse_approve_first_then_parent(monkeypatch):
     out = _muse_approve(q["id"])
     assert out["muse_reviewed"] == 1 and out["collection_status"] == "pending_collected"
     queue = client.get("/api/admin/review-queue?profile=1").json()
-    assert [x for x in queue if x["id"] == q["id"]][0]["review_reason"] == "待家长审核"
+    assert [x for x in queue if x["id"] == q["id"]][0]["review_reason"] == "待家长确认"
     out = _confirm(q["id"], question_text="第一题：2+3=?", correct_answer="5")
     assert out["collection_status"] == "collected"
 
 
 # ---------- 审核能改文本，原图不动；重分析不覆盖人工改的 ----------
 def test_muse_review_can_edit_text_and_analysis_does_not_overwrite(monkeypatch):
-    """Muse 审核改题干/答案/选项/判题/知识点：改完为准，重分析不覆盖，原图不动。"""
+    """Muse 兼容接口改题干/答案/选项/判题/知识点：改完为准，重分析不覆盖，
+    原图不动（不再是收录关卡，只改文本）。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
@@ -342,7 +340,8 @@ def test_muse_review_can_edit_text_and_analysis_does_not_overwrite(monkeypatch):
 
 
 def test_muse_reject_stays_in_queue(monkeypatch):
-    """Muse 驳回：不过关、留待审校，之后改好还能再过。"""
+    """Muse 兼容接口驳回：只记日志、不卡收录，题仍留在待审校（家长还没确认）；
+    之后家长确认照样收录。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
@@ -358,6 +357,9 @@ def test_muse_reject_stays_in_queue(monkeypatch):
     assert r.json()["collection_status"] == "pending_collected"
     queue = client.get("/api/admin/review-queue?profile=1").json()
     assert any(x["id"] == q["id"] for x in queue)
+    # 驳回不卡收录：家长确认照样收录
+    out = _confirm(q["id"], question_text="第一题：2+3=?", correct_answer="5")
+    assert out["collection_status"] == "collected"
     _muse_approve(q["id"])
     assert client.get(f"/api/questions/{q['id']}?profile=1").json()["muse_reviewed"] == 1
 
@@ -547,16 +549,19 @@ def test_prompt_two_part_vision_and_seed_upgrade():
         appmod._seed_prompt_configs(c)
 
 
-# ---------- 前端：两道关卡 + 两轨展示 ----------
+# ---------- 前端：家长确认一道关 + 两轨展示 ----------
 def test_frontend_two_track_markup():
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
     for frag in ("function gateHtml", "function cleanHtml", "function sliceImgHtml",
                  "function cropHtml", "function cropSave", "function cropNewSave",
-                 "function museApprove",
-                 "Muse 审核", "家长审核", "待人工切题", "Muse 通过",
+                 "function recognizeCard",
+                 "家长审核", "待人工切题", "识别错题",
                  "切题卡片", "图加载失败",
                  "d-opt-", "d-wrong-", "e-opt", "e-wrong", "框选"):
         assert frag in html, f"missing frontend fragment: {frag}"
+    # Muse 不再是收录关卡：前端不再留 Muse 通过按钮/审核标签
+    for gone in ("function museApprove", "Muse 通过", "Muse 审核", "待 Muse"):
+        assert gone not in html, f"stale Muse gate fragment still in frontend: {gone}"
     # 复习页仍用 ansPair（错解/正确答案对照），再加干净选项/配图
     assert "${ansPair(q)}" in html and "${cleanHtml(q)}" in html

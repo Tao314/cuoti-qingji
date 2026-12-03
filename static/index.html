@@ -225,7 +225,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div class="card"><h3>未来复习安排</h3><div id="upcoming"></div></div>
   </section>
 
-  <!-- 待审校（Muse 后台 + 家长同一处看） -->
+  <!-- 待审校（家长同一处看） -->
   <section id="sec-reviewq" style="display:none">
     <div class="card"><h3>待审校</h3>
       <p class="muted">识别失败、低置信度、AI 推测错因待确认、变式题自检不过的题都在这里。点“通过并进复习”确认后才进复习计划；也可以先点“编辑”改好再通过。</p>
@@ -552,10 +552,8 @@ async function loadReviewQueue(){ // 学科跟随导航当前学科（curSubject
   $('reviewq-list').innerHTML=qs.map(q=>`<div class="card"><span class="tag warn">${esc(q.review_reason||'待审校')}</span> ${gateHtml(q)}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
   ${cleanHtml(q)}${sliceImgHtml(q)}${cropHtml(q)}${analysisHtml(q)}
   <span class="muted">识别：${esc(q.recognition_status)} · 置信度：${esc(q.confidence||'')} · 错 ${q.wrong_count} 次</span><br>
-  <button onclick="museApprove(${q.id},this)">Muse 通过</button>
   <button class="ghost" onclick="openEdit(${q.id})">编辑</button></div>`).join('')||'<p class="muted">没有待审校的题。</p>';
   tex($('sec-reviewq')); }
-async function museApprove(id,btn){ await withBtn(btn,async()=>{ await api(`/api/admin/review/${id}/muse`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,action:'approve',note:'Muse 审核通过'})}); loadReviewQueue(); loadHome(); }); }
 async function loadPlan(){ const p=profiles.find(x=>x.id===pid);
   if(p){ $('p-limit').value=p.daily_limit; $('p-min').value=p.daily_minutes; }
   const qs=await api(`/api/questions?profile=${pid}`);
@@ -660,19 +658,21 @@ async function upload(){ const files=[...(($('photo')&&$('photo').files)||[])]; 
     }
     renderDrafts(drafts,failures,notices); show('home');
   } finally { if(btn) btn.disabled=false; const ph=$('photo'); if(ph) ph.value=''; } }
-// 两道审核关卡 + 两轨展示（2026-12-03）：
-// gateHtml：Muse 审核 / 家长审核 / 待人工切题 / 已收录；切图区域不确定也标出来；
+// 家长确认一道关 + 两轨展示（2026-12-03：Muse 不再是收录关卡，
+// gateHtml 里不再有 Muse 标签，待审校页也不再留 Muse 的通过按钮；
+// 收录只看家长确认，通过即进错题库和复习队列）：
+// gateHtml：家长确认 / 待人工切题 / 已收录；切图区域不确定也标出来；
 // cleanHtml：干净题目（印刷选项 + 题目配图，重做就看这些，不含手写痕迹）；
 // sliceImgHtml：切出来的单题原图（只含这一道题），卡片里直接显示，不用点开；
 //   只有 original_sliced=1 且 original_image 非空才展示，老行的整张图绝不冒充单题图；
 // cropHtml：待人工切题时在暂存整张图上框选裁剪（借鉴 ZhiTi 框选切题），图上明确标“待切原图”；
 // analysisHtml：分析失败显示“分析失败”+ 重试按钮，分析中显示“稍后自动补上”；
 // answerHintHtml：初步答案不确定 / 没给出确定答案时提示核对或填写。
-function gateHtml(q){ const m=q.muse_reviewed?1:0, p=q.parent_reviewed?1:0; let s='';
+function gateHtml(q){ const p=q.parent_reviewed?1:0; let s='';
   if(q.needs_manual_crop) s+='<span class="tag warn">待人工切题</span>';
   if(q.bbox_status==='uncertain') s+='<span class="tag warn">切图区域不确定，请检查原图</span>';
   if(q.orientation_status==='unknown') s+=`<span class="tag warn" id="orient-tag-${q.id}">方向待确认</span>`;
-  s+=`<span class="tag ${m?'':'warn'}">Muse 审核：${m?'已通过':'待审核'}</span><span class="tag ${p?'':'warn'}">家长审核：${p?'已通过':'待确认'}</span>`;
+  s+=`<span class="tag ${p?'':'warn'}">家长审核：${p?'已通过':'待确认'}</span>`;
   if(q.collection_status==='collected') s+='<span class="tag">已收录</span>';
   return s; }
 function cleanHtml(q){ let s='';
@@ -745,6 +745,7 @@ function draftCard(q,idx){ const id=q.id; const failed=q.recognition_status==='f
   ${!hasText&&!failed?'<p class="muted">只切了题、还没识别文字，暂时不能确认。</p>':''}
   ${(failed&&(q.recognition_warnings||[]).length)?`<p class="warn">${(q.recognition_warnings||[]).map(w=>esc(w)).join('<br>')}</p>`:''}
   ${failed?`<button class="ghost" onclick="retryRecognize(${id},this)">重试识别</button> <span class="muted">用已存的原图再识别一次，不用重新上传；GLM 限流时等一两分钟再点。</span>`:''}
+  ${q.original_sliced&&q.original_image&&!q.needs_manual_crop&&q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered'?`<button onclick="recognizeCard(${id},this)">识别错题</button> <span class="muted">拿这张单题切片图再识别一次：判对错、转文字、给正确答案、分析错因、关联知识点。</span>`:''}
   <label class="req">题目</label><textarea id="d-q-${id}" rows="2">${esc(q.question_text||'')}</textarea>
   <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解（手写错误答案，原样）</label><textarea id="d-s-${id}" rows="2">${esc(q.student_answer||'')}</textarea></div><div class="ans-box right"><label class="req">正确答案</label><textarea id="d-a-${id}" rows="2">${esc(q.correct_answer||'')}</textarea></div></div>
   ${answerHintHtml(q)}
@@ -802,6 +803,10 @@ async function confirmOne(id){ // Worker 可能在卡片渲染后才补好答案
   await api(`/api/questions/${id}/confirm?profile=${pid}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); }
 async function confirmDraft(id){ try{ await confirmOne(id); const card=$('draft-'+id); if(card) card.remove(); loadHome(); loadSubject(curSubject); }catch(e){ alert(e.message); } }
 async function retryRecognize(id,btn){ await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/re-recognize?profile=${pid}`,{method:'POST'}); const card=$('draft-'+id); if(card){ const tmp=document.createElement('div'); tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); } updateConfirmBtn(); }); }
+// 第二步单题识别：卡片上“识别错题”，拿单题切片图再识别一次；只在已切出切片、
+// 还没确认的卡片上出现（draftCard 里按 original_sliced/确认状态控制显示），
+// 识别完卡片就地重渲染，家长在卡上核对/改完再点确认勾选。
+async function recognizeCard(id,btn){ await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/recognize?profile=${pid}`,{method:'POST'}); const card=$('draft-'+id); if(card){ const tmp=document.createElement('div'); tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); } updateConfirmBtn(); }); }
 // 失败卡上的重试识别：没有草稿 id 可走 re-recognize，直接拿暂存的原图 File
 // 再调一次上传。成功则把失败卡换成草稿卡；仍失败则只改卡上的原因，按钮还在。
 async function retryFailedUpload(idx,btn){ const rec=failedUploads[idx];
@@ -834,7 +839,7 @@ async function confirmSelected(){ const checked=[...document.querySelectorAll('.
   for(const id of checked){ try{ await confirmOne(id); ok++; const card=$('draft-'+id); if(card) card.remove(); }catch(e){ failed.push({id,msg:e.message}); } }
   const el=$('draft');
   if(el && failed.length) el.insertAdjacentHTML('beforeend', failed.map(f=>`<div class="card"><p class="warn">第 ${f.id} 题确认失败：${esc(f.msg)}，已保留草稿，可改好再确认。</p></div>`).join(''));
-  if(el && ok) el.insertAdjacentHTML('beforeend',`<div class="card"><p>已保存 ${ok} 道，家长审核通过，等 Muse 审核通过后进复习。${checked.length-ok?('另 '+(checked.length-ok)+' 道确认失败，已保留。'):''}未勾选的题仍留在草稿里，不进题库。</p></div>`);
+  if(el && ok) el.insertAdjacentHTML('beforeend',`<div class="card"><p>已保存 ${ok} 道，已正式收录进错题库；AI 分析补完步骤后进今日复习。${checked.length-ok?('另 '+(checked.length-ok)+' 道确认失败，已保留。'):''}未勾选的题仍留在草稿里，不进题库。</p></div>`);
   updateConfirmBtn(); loadHome(); loadSubject(curSubject); }
 async function loadVersion(){ try{ const r=await fetch('/api/health'); const h=await r.json();
   const t=`错题轻记 v${h.version} · 发布于 ${h.released_at}`;
