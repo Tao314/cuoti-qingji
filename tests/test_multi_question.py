@@ -68,8 +68,13 @@ def _recognize_fake(item=None):
 
 
 def _upload_with_fake(monkeypatch, fake):
-    # 一张图一道题：上传直接调单题识别建 1 张卡；fake  raising 时留 failed 卡。
+    # 上传先切题、切题调不通走直接识别兜底：这里把切题 mock 成失败，
+    # 走兜底调单题识别建 1 张卡；fake raising 时留 failed 卡。
     # _item/_fields 仍留给 re_recognize（第二步识别）用。
+    async def slice_fail(*a, **k):
+        raise llm_mod.LLMError("切题失败：模型没返回可用内容")
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", slice_fail)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fake)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
@@ -322,9 +327,9 @@ def test_weekly_new_count_excludes_empty():
 
 def test_frontend_single_question_upload_and_reviewq_markup():
     html = open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8").read()
-    # 上传提示：一张图一道题（按钮旁、空列表引导、上传进行中卡片三处统一）
-    assert "每次只传一道题，一张图一道题" in html
-    assert "一张图切出多道题" not in html
+    # 上传提示：先切题再逐题识别（按钮旁、空列表引导、上传进行中卡片三处统一）
+    assert "一张图可含多道题，AI 先切题再逐题识别" in html
+    assert "每次只传一道题" not in html
     assert "切出 ${items.length} 道题" not in html
     # 每道草稿卡都有“录入这道题”勾选，序号按道不按张图
     assert "录入这道题（第 ${idx+1} 道）" in html

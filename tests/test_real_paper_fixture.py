@@ -63,6 +63,11 @@ QUESTIONS = [
 SLICE_SIZES = [(191, 326), (86, 326), (81, 326), (115, 285), (81, 326)]
 
 
+async def _slice_fail(*a, **k):
+    """切题 mock 成失败：上传走单题直接识别兜底（不依赖无 Key 环境）。"""
+    raise llm_mod.LLMError("切题失败：模型没返回可用内容")
+
+
 def _clean(profile):
     with appmod.conn() as c:
         qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
@@ -89,6 +94,7 @@ def _upload(monkeypatch):
         raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     r = client.post("/api/questions/upload",
                     data={"profile": 1, "subject": "语文"},
                     files={"file": ("yuwen-unit1-test.jpg", _fixture_bytes(), "image/jpeg")})

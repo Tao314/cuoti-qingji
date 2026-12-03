@@ -51,6 +51,30 @@ def test_trash_ui_wires_real_backend_endpoints():
     assert SRC.count("loadTrash();") >= 2
 
 
+def test_trash_batch_select_and_purge():
+    # 批量选择：全选框 + 已选计数 + 批量彻底删除按钮，每道题一个勾选框
+    assert 'id="trash-batch-all"' in SRC
+    assert 'id="trash-batch-count"' in SRC
+    assert 'id="trash-batch-purge-btn"' in SRC
+    assert 'class="trash-batch-cb"' in SRC
+    assert "toggleTrashBatch(" in SRC and "toggleTrashBatchAll(" in SRC
+    assert "batchPurgeTrash(" in SRC and ">批量彻底删除</button>" in SRC
+    # 批量彻底删除先确认一次，确认后逐个调现有 purge 接口（不新增批量接口）
+    assert "confirm(`确定彻底删除选中的 ${ids.length} 道题吗？删后无法恢复。`)" in SRC
+    assert "api(`/api/admin/trash/${id}/purge`,{method:'POST'})" in SRC
+    assert "/api/admin/trash/batch" not in SRC
+    assert SRC.count("loadTrash();") >= 2
+
+
+def test_trash_clear_all():
+    # 清空回收站按钮 + 确认一次（说清数量、不可恢复），逐个调现有 purge 接口
+    assert 'id="trash-clear-btn"' in SRC
+    assert "clearTrash(" in SRC and ">清空回收站</button>" in SRC
+    assert "confirm(`确定清空回收站吗？当前共 ${n} 道题，全部彻底删除，不可恢复。`)" in SRC
+    assert "api(`/api/admin/trash/${q.id}/purge`,{method:'POST'})" in SRC
+    assert "purge-all" not in SRC and "/api/admin/trash/clear" not in SRC
+
+
 def test_frontend_smoke_passes():
     r = subprocess.run(["node", "tests/frontend_smoke.js", "static/index.html"],
                        cwd=os.path.dirname(os.path.dirname(__file__)),

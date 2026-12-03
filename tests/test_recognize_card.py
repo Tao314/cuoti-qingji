@@ -38,6 +38,11 @@ LOCAL_FIXTURE = Path(ROOT, "tests", "fixtures", "yuwen-unit1-local.jpg")
 OLD_FIXTURE = Path(ROOT, "tests", "fixtures", "yuwen-unit1-test.jpg")
 
 
+async def _slice_fail(*a, **k):
+    """切题 mock 成失败：上传走单题直接识别兜底（不依赖无 Key 环境）。"""
+    raise llm_mod.LLMError("切题失败：模型没返回可用内容")
+
+
 def _clean(profile):
     with appmod.conn() as c:
         qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
@@ -64,6 +69,7 @@ def _upload(monkeypatch, data, subject="语文", profile=1):
         raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fail)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     r = client.post("/api/questions/upload", data={"profile": profile, "subject": subject},
                     files={"file": ("t.jpg", data, "image/jpeg")})
     assert r.status_code == 200, r.text

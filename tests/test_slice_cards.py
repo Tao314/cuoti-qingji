@@ -1,8 +1,10 @@
-"""直接识别上传验收（2026-12-03 Tristan 定：不用切图了，直接识别）：
-- 一张图就是一道题：上传直接建 1 张卡、立刻调单题识别填文本；
-- 识别失败也留卡（recognition_status='failed'），卡上可重试识别或手动填；
-- 同一张图重复上传不重复建卡（回已有的卡，duplicates=1）；
-- 切题提示词在设置页可改（slice key 留着不用，走 ai_prompt_configs）；
+"""切题上传验收（2026-12-03 Tristan 定，恢复切图）：
+- 上传先 AI 切题（slice key，设置页家长改好的任务说明直接生效），一题一卡、
+  卡内直接预览切片；卡上“识别错题”再填文本，家长确认后正式录入；
+- 切不出来的区域不建空卡，整张图留 manual_crop_sources 给人工框选（/crop-new 出卡）；
+- 切题调用本身失败走单题直接识别兜底（整张图当一道题），识别失败也留卡；
+- 同一张图重复上传不重复建卡（duplicates=1，不回旧卡、不建新卡）；
+- 切题提示词在设置页可改（slice key 走 ai_prompt_configs，不动已保存的任务说明）；
 - 卡片里单题原图直接渲染（<img>，不是折叠块）；
 - 验收样本：tests/fixtures/yuwen-unit1-local.jpg（语文第一单元试卷局部，
   摆正的、清晰的，无孩子个人信息，可进推单）。
@@ -51,6 +53,27 @@ def _img_bytes():
     # 随机噪声 1000x1000：切片 sha 不撞共享测试库里的旧卡。
     Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     return b.getvalue()
+
+
+def _slice_fake(regions):
+    """切题 mock：返回指定区域列表（bbox 为 None 的区域算切不出来）。"""
+    async def fake(*a, **k):
+        return {"regions": [dict(r) for r in regions],
+                "recognition_warnings": [], "ai_raw_json": "{}",
+                "vision_model_used": "deepseek-flash"}
+    return fake
+
+
+def _slice_one(monkeypatch):
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions",
+                        _slice_fake([{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}]))
+
+
+def _slice_fail(monkeypatch, msg="切题失败：模型没返回可用内容"):
+    async def fake(*a, **k):
+        raise llm_mod.LLMError(msg)
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake)
 
 
 def _recognize_fake(**fields):
@@ -144,30 +167,92 @@ def test_slice_call_uses_slice_key(monkeypatch, tmp_path):
     assert "question_text" not in system
 
 
-# ---------- 一张图一道题：上传直接识别 ----------
-def test_upload_one_image_one_recognized_card(monkeypatch):
-    """一张图就是一道题：上传直接建 1 张卡、立刻单题识别填文本；
-    原图就是整张上传图（不是裁出来的切片），不建分析任务（确认时才建）。"""
+# ---------- 上传先切题，一题一卡，第二步识别再填文本 ----------
+def test_upload_slices_one_card_then_recognize_fills_text(monkeypatch):
+    """上传先切题：1 张切片卡、文本全空（第一步只切题不识别）、原图是裁出的
+    切片（-crop.jpg）；卡上“识别错题”再填文本、判对错，不建分析任务
+    （确认时才建）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
+    _slice_one(monkeypatch)
     d = _upload(monkeypatch, _img_bytes())
     assert d["sliced_count"] == 1 and d["sliced_failed"] == 0
     assert len(d["questions"]) == 1
     q = d["questions"][0]
-    assert q["original_image"].endswith(".jpg")
+    assert q["original_image"].endswith("-crop.jpg")
+    assert q["original_sliced"] == 1 and q["needs_manual_crop"] == 0
+    assert q["question_text"] == "" and q["student_answer"] == "" and q["correct_answer"] == ""
+    assert q["recognition_status"] == "draft"
+    assert d["manual_crop_sources"] == []
+    assert client.get(f"/api/analysis/tasks?question_id={q['id']}").json() == []
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
+    r = client.post(f"/api/questions/{q['id']}/recognize?profile=1")
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["question_text"] == "昆虫的复眼由许多小眼组成，（ ）作用。"
+    assert got["student_answer"] == "迟钝" and got["correct_answer"] == "灵敏"
+    assert got["is_wrong"] is True
+    assert got["original_image"] == q["original_image"]  # 识别只改文本，不动原图
+
+
+def test_upload_two_regions_two_cards(monkeypatch):
+    """一张图两道题：切题返回 2 个区域就建 2 张切片卡，文本都空。"""
+    _clean(1)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions",
+                        _slice_fake([{"bbox": [0, 0, 1000, 500], "bbox_status": "ok"},
+                                     {"bbox": [0, 500, 1000, 500], "bbox_status": "ok"}]))
+    d = _upload(monkeypatch, _img_bytes())
+    assert d["sliced_count"] == 2 and d["sliced_failed"] == 0
+    assert len(d["questions"]) == 2
+    assert all(q["original_image"].endswith("-crop.jpg") for q in d["questions"])
+    assert all(q["original_sliced"] == 1 and q["question_text"] == "" for q in d["questions"])
+    assert len({q["original_image"] for q in d["questions"]}) == 2
+    assert d["manual_crop_sources"] == []
+
+
+def test_slice_no_bbox_leaves_manual_crop_source(monkeypatch):
+    """切不出来（区域没 bbox）：不建空卡，整张图留 manual_crop_sources 给
+    人工框选；框选走 /crop-new 出卡，卡上文本空、第二步再识别。"""
+    _clean(1)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions",
+                        _slice_fake([{"bbox": None, "bbox_status": "failed"}]))
+    d = _upload(monkeypatch, _img_bytes())
+    assert d["questions"] == []
+    assert d["sliced_count"] == 0 and d["sliced_failed"] == 1
+    assert len(d["manual_crop_sources"]) == 1
+    src = d["manual_crop_sources"][0]
+    assert (appmod.UPLOAD_DIR / src).exists()
+    r = client.post("/api/questions/crop-new", json={
+        "profile": 1, "subject": "语文", "source_image": src,
+        "bbox": [0, 0, 1000, 1000]})
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["original_image"].endswith("-crop.jpg")
+    assert got["original_sliced"] == 1 and got["question_text"] == ""
+
+
+def test_slice_call_fails_direct_recognize_fallback(monkeypatch):
+    """切题调用本身失败（超时/限流/没 Key）：走单题直接识别兜底，整张图当
+    一道题建卡再识别，文本一次填好，不让用户卡死。"""
+    _clean(1)
+    _slice_fail(monkeypatch, "切题超时")
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
+    d = _upload(monkeypatch, _img_bytes())
+    assert len(d["questions"]) == 1
+    assert d["sliced_count"] == 1 and d["sliced_failed"] == 0
+    q = d["questions"][0]
+    assert q["original_image"].endswith(".jpg") and not q["original_image"].endswith("-crop.jpg")
     assert q["original_sliced"] == 1 and q["needs_manual_crop"] == 0
     assert q["question_text"] == "昆虫的复眼由许多小眼组成，（ ）作用。"
-    assert q["student_answer"] == "迟钝" and q["correct_answer"] == "灵敏"
-    assert q["is_wrong"] is True
-    assert q["recognition_status"] == "draft"
-    assert client.get(f"/api/analysis/tasks?question_id={q['id']}").json() == []
+    assert q["correct_answer"] == "灵敏"
+    assert d["manual_crop_sources"] == []
 
 
-def test_recognize_failed_keeps_failed_card(monkeypatch):
-    """识别失败也留卡：1 张 failed 卡（文本空、可重试识别或手动填），
-    不建空题行之外的东西，库里只多这一行。"""
+def test_slice_and_recognize_both_fail_keeps_failed_card(monkeypatch):
+    """切题失败 + 直接识别也失败：留 1 张 failed 卡（文本空、可重试识别或
+    手动填），不建空题行之外的东西，库里只多这一行。"""
     _clean(1)
     before = _count()
+    _slice_fail(monkeypatch, "切题失败")
     _recognize_fail(monkeypatch, "单题识别失败：模型没返回可用内容")
     d = _upload(monkeypatch, _img_bytes())
     assert len(d["questions"]) == 1
@@ -181,31 +266,80 @@ def test_recognize_failed_keeps_failed_card(monkeypatch):
     assert _count() == before + 1
 
 
-def test_reupload_same_image_no_duplicate_cards(monkeypatch):
-    """同一张图重复上传：不重复建卡，第二遍回已有的卡、duplicates=1，
-    也不 500，给一句“已经传过了”。"""
+def test_direct_from_source_fallback(monkeypatch):
+    """人工切题卡上的兜底：切不出来留下的整张图，点“直接识别整张图”走
+    /direct-from-source 建卡填文本；非法源图 400。"""
     _clean(1)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions",
+                        _slice_fake([{"bbox": None, "bbox_status": "failed"}]))
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
+    d = _upload(monkeypatch, _img_bytes())
+    src = d["manual_crop_sources"][0]
+    r = client.post("/api/questions/direct-from-source", json={
+        "profile": 1, "subject": "语文", "source_image": src})
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["original_sliced"] == 1 and got["needs_manual_crop"] == 0
+    assert got["question_text"] == "昆虫的复眼由许多小眼组成，（ ）作用。"
+    r = client.post("/api/questions/direct-from-source", json={
+        "profile": 1, "subject": "语文", "source_image": "2/xxx.jpg"})
+    assert r.status_code == 400
+
+
+def test_direct_recognize_row_fallback(monkeypatch):
+    """待人工切题的草稿卡上的兜底：暂存整张图直接当单题原图，
+    /direct-recognize 再识别填文本；已经切过的卡点不了。"""
+    _clean(1)
+    sub = appmod.UPLOAD_DIR / "1"
+    sub.mkdir(exist_ok=True)
+    (sub / "src.jpg").write_bytes(_img_bytes())
+    with appmod.conn() as c:
+        cur = c.execute(
+            """INSERT INTO questions (profile_id, subject, question_text,
+                 student_answer, correct_answer, original_image, original_sliced,
+                 needs_manual_crop, source_image, analysis_status,
+                 recognition_status, collection_status)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (1, "语文", "", "", "", "", 0, 1, "1/src.jpg", "pending",
+             "draft", "pending_collected"))
+        qid = cur.lastrowid
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
+    r = client.post(f"/api/questions/{qid}/direct-recognize?profile=1")
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["original_image"] == "1/src.jpg" and got["original_sliced"] == 1
+    assert got["needs_manual_crop"] == 0 and got["source_image"] == ""
+    assert got["question_text"] == "昆虫的复眼由许多小眼组成，（ ）作用。"
+    r = client.post(f"/api/questions/{qid}/direct-recognize?profile=1")
+    assert r.status_code == 400
+
+
+def test_reupload_same_image_no_duplicate_cards(monkeypatch):
+    """同一张图重复上传：切出的切片已在库里，不重复建卡，第二遍
+    duplicates=1、不回卡、不 500，给一句“已经传过了”。"""
+    _clean(1)
+    _slice_one(monkeypatch)
     data = _img_bytes()
     d1 = _upload(monkeypatch, data)
     assert len(d1["questions"]) == 1
     before = _count()
     d2 = _upload(monkeypatch, data)
-    assert len(d2["questions"]) == 1
-    assert d2["questions"][0]["id"] == d1["questions"][0]["id"]
+    assert d2["questions"] == []
     assert d2["duplicates"] == 1
     assert "已经传过了" in d2.get("message", "")
     assert _count() == before
 
 
 def test_reupload_failed_card_recognizes_again(monkeypatch):
-    """失败卡重传同一张图：失败草稿不挡去重，再认一次，认出来就建新卡
+    """失败卡重传同一张图：失败草稿不挡去重，切题成功就建新卡
     （旧的失败卡还在，可一键清理）。"""
     _clean(1)
+    _slice_fail(monkeypatch, "切题失败")
     _recognize_fail(monkeypatch, "单题识别失败：模型没返回可用内容")
     data = _img_bytes()
     d1 = _upload(monkeypatch, data)
     assert d1["questions"][0]["recognition_status"] == "failed"
+    _slice_one(monkeypatch)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
     d2 = _upload(monkeypatch, data)
     assert len(d2["questions"]) == 1
@@ -230,19 +364,39 @@ def test_slice_image_rendered_inline_in_card():
     assert "sliceImgHtml(q)" in html  # 草稿卡直接调它渲染
 
 
-# ---------- 本地验收样本：一张图一道题 ----------
+# ---------- 本地验收样本：先切题，一题一卡 ----------
 def test_local_fixture_one_image_one_card(monkeypatch):
     """Tristan 发的语文第一单元试卷局部（yuwen-unit1-local.jpg，摆正的、
-    清晰的）：一张图就是一道题，上传直接识别出 1 张卡，卡片里直接预览原图。"""
+    清晰的）：上传先切题出 1 张切片卡，卡片里直接预览切片；再点“识别错题”
+    填文本。"""
     assert LOCAL_FIXTURE.exists(), "验收样本缺失：tests/fixtures/yuwen-unit1-local.jpg"
     _clean(1)
+    _slice_one(monkeypatch)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
     data = LOCAL_FIXTURE.read_bytes()
     d = _upload(monkeypatch, data)
     assert d["sliced_count"] == 1 and d["sliced_failed"] == 0
     assert len(d["questions"]) == 1
     q = d["questions"][0]
-    assert q["original_image"].endswith(".jpg")
+    assert q["original_image"].endswith("-crop.jpg")
     assert q["original_sliced"] == 1
-    assert q["question_text"] == "昆虫的复眼由许多小眼组成，（ ）作用。"
+    assert q["question_text"] == ""
     assert (appmod.UPLOAD_DIR / q["original_image"]).exists()
+    r = client.post(f"/api/questions/{q['id']}/recognize?profile=1")
+    assert r.status_code == 200, r.text
+    assert r.json()["question_text"] == "昆虫的复眼由许多小眼组成，（ ）作用。"
+
+
+def test_frontend_manual_crop_markup():
+    """前端：人工切题入口在——框选函数、切题卡片、待人工切题标签、直接识别
+    兜底都在；上传提示写一张图可含多道题、先切题。"""
+    html = Path(ROOT, "static", "index.html").read_text(encoding="utf-8")
+    for frag in ("function cropHtml", "function cropSave", "function cropNewSave",
+                 "function manualCropCard",
+                 "function directFromSource", "function directRecognizeRow",
+                 "待人工切题", "切题卡片", "框选", "直接识别整张图",
+                 "切出这道题", "/api/questions/crop-new",
+                 "/api/questions/direct-from-source", "/direct-recognize",
+                 "一张图可含多道题，AI 先切题再逐题识别"):
+        assert frag in html, f"missing frontend fragment: {frag}"
+    assert "每次只传一道题，一张图一道题" not in html

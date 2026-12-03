@@ -29,6 +29,11 @@ client = TestClient(appmod.app)
 ensure_login(client)
 
 
+async def _slice_fail(*a, **k):
+    """切题 mock 成失败：上传走单题直接识别兜底（不依赖无 Key 环境）。"""
+    raise llm_mod.LLMError("切题失败：模型没返回可用内容")
+
+
 def _clean(profile):
     with appmod.conn() as c:
         qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
@@ -164,6 +169,7 @@ def test_upload_ignores_model_direction_keeps_image(monkeypatch):
         raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     # 左半红右半蓝 200x100：不转图，原图还是 200x100、左半红
     im = Image.new("RGB", (200, 100), "blue")
     im.paste(Image.new("RGB", (100, 100), "red"), (0, 0))
@@ -266,12 +272,11 @@ def test_frontend_single_image_only_when_sliced():
     分析失败/重试入口还在；切题/人工框选入口已去掉。"""
     html = (appmod.BASE / "static" / "index.html").read_text(encoding="utf-8")
     assert "if(!q.original_image||!q.original_sliced) return ''" in html
-    assert "q.original_image||q.source_image" not in html
     assert "function analysisHtml" in html and "function retryAnalysis" in html
     assert "重试分析" in html and "分析失败" in html
     assert "function answerHintHtml" in html and "初步答案不确定" in html
-    assert "function cropHtml" not in html
-    assert "待切原图" not in html and "切图区域不确定" not in html
+    assert "function cropHtml" in html
+    assert "待切原图" in html and "待人工切题" in html
 
 
 def test_re_recognize_legacy_whole_image_as_manual_crop(monkeypatch):
@@ -327,6 +332,7 @@ def test_upload_failed_recognize_has_empty_text_and_no_task_confirm_creates_task
         raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
@@ -359,6 +365,7 @@ def test_upload_recognize_failed_keeps_failed_card(monkeypatch):
         raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
@@ -389,6 +396,7 @@ def test_analysis_failure_visible_and_retryable(monkeypatch):
         raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fail)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
@@ -442,6 +450,7 @@ def test_empty_analysis_result_counts_as_failure(monkeypatch):
         raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fail)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _empty)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})

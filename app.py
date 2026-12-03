@@ -2167,8 +2167,58 @@ def _find_same_image_draft(c, profile, path):
     return None
 
 
+def _find_same_image_rows(c, profile, path):
+    """同一张图重复上传：按文件内容找已在库里、识别没失败的原图行（整页
+    录入一题多行，都要找回来；单题只有一行）。返回 [row dict, ...]，
+    没有返回 []。识别失败的草稿不算：重传同一张图要再认一次。"""
+    h = _file_sha256(path)
+    if not h:
+        return []
+    out = []
+    for r in c.execute("SELECT * FROM questions WHERE profile_id=? AND original_sliced=1 "
+                       "AND recognition_status<>'failed' AND deleted_at IS NULL"
+                       " ORDER BY id", (profile,)).fetchall():
+        if _file_sha256(UPLOAD_DIR / (r["original_image"] or "")) == h:
+            d = row2dict(r)
+            d["recognition_warnings"] = []
+            out.append(_with_analysis_block(d))
+    return out
+
+
+def _with_analysis_block(d):
+    """给返回行补 correctness 三态 + analysis 一块（确认页直接照这个显示/改）；
+    识别失败的行没有分析，correctness 记空（未知，不谎称没做）。"""
+    if d.get("recognition_status") == "failed":
+        d["correctness"] = ""
+        d["analysis"] = {"error_type": "", "error_type_secondary": "", "error_reason": "",
+                         "knowledge_points": [], "solution_steps": []}
+    else:
+        d["correctness"] = _correctness_of(d.get("student_answer") or "",
+                                           d.get("correct_answer") or "")
+        d["analysis"] = {"error_type": d.get("error_type") or "",
+                         "error_type_secondary": d.get("error_type_secondary") or "",
+                         "error_reason": d.get("error_reason") or "",
+                         "knowledge_points": d.get("knowledge_points") or [],
+                         "solution_steps": d.get("solution_steps") or []}
+    return d
+
+
+def _direct_entry_save_image(profile, raw):
+    """直接录入两条线共用的落盘：只支持图片；压缩只按 EXIF 转一次+限宽
+    1600（复用 _compress_image），不切图、不摆正、不做其他预处理。
+    返回 (sub, name, rel, orient_status)。"""
+    sub = UPLOAD_DIR / str(profile)
+    sub.mkdir(exist_ok=True)
+    name = f"{uuid.uuid4().hex}.jpg"
+    tmp = sub / f"tmp-{name}"
+    tmp.write_bytes(raw)
+    orient_status = "ok" if _compress_image(tmp, sub / name) else "unknown"
+    tmp.unlink(missing_ok=True)
+    return sub, name, f"{profile}/{name}", orient_status
+
+
 def _insert_single_draft(c, profile, subject, rel, orientation_status="ok"):
-    """单题直传建卡（2026-12-03 去切题后）：一张图就是一道题，整张图直接当
+    """单题直传建卡（直接识别兜底用）：一张图就是一道题，整张图直接当
     单题原图存 original_image（original_sliced=1、不待人工切题），文本留空
     等单题识别立刻填。返回新行 dict。"""
     cur = c.execute(
@@ -2189,11 +2239,25 @@ def _insert_single_draft(c, profile, subject, rel, orientation_status="ok"):
     return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
 
 
+def _correctness_of(sa, ca):
+    """判题三态：没写答案=没做（not_done，不算做错）；答案一致=答对
+    （correct）；不一致=答错（wrong）。正确答案空着时有答案也只算答错
+    的初判（is_wrong 由调用方按原逻辑定），这里只看答案是否写了/是否一致。"""
+    if not (sa or "").strip():
+        return "not_done"
+    if (ca or "").strip() and (sa or "").strip() == (ca or "").strip():
+        return "correct"
+    return "wrong"
+
+
 def _apply_recognize_result(c, q, res, ai_raw, prof):
-    """单题识别结果写回（/recognize 和上传直传共用）：题干（只认印的字）、
-    孩子答案、正确答案、判对错（有正确答案时按答案重算；没写答案=没做，
-    不算做错）、错因（固定 7 类 + 待判断）、知识点（只留能匹配上标准库的
-    名字，1 主最多 2 辅）。只改文本，不动原图文件。返回更新后的行 dict。"""
+    """单题识别结果写回（/recognize、上传直传、直接录入两条线共用）：
+    题干（只认印的字）、孩子答案、正确答案、判对错（有正确答案时按答案
+    重算；没写答案=没做，不算做错）、错因分析（主错因固定 7 类 + 待判断、
+    次错因 7 类真错因且不能和主错因相同、错因文字）、知识点（只留能匹配
+    上标准库的名字，1 主最多 2 辅）、正确解题步骤（最多 3 步）。只改文本，
+    不动原图文件。返回更新后的行 dict（含 correctness 三态、analysis
+    一块：主/次错因、错因文字、知识点、步骤，确认页直接照这个显示/改）。"""
     sa = str(res.get("student_answer") or "")
     ca = str(res.get("correct_answer") or "")
     qtext = _scrub_handwriting_leak(str(res.get("question_text") or ""), sa)
@@ -2209,6 +2273,11 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
     et = str(res.get("error_type") or "待判断")
     if et not in ERROR_TYPES:
         et = "待判断"
+    et2 = str(res.get("error_type_secondary") or "").strip()
+    if et2 not in ERROR_TYPES_REAL or et2 == et:
+        et2 = ""
+    steps = [str(s).strip() for s in (res.get("solution_steps") or [])
+             if str(s).strip()][:3]
     err_reason = str(res.get("error_reason") or "").strip()
     kp_names = []
     for name in (res.get("knowledge_points") or []):
@@ -2223,21 +2292,29 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
     ans_status = res.get("answer_status") \
         if res.get("answer_status") in ("confident", "uncertain", "not_applicable") \
         else "uncertain"
+    if not sa.strip():
+        ans_status = "not_applicable"  # 没写答案=没做，答案状态不谎称确定
     needs_review = 0 if (qtext.strip() and ca.strip()) else 1
     qid = q["id"]
     c.execute(
         """UPDATE questions SET question_text=?, student_answer=?, correct_answer=?,
-             options=?, error_reason=?, error_type=?, knowledge_points=?,
+             options=?, error_reason=?, error_type=?, error_type_secondary=?,
+             knowledge_points=?, solution_steps=?,
              ai_error_type=?, ai_knowledge_points=?, is_wrong=?,
              recognition_status='draft', needs_review=?, ai_raw_json=?,
              answer_status=?, updated_at=datetime('now','localtime') WHERE id=?""",
         (qtext, sa, ca, json.dumps(opts, ensure_ascii=False),
-         err_reason, et, json.dumps(kp_names, ensure_ascii=False),
+         err_reason, et, et2, json.dumps(kp_names, ensure_ascii=False),
+         json.dumps(steps, ensure_ascii=False),
          et, json.dumps(kp_names, ensure_ascii=False), is_wrong,
          needs_review, ai_raw, ans_status, qid))
     _sync_question_kps(c, qid)
     d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
     d["recognition_warnings"] = []
+    d["correctness"] = _correctness_of(sa, ca)
+    d["analysis"] = {"error_type": et, "error_type_secondary": et2,
+                     "error_reason": err_reason, "knowledge_points": kp_names,
+                     "solution_steps": steps}
     return d
 
 
@@ -2280,10 +2357,13 @@ async def _recognize_single_upload(path_str, qid, prof, cfg):
 @app.post("/api/questions/upload")
 async def upload_question(profile: int = Form(...), subject: str = Form("数学"),
                           file: UploadFile = File(...)):
-    """拍照 / PDF / Word 上传：不用切图了（2026-12-03 Tristan 定），一张图就是一道题。
-    图片：落盘压缩后直接建一张草稿卡（整张图就是单题原图），立刻调单题识别
-    （recognize key）填题干/答案/正确答案/错因/知识点；识别失败也留卡
-    （recognition_status='failed'），卡上可重试识别或手动填。
+    """拍照 / PDF / Word 上传：两步录入（2026-12-03 Tristan 定，恢复切图）。
+    图片：落盘压缩后先 AI 切题（slice key，设置页家长改好的任务说明直接
+    生效）→一题一卡、卡内直接预览切片→卡上“识别错题”再填文本，家长确认
+    后正式录入。切不出来的区域不建空卡，整张图留在 manual_crop_sources
+    里给人工框选（框选走 /crop-new 出卡）；切题调用本身失败（超时/限流/
+    没 Key）走单题直接识别兜底：整张图当一道题建卡再识别，识别失败也留卡，
+    不让用户卡死。
     PDF：每页渲染成一张图，按页直接识别，一页一道题（最多 10 页）。
     Word：按题号切文本直接成草稿（本来就不走切题），卡上走文本识别。
     上传前用户自己把图转正，这里不自动摆正。"""
@@ -2348,6 +2428,8 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     drafts = []
     warnings = []
     failed_count = 0
+    manual_crop_sources = []
+    dup_total = 0
     if kind == "pdf":
         if pymupdf is None:
             raise HTTPException(502, "服务器没装 PyMuPDF，PDF 上传暂不可用")
@@ -2375,7 +2457,8 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
                 failed_count += 1
                 warnings.append(f"第 {i+1} 页：{w}")
     else:
-        # 图片：落盘→压缩（只按 EXIF 转一次）→直接建一张单题草稿卡→立刻单题识别。
+        # 图片：落盘→压缩（只按 EXIF 转一次）→AI 切题一题一卡；切题调用本身
+        # 失败走单题直接识别兜底（整张图当一道题），切出 0 道留整张图人工框选。
         name = f"{uuid.uuid4().hex}.jpg"
         tmp = sub / f"tmp-{name}"
         tmp.write_bytes(raw)
@@ -2395,23 +2478,167 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
                     "recognition_status": dup["recognition_status"],
                     "recognition_warnings": [],
                     "message": "这张图已经传过了，不重复建卡"}
-        with conn() as c:
-            q = _insert_single_draft(c, profile, subject, rel, orient_status)
-        d, w = await _recognize_single_upload(str(sub / name), q["id"], prof, cfg)
-        drafts.append(d)
-        if w:
-            failed_count += 1
-            warnings.append(w)
+        try:
+            slice_res = await llm_mod.vision_slice_regions(str(sub / name), config=cfg)
+        except Exception:
+            slice_res = None
+        if slice_res is None:
+            # 兜底：切题调不通（超时/限流/没 Key），整张图当一道题直接识别。
+            with conn() as c:
+                q = _insert_single_draft(c, profile, subject, rel, orient_status)
+            d, w = await _recognize_single_upload(str(sub / name), q["id"], prof, cfg)
+            drafts.append(d)
+            if w:
+                failed_count += 1
+                warnings.append(w)
+        else:
+            regions = slice_res.get("regions") or []
+            entries, no_bbox = _slice_regions_to_entries(
+                regions, rel, slice_res.get("ai_raw_json") or "", str(sub / name))
+            keep = [rel] if (no_bbox or not entries) else []
+            with conn() as c:
+                ds, stats = _save_draft_rows(
+                    c, profile, subject, allowed, entries, "draft",
+                    slice_res.get("recognition_warnings") or [],
+                    orientation_status=orient_status, keep_sources=keep)
+            drafts.extend(ds)
+            dup_total = stats["duplicates"]
+            failed_count += no_bbox + stats["failed"]
+            warnings.extend(slice_res.get("recognition_warnings") or [])
+            manual_crop_sources = list(stats.get("failed_sources") or [])
+            if no_bbox and rel not in manual_crop_sources:
+                manual_crop_sources.append(rel)
+            if not ds and not dup_total and not manual_crop_sources:
+                # 一道也没切出来（regions 为空）：留整张图给人工框选。
+                manual_crop_sources = [rel]
     # 顶层保留第一道题的字段（旧调用方直接读 id/recognition_status 不变），
-    # 再加 questions 数组；sliced_count 现在是建卡数（不再是切题数），
-    # manual_crop_sources 恒为空（不再走切题/人工框选，前端也不再渲染）。
+    # 再加 questions 数组；sliced_count 是切出的卡片数（兜底直认时是建卡数），
+    # manual_crop_sources 是切不出来留给人工框选的整张图（框选走 /crop-new）。
+    message = warnings[0] if warnings else ""
+    if not drafts and dup_total:
+        message = "这张图已经传过了，不重复建卡"
     return {"questions": drafts, **(drafts[0] if drafts else {}),
             "sliced_count": len(drafts), "sliced_failed": failed_count,
-            "duplicates": 0, "manual_crop_sources": [],
+            "duplicates": dup_total, "manual_crop_sources": manual_crop_sources,
             "recognition_status": drafts[0]["recognition_status"] if drafts else "failed",
             "recognition_warnings": warnings,
-            "message": warnings[0] if warnings else ""}
+            "message": message}
 
+
+
+@app.post("/api/questions/direct-entry")
+async def direct_entry_question(profile: int = Form(...), subject: str = Form("数学"),
+                                file: UploadFile = File(...), _user=Depends(current_user)):
+    """直接录入（单题，2026-12-03 Tristan 定）：上传一张单题图片，AI 直接读图
+    （recognize key，_recognize_single_upload → vision_recognize_card →
+    _apply_recognize_result），一次返回/入库：题目文本（题干+选项）、孩子答案、
+    判对错（对/错/没做）、正确答案、错因分析（主+次错因、错因文字）、知识点
+    （1 主最多 2 辅）、正确解题步骤（最多 3 步）。
+    不切图、不预处理图片、不人工框选；一张图就是一道题。
+    录入后进待确认（recognition_status='draft'、collection_status=
+    'pending_collected'），不直接进错题库；家长确认（/confirm，可改错因/
+    知识点/步骤）后才正式入库进复习。识别失败也返回 200 +
+    recognition_status='failed' 留卡（卡上可点“识别错题”重试或手动填），
+    不建空题。不建分析任务：分析已随识别同步入库，确认时才建任务、Worker
+    只补空字段。"""
+    with conn() as c:
+        prof = get_profile(c, profile)
+    if subject not in profile_subjects(prof):
+        raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(profile_subjects(prof))}")
+    filename = (file.filename or "").lower()
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
+        raise HTTPException(400, "直接录入只支持 JPG/PNG/WebP 图片")
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 5MB")
+    sub, name, rel, orient_status = _direct_entry_save_image(profile, raw)
+    with conn() as c:
+        dup = _find_same_image_draft(c, profile, sub / name)
+    if dup is not None:
+        (sub / name).unlink(missing_ok=True)
+        dup = _with_analysis_block(dup)
+        return {"questions": [dup], **dup, "duplicates": 1,
+                "recognition_status": dup["recognition_status"],
+                "recognition_warnings": [], "message": "这张图已经传过了，不重复建卡"}
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        q = _insert_single_draft(c, profile, subject, rel, orient_status)
+    d, w = await _recognize_single_upload(str(sub / name), q["id"], prof, cfg)
+    d = _with_analysis_block(d)
+    return {"questions": [d], **d, "duplicates": 0,
+            "recognition_status": d["recognition_status"],
+            "recognition_warnings": [w] if w else [],
+            "message": w or ""}
+
+
+@app.post("/api/questions/paper-entry")
+async def paper_entry_question(profile: int = Form(...), subject: str = Form("数学"),
+                               file: UploadFile = File(...), _user=Depends(current_user)):
+    """试卷录入（整页，2026-12-03 Tristan 定，第二个接口）：上传一张整页试卷图，
+    AI 直接读整页（paper key，vision_recognize_paper），一次认出里面所有题目，
+    识别出几道就录几道，每道一次给全：题目文本、孩子答案、判对错、正确答案、
+    错因分析、知识点、正确步骤。不切图、不预处理图片、不人工框选；整页图直接
+    当每道题的原图存 original_image（original_sliced=1 表示已有可用原图、
+    无需人工切题，卡片里显示整页图供核对）。
+    每道进待确认（recognition_status='draft'、collection_status=
+    'pending_collected'），家长逐道确认后才正式入库。整页识别失败也返回 200：
+    只留一张 failed 卡（整页图在，卡上可点“识别错题”重试或手动填），不建空题；
+    重传同一张图会再认一次（失败卡不算重复）。不建分析任务：分析已随识别
+    同步入库，确认时才建任务、Worker 只补空字段。"""
+    with conn() as c:
+        prof = get_profile(c, profile)
+    if subject not in profile_subjects(prof):
+        raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(profile_subjects(prof))}")
+    filename = (file.filename or "").lower()
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
+        raise HTTPException(400, "试卷录入只支持 JPG/PNG/WebP 图片")
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 5MB")
+    sub, name, rel, orient_status = _direct_entry_save_image(profile, raw)
+    with conn() as c:
+        dups = _find_same_image_rows(c, profile, sub / name)
+    if dups:
+        (sub / name).unlink(missing_ok=True)
+        return {"questions": dups, **dups[0], "recognized_count": len(dups),
+                "sliced_count": 0, "duplicates": len(dups), "manual_crop_sources": [],
+                "recognition_status": dups[0]["recognition_status"],
+                "recognition_warnings": [], "message": "这张试卷已经传过了，不重复建卡"}
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        cands = [n for _, n in _kp_candidates(c, subject, prof["grade"])]
+    try:
+        res = await llm_mod.vision_recognize_paper(
+            str(sub / name), subject=subject, grade=prof["grade"],
+            config=cfg, candidate_kps=cands)
+        ai_raw = res.pop("ai_raw_json", "")
+        warnings = res.get("recognition_warnings") or []
+    except Exception as e:
+        msg = str(e)
+        if "超时" in msg:
+            warning = "整页识别超时，请点“重试识别”，不要重新拍（55 秒内没认完）"
+        elif "限流 429" in msg:
+            warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
+        else:
+            warning = f"整页识别失败：{msg}，请手动填写"
+        with conn() as c:
+            q = _insert_single_draft(c, profile, subject, rel, orient_status)
+            d = _mark_draft_failed(c, q["id"], warning)
+        d = _with_analysis_block(d)
+        return {"questions": [d], **d, "recognized_count": 0, "sliced_count": 0,
+                "duplicates": 0, "manual_crop_sources": [],
+                "recognition_status": "failed",
+                "recognition_warnings": [warning], "message": warning}
+    rows = []
+    with conn() as c:
+        for item in res["questions"]:
+            q = _insert_single_draft(c, profile, subject, rel, orient_status)
+            rows.append(_apply_recognize_result(c, q, item, ai_raw, prof))
+    return {"questions": rows, **rows[0], "recognized_count": len(rows),
+            "sliced_count": 0, "duplicates": 0, "manual_crop_sources": [],
+            "recognition_status": "draft",
+            "recognition_warnings": warnings,
+            "message": warnings[0] if warnings else ""}
 
 
 class ManualBody(BaseModel):
@@ -2788,6 +3015,57 @@ def crop_new_card(body: CropNewBody, _user=Depends(current_user)):
         c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
                   (qid, crop_rel))
         return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+class DirectFromSourceBody(BaseModel):
+    profile: int
+    subject: str = "数学"
+    source_image: str  # 切不出来留下的整张图相对路径，如 "1/xxx.jpg"
+
+
+@app.post("/api/questions/direct-from-source")
+async def direct_from_source(body: DirectFromSourceBody, _user=Depends(current_user)):
+    """直接识别兜底（人工切题卡上）：切不出来时整张图当一道题，直接调单题
+    识别建卡；识别失败也留卡（recognition_status='failed'），卡上可重试
+    识别或手动填，不让用户卡死。"""
+    with conn() as c:
+        prof = get_profile(c, body.profile)
+    if body.subject not in profile_subjects(prof):
+        raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
+    rel = (body.source_image or "").strip()
+    if not rel.startswith(f"{body.profile}/") or ".." in rel:
+        raise HTTPException(400, "待切原图路径不合法")
+    path = UPLOAD_DIR / rel
+    if not path.exists():
+        raise HTTPException(400, "待切原图找不到了，请重新上传")
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        q = _insert_single_draft(c, body.profile, body.subject, rel, "ok")
+    d, _w = await _recognize_single_upload(str(path), q["id"], prof, cfg)
+    return d
+
+
+@app.post("/api/questions/{qid}/direct-recognize")
+async def direct_recognize_card(qid: int, profile: int = Query(...),
+                                _user=Depends(current_user)):
+    """直接识别兜底（待人工切题的草稿卡上）：暂存整张图直接当这道题的单题
+    原图，再调单题识别填文本；识别失败也留卡，不拿空字段覆盖原题。"""
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        prof = get_profile(c, profile)
+    if not q["needs_manual_crop"] or not q["source_image"]:
+        raise HTTPException(400, "这道题已经切过，不用直接识别")
+    path = UPLOAD_DIR / q["source_image"]
+    if not path.exists():
+        raise HTTPException(400, "待切原图找不到了，请重新上传")
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        c.execute("""UPDATE questions SET original_image=?, original_sliced=1,
+                     needs_manual_crop=0, source_image='',
+                     updated_at=datetime('now','localtime') WHERE id=?""",
+                  (q["source_image"], qid))
+    d, _w = await _recognize_single_upload(str(path), qid, prof, cfg)
+    return d
 
 
 class RotateBody(BaseModel):

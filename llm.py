@@ -133,13 +133,38 @@ SLICE_SYSTEM_PROMPT = SLICE_TASK_PROMPT + "\n" + SLICE_FORMAT_PROMPT
 RECOGNIZE_TASK_PROMPT = """识别这张单题切片图里的这一道题，只认这一道题。
 题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
 给出简洁正确答案（不写步骤），不确定留空、不编造；对照正确答案判对错：孩子答案和正确答案一致是答对，不一致是答错，没写答案是没做（不算做错）。
-错因只从固定 7 类里选，推不出来选待判断，不猜；知识点只从给出的候选里选，1 个主知识点、最多 2 个辅助，选不到留空，不要编新词。"""
+错因只从固定 7 类里选，推不出来选待判断，不猜；知识点只从给出的候选里选，1 个主知识点、最多 2 个辅助，选不到留空，不要编新词。
+还要给出这道题的错因分析：主错因就是上面的错因；次错因是固定 7 类里和主错因不同的另一类，推不出来留空、不猜；正确解题步骤最多 3 步，每步一句话，只按题目和正确答案推导，推不出来留空、不编造。"""
 
 RECOGNIZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
-只输出合法 JSON，不输出其他内容：{"question_text": "...", "student_answer": "...", "correct_answer": "...", "is_wrong": true/false, "options": [...], "error_type": "...", "error_reason": "...", "knowledge_points": [...], "answer_status": "confident / uncertain / not_applicable"}。
-error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计算错误/表达错误/粗心失误/待判断；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，无就 []。"""
+只输出合法 JSON，不输出其他内容：{"question_text": "...", "student_answer": "...", "correct_answer": "...", "is_wrong": true/false, "options": [...], "error_type": "...", "error_type_secondary": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...], "answer_status": "confident / uncertain / not_applicable"}。
+error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计算错误/表达错误/粗心失误/待判断；error_type_secondary 只能是上面 7 类真错因之一、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，每步一句话，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，无就 []。"""
 
 RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
+
+# 整页识别提示词（2026-12-03 Tristan 定，第二个录入接口：上传整张试卷图，
+# AI 直接读整页、一次认出里面所有题目，不切图）：每道题一次给全——题干/
+# 选项只认印的字、孩子答案原样录、简洁正确答案、判对错、错因分析（主+次）、
+# 知识点（1 主最多 2 辅）、正确步骤（最多 3 步）。第一段任务说明家长可在
+# 设置页改；第二段输出格式固定只读。prompt_key="paper"，和单题识别
+# （recognize）/切题（slice）/整图识别（vision）各用各的 key，不混用。
+PAPER_TASK_PROMPT = """识别这张整页试卷图里的所有题目，一道都不要漏，也不要把一道题拆成两道、不要把两道题并成一道。
+每道题：题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
+给出简洁正确答案（不写步骤），不确定留空、不编造；对照正确答案判对错：孩子答案和正确答案一致是答对，不一致是答错，没写答案是没做（不算做错）。
+错因分析：主错因只从固定 7 类里选，推不出来选待判断，不猜；次错因是固定 7 类里和主错因不同的另一类，推不出来留空、不猜；错因只说孩子答案错在哪一步，推不出来写空。
+知识点只从给出的候选里选，1 个主知识点、最多 2 个辅助，选不到留空，不要编新词。
+正确解题步骤最多 3 步，每步一句话，只按题目和正确答案推导，推不出来留空、不编造。"""
+
+PAPER_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
+只输出合法 JSON，不输出其他内容：{"questions": [...]}。
+每道题字段：question_text、student_answer、correct_answer、is_wrong、options、error_type、error_type_secondary、error_reason、knowledge_points、solution_steps、answer_status。
+error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计算错误/表达错误/粗心失误/待判断；error_type_secondary 只能是上面 7 类真错因之一、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，无就 []；answer_status：confident / uncertain / not_applicable。"""
+
+PAPER_SYSTEM_PROMPT = PAPER_TASK_PROMPT + "\n" + PAPER_FORMAT_PROMPT
+
+# 整页识别输出上限（token）：一页多道题、每道带错因分析+步骤，输出比单题
+# 长得多，3000 不够；6000 够 10 道题用，总预算仍是上传那套 55 秒。
+PAPER_MAX_TOKENS = 6000
 
 QA_TASK_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。"""
 
@@ -733,13 +758,17 @@ async def vision_slice_regions(image_path, provider=None, config=None, task_inst
 # 固定错因 8 个值（7 类 + 待判断）：单题识别只许回这些，别的都归待判断。
 RECOGNIZE_ERROR_TYPES = ("概念不清", "知识遗忘", "方法错误", "审题错误",
                          "计算错误", "表达错误", "粗心失误", "待判断")
+# 次错因只许是 7 类真错因（不含待判断），且不能和主错因相同。
+RECOGNIZE_ERROR_TYPES_SECONDARY = RECOGNIZE_ERROR_TYPES[:-1]
 
 
 def _normalize_recognize_item(data):
     """单题识别返回规范化：接受裸对象或 {"questions": [一道]}；
     题干和孩子答案双空返回 None（调用方按识别失败处理，不拿空字段覆盖原题）。
-    错因不在固定 8 值里一律归待判断（不猜）；知识点最多 3 个（1 主最多 2 辅）；
-    is_wrong 没给默认 true（有正确答案可再按答案重算，见 app.py）。"""
+    错因不在固定 8 值里一律归待判断（不猜）；次错因不在 7 类真错因里、
+    或和主错因相同的一律留空；解题步骤最多 3 步；知识点最多 3 个（1 主最多 2 辅）；
+    is_wrong 没给默认 true（有正确答案可再按答案重算，见 app.py）。
+    没写答案（student_answer 为空）时 answer_status 一律记 not_applicable。"""
     if isinstance(data, dict) and isinstance(data.get("questions"), list):
         items = [x for x in data["questions"] if isinstance(x, dict)]
         data = items[0] if items else {}
@@ -772,12 +801,21 @@ def _normalize_recognize_item(data):
     et = _s("error_type")
     if et not in RECOGNIZE_ERROR_TYPES:
         et = "待判断"
+    et2 = _s("error_type_secondary")
+    if et2 not in RECOGNIZE_ERROR_TYPES_SECONDARY or et2 == et:
+        et2 = ""
+    steps = data.get("solution_steps")
+    steps = [str(s).strip() for s in steps if str(s).strip()][:3] \
+        if isinstance(steps, list) else []
     ca = _s("correct_answer")
+    ans_status = "not_applicable" if not sa else _parse_answer_status(data.get("answer_status"), ca)
     return {
         "question_text": qtext, "student_answer": sa, "correct_answer": ca,
         "is_wrong": is_wrong, "options": options, "error_type": et,
+        "error_type_secondary": et2,
         "error_reason": _s("error_reason"), "knowledge_points": kps,
-        "answer_status": _parse_answer_status(data.get("answer_status"), ca),
+        "solution_steps": steps,
+        "answer_status": ans_status,
     }
 
 
@@ -841,6 +879,86 @@ async def vision_recognize_card(image_path, subject="", grade="", config=None,
     item["ai_raw_json"] = raw
     item["vision_model_used"] = model_used
     return item
+
+
+async def vision_recognize_paper(image_path, subject="", grade="", config=None,
+                                 task_instruction=None, candidate_kps=None):
+    """第二个录入接口：整页识别。拿一张整页试卷图再让视觉模型处理一次，
+    一次认出里面所有题目，不切图、不框区域：每道题一次给全——题干/选项
+    只认印的字、孩子答案原样录、简洁正确答案、判对错、错因分析（主+次，
+    固定 7 类 + 待判断，不猜）、知识点（只从候选里选，1 主最多 2 辅）、
+    正确步骤（最多 3 步）。
+    走 prompt_key="paper"（build_system_prompt("paper")），不走单题识别
+    （recognize）/切题（slice）/整图识别（vision）的 key；候选知识点名
+    只进 user 消息，不动 system 提示词。逐题规范化复用
+    _normalize_recognize_item（和单题同一套校验）；题干答案双空的题丢掉，
+    识别出几道就返回几道，最多 MAX_QUESTIONS_PER_IMAGE 道。
+    返回 {"questions": [...], "recognition_warnings": [...], "ai_raw_json": raw,
+    "vision_model_used": model}。一道可用题都没有、JSON 解析失败、超时/
+    限流都抛 LLMError，调用方按识别失败处理（只留一张失败卡，不建空题）。
+    预算走上传那套：55 秒、最多 2 个模型、429 只重试 1 次等 5 秒；输出
+    上限 PAPER_MAX_TOKENS=6000（一页多道题、每道带分析，3000 不够）。"""
+    provider = ((config or {}).get("provider") or PROVIDER).lower()
+    if config:
+        base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
+    else:
+        base_url, api_key, vision_model, _ = _provider_cfg(provider)
+    with open(image_path, "rb") as f:
+        data = f.read()
+    b64 = base64.b64encode(data).decode()
+    mime = _image_mime(data)
+    user_text = "识别这张整页试卷图里的所有题目。"
+    if subject:
+        user_text += f"科目：{subject}。"
+    if grade:
+        user_text += f"年级：{grade}。"
+    if candidate_kps:
+        names = [str(x).strip() for x in candidate_kps if str(x).strip()]
+        if names:
+            user_text += ("\n候选知识点（只从下面选 1 个主知识点、最多 2 个辅助；"
+                          "选不到就留空，不要编新词）：" + "、".join(names))
+    system_prompt = build_system_prompt("paper", task_instruction)
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": [
+            {"type": "text", "text": user_text},
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+        ]},
+    ]
+    cfg = config or {"provider": provider, "base_url": base_url, "api_key": api_key,
+                     "vision_model": vision_model}
+    started = time.monotonic()
+    try:
+        raw, model_used = await _vision_with_fallback(
+            messages, cfg, UPLOAD_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
+            rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
+            rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
+            rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
+            max_tokens=PAPER_MAX_TOKENS)
+    except Exception:
+        _log_prompt_call("paper", cfg.get("vision_model", ""), False)
+        raise
+    _log_prompt_call("paper", model_used, True)
+    logger.info("整页识别耗时 %.1fs（模型 %s）", time.monotonic() - started, model_used)
+    data = _parse_json(raw)
+    top_warnings = data.get("recognition_warnings")
+    top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
+    raw_items = data.get("questions")
+    if isinstance(raw_items, list):
+        total = len(raw_items)
+    elif data.get("question_text"):
+        raw_items, total = [data], 1
+    else:
+        raw_items, total = [], 0
+    items = [it for it in (_normalize_recognize_item(x) for x in raw_items) if it]
+    if total > MAX_QUESTIONS_PER_IMAGE:
+        top_warnings = top_warnings + [
+            f"图上共认出 {total} 道题，只取前 {MAX_QUESTIONS_PER_IMAGE} 道"]
+    items = items[:MAX_QUESTIONS_PER_IMAGE]
+    if not items:
+        raise LLMError("整页识别没有返回可用内容（没有识别出题目）")
+    return {"questions": items, "recognition_warnings": top_warnings,
+            "ai_raw_json": raw, "vision_model_used": model_used}
 
 
 STEP_TASK_PROMPT = """你是一名中小学作业辅导助手，只给一道已经识别出的错题补解题步骤。
@@ -976,6 +1094,7 @@ PROMPT_STAGES = {
     "vision": "识别",
     "slice": "切题",
     "recognize": "单题识别",
+    "paper": "整页识别",
     "analyze": "分析",
     "variant": "变式（出题）",
     "variant_verify": "变式核验",
@@ -987,6 +1106,7 @@ TASK_PROMPTS = {
     "vision": VISION_TASK_PROMPT,
     "slice": SLICE_TASK_PROMPT,
     "recognize": RECOGNIZE_TASK_PROMPT,
+    "paper": PAPER_TASK_PROMPT,
     "analyze": ANALYZE_TASK_PROMPT,
     "variant": VARIANT_TASK_PROMPT,
     "variant_verify": VARIANT_VERIFY_TASK_PROMPT,
@@ -999,6 +1119,7 @@ OUTPUT_FORMATS = {
     "vision": VISION_FORMAT_PROMPT,
     "slice": SLICE_FORMAT_PROMPT,
     "recognize": RECOGNIZE_FORMAT_PROMPT,
+    "paper": PAPER_FORMAT_PROMPT,
     "analyze": ANALYZE_FORMAT_PROMPT,
     "variant": VARIANT_FORMAT_PROMPT,
     "variant_verify": VARIANT_VERIFY_FORMAT_PROMPT,

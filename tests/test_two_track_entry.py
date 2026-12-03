@@ -109,6 +109,7 @@ async def _recognize_first_q(*a, **k):
 def _upload_recognized(monkeypatch, subject="数学", data=None):
     """上传直接识别：1 张卡，文本已填。"""
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_first_q)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": subject},
                     files={"file": ("t.jpg", data or _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
@@ -117,6 +118,11 @@ def _upload_recognized(monkeypatch, subject="数学", data=None):
 
 async def _recognize_fail(*a, **k):
     raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
+
+
+async def _slice_fail(*a, **k):
+    """切题 mock 成失败：上传走单题直接识别兜底（不依赖无 Key 环境）。"""
+    raise llm_mod.LLMError("切题失败：模型没返回可用内容")
 
 
 async def _vision_two_bbox(path, *a, **k):
@@ -184,6 +190,7 @@ def test_upload_recognize_failed_keeps_card_and_manual_crop_rows_block_gates(mon
     家长确认和 Muse 兼容接口都拦，非法框选也切不了。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fail)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     before = client.get("/api/questions?profile=1").json()
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
@@ -216,6 +223,7 @@ def test_manual_crop_then_parent_confirm_admits(monkeypatch):
     家长确认即收录进复习；源图是上传失败卡的单题原图，框选可反复用，不删。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fail)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
@@ -430,6 +438,7 @@ def test_pdf_pages_recognized_per_page(monkeypatch):
     """PDF 每页是独立的图：每页直接识别成一道题，页图就是原图、留着不删。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_first_q)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fail)
     before = _upload_files(1)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.pdf", _pdf_bytes(2), "application/pdf")})
@@ -520,10 +529,10 @@ def test_frontend_two_track_markup():
                  "单题原图", "图加载失败",
                  "d-opt-", "d-wrong-", "e-opt", "e-wrong"):
         assert frag in html, f"missing frontend fragment: {frag}"
-    # 切题/人工框选入口已去掉：前端不再留框选函数、待切标签、切题卡片文案
-    for gone in ("function cropHtml", "function cropSave", "function cropNewSave",
-                 "待人工切题", "切题卡片", "框选", "待切原图", "切图区域不确定"):
-        assert gone not in html, f"stale slice/crop fragment still in frontend: {gone}"
+    # 切题/人工框选入口已恢复：前端有框选函数、待切标签、切题卡片文案
+    for frag in ("function cropHtml", "function cropSave", "function cropNewSave",
+                 "待人工切题", "切题卡片", "框选", "待切原图"):
+        assert frag in html, f"missing slice/crop fragment in frontend: {frag}"
     # Muse 不再是收录关卡：前端不再留 Muse 通过按钮/审核标签
     for gone in ("function museApprove", "Muse 通过", "Muse 审核", "待 Muse"):
         assert gone not in html, f"stale Muse gate fragment still in frontend: {gone}"
