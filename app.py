@@ -707,6 +707,8 @@ CREATE TABLE IF NOT EXISTS questions (
   muse_reviewed INTEGER NOT NULL DEFAULT 0, parent_reviewed INTEGER NOT NULL DEFAULT 0,
   original_sliced INTEGER NOT NULL DEFAULT 0, needs_manual_crop INTEGER NOT NULL DEFAULT 0,
   source_image TEXT DEFAULT '',
+  orientation_status TEXT NOT NULL DEFAULT 'ok'
+    CHECK (orientation_status IN ('ok','unknown','confirmed')),
   recognition_status TEXT NOT NULL DEFAULT 'draft'
     CHECK (recognition_status IN ('draft','confirmed','mastered','failed')),
   confidence TEXT DEFAULT 'low' CHECK (confidence IN ('high','medium','low')),
@@ -943,7 +945,8 @@ def init_db():
                 ("parent_reviewed", "ALTER TABLE questions ADD COLUMN parent_reviewed INTEGER NOT NULL DEFAULT 0"),
                 ("original_sliced", "ALTER TABLE questions ADD COLUMN original_sliced INTEGER NOT NULL DEFAULT 0"),
                 ("needs_manual_crop", "ALTER TABLE questions ADD COLUMN needs_manual_crop INTEGER NOT NULL DEFAULT 0"),
-                ("source_image", "ALTER TABLE questions ADD COLUMN source_image TEXT DEFAULT ''")):
+                ("source_image", "ALTER TABLE questions ADD COLUMN source_image TEXT DEFAULT ''"),
+                ("orientation_status", "ALTER TABLE questions ADD COLUMN orientation_status TEXT NOT NULL DEFAULT 'ok' CHECK (orientation_status IN ('ok','unknown','confirmed'))")):
             if col not in cols:
                 c.execute(ddl)
         # 两道审核关卡（2026-12-03 Tristan 定）：已收录的老题两道都算通过，不卡住
@@ -1647,6 +1650,50 @@ def delete_profile(pid: int, delete_questions: bool = False, _user=Depends(curre
 
 
 # ---------- upload / confirm ----------
+def _exif_orientation(src: Path):
+    """读照片 EXIF 方向 tag（274）：有就返回 1-8 的值，没有/读不到返回 None。
+    微信等渠道常把 EXIF 抹掉——这时返回 None，方向只能靠视觉模型或人工确认。"""
+    if Image is None or not src.exists():
+        return None
+    try:
+        exif = Image.open(src).getexif()
+        v = exif.get(274) if exif else None
+        return int(v) if v else None
+    except Exception:
+        return None
+
+
+def _apply_rotation_to_file(path: Path, degrees: int):
+    """按顺时针角度（0/90/180/270）把图片文件原地转正：只动图片文件，
+    不动任何文本字段。0 度不动文件。返回是否真的转了。"""
+    if Image is None or degrees not in (90, 180, 270) or not path.exists():
+        return False
+    try:
+        im = Image.open(path)
+        # PIL 的 transpose 是逆时针：顺时针 90 = ROTATE_270，顺时针 270 = ROTATE_90。
+        method = {90: Image.ROTATE_270, 180: Image.ROTATE_180, 270: Image.ROTATE_90}[degrees]
+        im = im.transpose(method)
+        if im.mode in ("RGBA", "P"):
+            im = im.convert("RGB")
+        if path.suffix.lower() == ".png":
+            im.save(path, "PNG")
+        else:
+            im.save(path, "JPEG", quality=85)
+        return True
+    except Exception:
+        return False
+
+
+def _rotate_image_file(path: Path, direction: str):
+    """审核页手动旋转：direction='left' 逆时针 90°，'right' 顺时针 90°。
+    只动图片文件，不动文本、不动审核状态。方向非法返回 False。"""
+    if direction == "left":
+        return _apply_rotation_to_file(path, 270)  # 逆时针 90 = 顺时针 270
+    if direction == "right":
+        return _apply_rotation_to_file(path, 90)
+    return False
+
+
 def _crop_region(src: Path, bbox, dst: Path):
     """按视觉回的区域坐标（0-1000 相对坐标）从原图裁一块：每道题的原始图、
     题目配图都走这里。坐标不合法、图打不开、裁出来太小都返回 None，
@@ -1694,10 +1741,15 @@ def _scrub_handwriting_leak(text, answer):
 
 
 def _compress_image(src: Path, dst: Path):
+    """压缩上传图：返回原图有没有 EXIF 方向信息（True=有，False=没有）。
+    有 EXIF 就按它转正再存（EXIF 本身不保留，存出来的图方向就是正的）；
+    没有 EXIF 的图方向没法凭空判断——调用方把这道题标 orientation_status
+    ='unknown'（方向待确认），再靠视觉模型给的 image_rotation 或人工旋转摆正。"""
     if Image is None:
         dst.write_bytes(src.read_bytes())
-        return
+        return False
     from PIL import ImageOps
+    had_exif = _exif_orientation(src) is not None
     im = Image.open(src)
     # 手机横拍的照片常带 EXIF 方向：先按 EXIF 转正再压缩，否则发给视觉模型的图
     # 本身就是横着的，文字方向不正、识别率大跌（真实失败照片就是横拍的语文卷）。
@@ -1708,6 +1760,7 @@ def _compress_image(src: Path, dst: Path):
     if im.mode in ("RGBA", "P"):
         im = im.convert("RGB")
     im.save(dst, "JPEG", quality=80)
+    return had_exif
 
 
 def _has_content(it):
@@ -1717,9 +1770,18 @@ def _has_content(it):
                  or str(it.get("student_answer") or "").strip()))
 
 
-def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings):
+def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings,
+                    orientation_status="ok"):
     """草稿建库（拍照/PDF/Word 三路共用）：每道一行，共用识别状态；
     识别警告只挂第一道卡上，避免每道卡都重复同一句话。
+    方向（2026-12-03 Tristan 定：切片要摆正，方便后期阅读）：
+    - orientation_status='ok'：原图带 EXIF 方向（压缩时已按 EXIF 转正），
+      或 PDF/Word 渲染页（没有相机旋转这回事）。
+    - 'unknown'：照片没 EXIF 方向信息，方向没法凭空判断——视觉模型给了
+      image_rotation 就按它把切片转正、状态变 'ok'；没给就标“方向待确认”，
+      等审核页人工旋转。
+    - 切片先按 bbox 裁（bbox 是模型在原图坐标系里给的），再按角度转切片，
+      坐标不用跟着转；配图同理跟着转。干净文本不受方向影响。
     两轨（2026-12-03 Tristan 定）：
     - 原始图只存切片：一题一张，只含这一道题（含孩子解答）。整张上传图只是
       临时输入：模型给了合法 bbox 就按题裁出切片存为 original_image，整张图
@@ -1752,17 +1814,29 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
         source_rel = ""
         figure_rels = list(fields_i.get("figure_images") or [])
         sub = UPLOAD_DIR / str(profile)
+        # 方向：视觉模型给了 image_rotation（顺时针转多少度文字才摆正），
+        # 切片先按 bbox 裁、再按这个角度转，状态变 'ok'；没给就保持调用方
+        # 传进来的 orientation_status（有 EXIF='ok'，没 EXIF='unknown'）。
+        rot = llm_mod._parse_image_rotation(fields_i.get("image_rotation"))
+        orient = orientation_status
         if src_abs is not None and Path(src_abs).exists():
             crop_dst = sub / f"{uuid.uuid4().hex}-crop.jpg"
             if _crop_region(Path(src_abs), fields_i.get("bbox"), crop_dst) is not None:
                 orig_rel = f"{profile}/{crop_dst.name}"
                 sliced = 1
+                if rot:
+                    _apply_rotation_to_file(crop_dst, rot)
+                if rot is not None:
+                    # 模型明确给了方向（含 0=本来就是正的）：方向已确认。
+                    orient = "ok"
             else:
                 needs_crop = 1
                 source_rel = rel
             fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
             if _crop_region(Path(src_abs), fields_i.get("figure_bbox"), fig_dst) is not None:
                 figure_rels = [f"{profile}/{fig_dst.name}"]
+                if rot:
+                    _apply_rotation_to_file(fig_dst, rot)
         if rel and rel not in whole_rels:
             whole_rels.append(rel)
         cur = c.execute(
@@ -1772,8 +1846,8 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
                  confidence, needs_review, is_wrong, ai_raw_json,
                  collection_status, analysis_status, options, figure_images,
                  muse_reviewed, parent_reviewed, original_sliced, needs_manual_crop,
-                 source_image)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 source_image, orientation_status)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (profile, llm_subject, fields_i.get("question_type") or "",
              qtext, sa,
              fields_i.get("correct_answer") or "", fields_i.get("observed_error") or "",
@@ -1784,7 +1858,7 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
              "pending_collected", "pending",
              json.dumps(options, ensure_ascii=False),
              json.dumps(figure_rels, ensure_ascii=False),
-             0, 0, sliced, needs_crop, source_rel))
+             0, 0, sliced, needs_crop, source_rel, orient))
         qid = cur.lastrowid
         if orig_rel:
             c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
@@ -1916,6 +1990,9 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     top_warnings = []
     page_files = []    # PDF 渲染的页图
     status = "draft"
+    # 方向初始状态：PDF/Word 默认 ok（渲染页没有相机旋转）；图片看 EXIF，
+    # 有 EXIF='ok'，没 EXIF='unknown'（方向待确认），下面图片分支里再定。
+    orient_status = "ok"
     if kind == "docx":
         if _DocxDocument is None:
             raise HTTPException(502, "服务器没装 python-docx，Word 上传暂不可用")
@@ -1965,7 +2042,11 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
                 items = [it for it in items if _has_content(it)]
             else:
                 items = [fields] if _has_content(fields) else []
+            # PDF 页是渲染出来的，没有相机 EXIF 旋转这回事，方向默认 ok；
+            # 模型给了 image_rotation 就把每道切片按它转正（见 _save_draft_rows）。
+            _rot = llm_mod._parse_image_rotation(fields.get("image_rotation"))
             for it in items[:10]:
+                it["image_rotation"] = _rot
                 entries.append((it, rel, ai_raw, sub / name))
             if fields.get("recognition_warnings"):
                 top_warnings.extend(fields["recognition_warnings"])
@@ -1977,7 +2058,9 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         name = f"{uuid.uuid4().hex}.jpg"
         tmp = sub / f"tmp-{name}"
         tmp.write_bytes(raw)
-        _compress_image(tmp, sub / name)
+        # 压缩时按 EXIF 转正；返回值=原图有没有 EXIF 方向信息——没有的
+        # 标 'unknown'（方向待确认），靠模型 image_rotation 或人工旋转摆正。
+        orient_status = "ok" if _compress_image(tmp, sub / name) else "unknown"
         tmp.unlink(missing_ok=True)
         rel = f"{profile}/{name}"
         fields, status, ai_raw = {}, "failed", ""
@@ -2014,7 +2097,10 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         top_warnings = fields.get("recognition_warnings") or []
         if truncated:
             top_warnings = list(top_warnings) + ["图上共认出多道题，只取前 10 道"]
+        # 模型给的方向（顶层 image_rotation）挂到每道题上，切片时按它转正。
+        _rot = llm_mod._parse_image_rotation(fields.get("image_rotation"))
         for it in items:
+            it["image_rotation"] = _rot
             entries.append((it, rel, ai_raw, sub / name))
         if not entries:
             # 识别失败/超时/一道题都没认出来：不建空题，已落盘的压缩图随之删掉，
@@ -2032,7 +2118,8 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
                 "recognition_warnings": top_warnings or [warning],
                 "message": warning, "original_image": ""}
     with conn() as c:
-        ds = _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings)
+        ds = _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings,
+                              orientation_status=orient_status)
     # 顶层保留第一道题的字段（旧调用方直接读 id/recognition_status 不变），
     # 再加 questions 数组给前端一次渲染多张草稿卡。
     # 未确认不分析：第二阶段分析任务只在收录确认（confirm）后才建，
@@ -2098,11 +2185,13 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     if not path.exists():
         raise HTTPException(400, "原图找不到了，请重新上传")
     cfg = settings.get_llm_config()
+    rot = None  # 模型给的方向（顺时针转多少度文字才摆正），没给就是 None
     try:
         fields = await llm_mod.vision_extract(str(path), grade=prof["grade"],
                                               subject_hint=q["subject"], config=cfg,
                                               upload_mode=True)
         ai_raw = fields.pop("ai_raw_json", "")
+        rot = llm_mod._parse_image_rotation(fields.get("image_rotation"))
         status = "draft"
         warnings = fields.get("recognition_warnings") or []
         # 多题返回只取第一道重识本行；一道有效题都没有时 fields 置 None，
@@ -2159,15 +2248,29 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     _figs = json.loads(q["figure_images"] or "[]")
     _orig, _sliced, _need_crop, _src = (q["original_image"], q["original_sliced"],
                                          q["needs_manual_crop"], q["source_image"])
+    _orient = q["orientation_status"] or "ok"
     sub = UPLOAD_DIR / str(q["profile_id"])
     if q["needs_manual_crop"] and src_rel == (q["source_image"] or ""):
         crop_dst = sub / f"{uuid.uuid4().hex}-crop.jpg"
         if _crop_region(path, fields.get("bbox"), crop_dst) is not None:
             _orig = f"{q['profile_id']}/{crop_dst.name}"
             _sliced, _need_crop, _src = 1, 0, ""
+            if rot:
+                _apply_rotation_to_file(crop_dst, rot)
+            if rot is not None:
+                _orient = "ok"  # 模型明确给了方向（含 0=本来就是正的）
+    elif rot and _orig:
+        # 已切过的题：重识用的就是这张切片，模型说它歪了就原地转正切片；
+        # 只动图片文件，文本、审核状态都不动。
+        _apply_rotation_to_file(UPLOAD_DIR / _orig, rot)
+        _orient = "ok"
+    elif rot == 0:
+        _orient = "ok"  # 模型明确说本来就是正的，方向确认
     fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
     if _crop_region(path, fields.get("figure_bbox"), fig_dst) is not None:
         _figs = [f"{q['profile_id']}/{fig_dst.name}"]
+        if rot:
+            _apply_rotation_to_file(fig_dst, rot)
     with conn() as c:
         c.execute(
             """UPDATE questions SET question_type=?, question_text=?, student_answer=?,
@@ -2175,6 +2278,7 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
                  solution_steps=?, recognition_status=?, confidence=?, needs_review=?,
                  is_wrong=?, ai_raw_json=?, options=?, figure_images=?,
                  original_image=?, original_sliced=?, needs_manual_crop=?, source_image=?,
+                 orientation_status=?,
                  updated_at=datetime('now','localtime') WHERE id=?""",
             (fields.get("question_type") or "", _stem,
              _sa, _ca,
@@ -2184,7 +2288,7 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
              status, fields.get("confidence") or "medium", needs_review, is_wrong, ai_raw,
              json.dumps(_opts, ensure_ascii=False),
              json.dumps(_figs, ensure_ascii=False),
-             _orig, _sliced, _need_crop, _src, qid))
+             _orig, _sliced, _need_crop, _src, _orient, qid))
         if _orig and _orig != q["original_image"]:
             c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
                       (qid, _orig))
@@ -2238,6 +2342,36 @@ def manual_crop(qid: int, body: CropBody, _user=Depends(current_user)):
     if not still:
         (UPLOAD_DIR / src).unlink(missing_ok=True)
     with conn() as c:
+        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+class RotateBody(BaseModel):
+    profile: int
+    direction: str  # 'left' 逆时针 90° / 'right' 顺时针 90°
+
+
+@app.post("/api/questions/{qid}/rotate")
+def rotate_question_image(qid: int, body: RotateBody, _user=Depends(current_user)):
+    """审核页手动摆正原图：点左转/右转 90°，图片文件原地转、保存后生效。
+    只动图片文件：文本、知识点、错因、判题、两道审核状态一律不动。
+    有切片就转切片（original_image），没切片的待切题转暂存整张图
+    （source_image），切题框选看到的就是摆正后的图。转完方向状态记
+    'confirmed'（人工确认过方向），“方向待确认”标记随之消失。"""
+    if body.direction not in ("left", "right"):
+        raise HTTPException(400, "方向只能是 left（左转 90°）或 right（右转 90°）")
+    with conn() as c:
+        q = get_question(c, qid, body.profile)
+    rel = q["original_image"] or q["source_image"]
+    if not rel:
+        raise HTTPException(400, "这道题没有原图可转，请重新上传")
+    path = UPLOAD_DIR / rel
+    if not path.exists():
+        raise HTTPException(400, "原图找不到了，请重新上传")
+    if not _rotate_image_file(path, body.direction):
+        raise HTTPException(400, "旋转失败，请重试")
+    with conn() as c:
+        c.execute("""UPDATE questions SET orientation_status='confirmed',
+                     updated_at=datetime('now','localtime') WHERE id=?""", (qid,))
         return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
 
 
@@ -2500,6 +2634,51 @@ def delete_question(qid: int, profile: int = Query(...), _admin=Depends(require_
                      review_status='trash', updated_at=datetime('now','localtime') WHERE id=?""",
                   (now, q["review_status"] or "pending", qid))
         return {"deleted": qid, "deleted_at": now}
+
+
+class BatchDeleteBody(BaseModel):
+    profile: int
+    ids: list[int]
+
+
+@app.post("/api/questions/batch-delete")
+def batch_delete_questions(body: BatchDeleteBody, _admin=Depends(require_admin)):
+    """批量软删：正式和非正式（草稿/待确认/待双审/待切题/识别失败）都能勾选删。
+    每道走和单删完全相同的逻辑（deleted_at + review_status='trash'，原状态存
+    prev_review_status，附件/变式/问答/审核记录按原样保留在库里，回收站可恢复）。
+    先校验全部 id 都属于该档案且未删，任一道对不上就整批拒绝、不删半截；
+    校验通过后同一事务里全部软删。仅管理员能删，普通用户 403。"""
+    ids = list(dict.fromkeys(body.ids))
+    if not ids:
+        raise HTTPException(400, "请先勾选要删除的题")
+    if len(ids) > 200:
+        raise HTTPException(400, "一次最多批量删除 200 道题")
+    now = _now_iso()
+    with conn() as c:
+        get_profile(c, body.profile)
+        rows = c.execute(
+            f"""SELECT * FROM questions WHERE profile_id=? AND deleted_at IS NULL
+                 AND id IN ({','.join('?' * len(ids))})""",
+            (body.profile, *ids)).fetchall()
+        found = {r["id"] for r in rows}
+        missing = [i for i in ids if i not in found]
+        if missing:
+            raise HTTPException(400, f"以下题不存在或已删除：{missing}，整批未删除")
+        by_status = {}
+        for r in rows:
+            label = ("正式" if r["recognition_status"] in ("confirmed", "mastered")
+                     and r["collection_status"] == "collected" else
+                     "识别失败" if r["recognition_status"] == "failed" else
+                     "待人工切题" if r["needs_manual_crop"] else
+                     "待审核" if r["collection_status"] == "pending_collected" else "草稿")
+            by_status[label] = by_status.get(label, 0) + 1
+        for r in rows:
+            c.execute("""UPDATE questions SET deleted_at=?, prev_review_status=?,
+                         review_status='trash', updated_at=datetime('now','localtime')
+                         WHERE id=?""",
+                      (now, r["review_status"] or "pending", r["id"]))
+        return {"deleted": len(ids), "ids": ids, "by_status": by_status,
+                "deleted_at": now}
 
 
 @app.post("/api/questions/cleanup-empty-drafts")

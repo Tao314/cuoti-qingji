@@ -400,6 +400,20 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
 
 
+def _parse_image_rotation(v):
+    """视觉回的顶层 image_rotation：把图顺时针转多少度文字才摆正
+    （0/90/180/270）。只认这四个值，其他/缺失一律 None——None 表示
+    模型没给方向，后端不按它转，只按 EXIF 或等人工旋转确认。"""
+    try:
+        d = int(v)
+    except (TypeError, ValueError):
+        try:
+            d = int(float(v))
+        except (TypeError, ValueError):
+            return None
+    return d if d in (0, 90, 180, 270) else None
+
+
 def _parse_bbox(v):
     """视觉回的区域坐标 [x, y, w, h]（0-1000 相对坐标）：四项都是数、
     在图内、宽高至少 20（千分之二十，太小裁出来没法看）才认，否则 None
@@ -495,7 +509,9 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
         data = f.read()
     b64 = base64.b64encode(data).decode()
     mime = _image_mime(data)  # 压缩后一般是 JPEG；按文件头核对，不写死
-    user_text = "把图片里的每一道题识别出来。"
+    user_text = ("把图片里的每一道题识别出来。"
+                 "若文字是横着或倒着的，顶层再给 image_rotation：把图顺时针转"
+                 "多少度文字才摆正（0/90/180/270，默认 0）。")
     system_prompt = build_system_prompt("vision", task_instruction)
     messages = [
         {"role": "system", "content": system_prompt},
@@ -561,6 +577,10 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     out["options"] = first.get("options") or []
     out["bbox"] = first.get("bbox")
     out["figure_bbox"] = first.get("figure_bbox")
+    # 顶层方向：模型说要顺时针转多少度文字才摆正（没给就是 None，后端
+    # 只按 EXIF 摆正，不猜）。每道题的 bbox 是模型在原图坐标系里给的，
+    # 后端先按 bbox 裁、再按这个角度转切片，坐标不用跟着转。
+    out["image_rotation"] = _parse_image_rotation(data.get("image_rotation"))
     out["questions"] = items
     out["recognition_warnings"] = top_warnings
     out["ai_raw_json"] = raw

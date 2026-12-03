@@ -164,6 +164,10 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <select id="flt-kp" onchange="loadSubject(curSubject)"><option value="">全部知识点</option></select>
       <select id="flt-err" onchange="loadSubject(curSubject)"><option value="">全部错因</option><option>概念不清</option><option>知识遗忘</option><option>方法错误</option><option>审题错误</option><option>计算错误</option><option>表达错误</option><option>粗心失误</option><option>待判断</option></select>
       <select id="flt-match" onchange="loadSubject(curSubject)"><option value="">全部匹配状态</option><option value="matched">已匹配</option><option value="pending">待确认</option><option value="unmatched">未匹配</option></select>
+    </div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+      <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="batch-all" style="width:auto" onchange="toggleBatchAll(this)"> 全选</label>
+      <span id="batch-count" class="muted"></span>
+      <button class="ghost danger" id="batch-del-btn" style="display:none;background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="batchDelete()">批量删除</button>
     </div><div id="subject-list"></div></div>
     <div class="card" id="edit-card" style="display:none"><h3>编辑错题</h3>
       <label>题目</label><textarea id="e-q" rows="2"></textarea>
@@ -246,6 +250,11 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <p id="settings-status" class="muted"></p>
       <div class="kv"><span>GLM Key</span><b id="s-glm-masked">–</b></div>
       <div class="kv"><span>DeepSeek Key</span><b id="s-ds-masked">–</b></div>
+    </div>
+    <div class="card"><h3>提示词设置</h3>
+      <p class="muted">每个环节分两段：上面“任务说明”家长可改，保存即生效；下面“输出格式”固定只读，不能改。改错了点“恢复默认”回到系统默认。</p>
+      <div id="prompts-list"><p class="muted">加载中…</p></div>
+      <p id="prompts-status" class="muted"></p>
     </div>
     <div class="card"><h3>清理空题</h3>
       <p class="muted">识别失败攒下的空题（题目为空的草稿/失败题）一键删掉，已确认的题不动。删完待审校和各列表里就不再出现“(无题干)”的空卡。</p>
@@ -412,7 +421,12 @@ async function loadHome(){ const s=await api(`/api/stats?profile=${pid}`);
   <p class="muted">${wk.week_start} ~ ${wk.week_end} · 只读小结，15 分钟封顶不变。</p>`;
   tex($('sec-home')); }
 function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><div>${mathHtml(q.student_answer||'（无）')}</div></div><div class="ans-box right"><label>正确答案</label><div>${mathHtml(q.correct_answer||'（无）')}</div></div></div>`; }
-function qCard(q,home){ return `<div class="card"><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
+let batchSel=new Set(); let subjectQs=[];
+function qStatusLabel(q){ if(q.recognition_status==='failed') return '识别失败';
+  if(q.needs_manual_crop) return '待人工切题';
+  if(q.recognition_status==='confirmed'||q.recognition_status==='mastered') return q.collection_status==='collected'?'正式':'待审核';
+  return '草稿'; }
+function qCard(q,home,batch){ return `<div class="card">${batch?`<label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" class="batch-cb" style="width:auto" ${batchSel.has(q.id)?'checked':''} onchange="toggleBatch(${q.id},this.checked)"> <span class="muted">选这道题（${esc(qStatusLabel(q))}）</span></label>`:''}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
   ${cleanHtml(q)}
   <span class="muted">${esc(q.subject||'')} · ${esc(q.question_type||'')} · 错 ${q.wrong_count} 次 · 下次 ${esc(q.next_review_date||'-')}${q.error_type?` · ${esc(q.error_type)}`:''}</span><br>
   ${(q.knowledge_points||[]).map(k=>`<span class="tag">${esc(k)}</span>`).join('')}
@@ -430,6 +444,19 @@ async function showSteps(id){ const q=await api(`/api/questions/${id}?profile=${
 async function markMastered(id,btn){ await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mastery_status:'mastered'})}); loadHome(); loadSubject(curSubject); }); }
 async function delQ(id,btn){ if(!confirm('确定删除这道错题？'))return;
   await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'DELETE'}); loadHome(); loadSubject(curSubject); }); }
+function updateBatchBar(){ const n=batchSel.size; const c=$('batch-count'); if(c) c.textContent=n?`已选 ${n} 道`:'';
+  const b=$('batch-del-btn'); if(b){ b.style.display=n?'':'none'; b.textContent=`批量删除（${n} 道）`; }
+  const a=$('batch-all'); if(a) a.checked=subjectQs.length>0&&subjectQs.every(q=>batchSel.has(q.id)); }
+function toggleBatch(id,checked){ if(checked) batchSel.add(id); else batchSel.delete(id); updateBatchBar(); }
+function toggleBatchAll(cb){ if(cb.checked) subjectQs.forEach(q=>batchSel.add(q.id)); else batchSel.clear();
+  document.querySelectorAll('.batch-cb').forEach(el=>{ el.checked=cb.checked; }); updateBatchBar(); }
+async function batchDelete(){ const ids=[...batchSel]; if(!ids.length) return;
+  const by={}; ids.forEach(id=>{ const q=subjectQs.find(x=>x.id===id); const l=q?qStatusLabel(q):'未知'; by[l]=(by[l]||0)+1; });
+  const parts=Object.entries(by).map(([k,v])=>`${k} ${v} 道`).join('、');
+  if(!confirm(`确定批量删除 ${ids.length} 道题吗？含${parts}。删除后进回收站，可恢复。`))return;
+  try{ await api('/api/questions/batch-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,ids})}); }
+  catch(e){ alert(e.message); return; }
+  batchSel.clear(); loadHome(); loadSubject(curSubject); }
 function askBox(id,btn){ const box=$('qa-'+id); if(!box) return;
   box.innerHTML=`<div class="qa"><input id="ask-in-${id}" placeholder="只问这道题…"><button onclick="ask(${id},this)">发送</button></div>`; const inp=$('ask-in-'+id); if(inp) inp.focus(); }
 async function ask(id,btn){ const inp=$('ask-in-'+id); const q=inp.value.trim(); if(!q) return;
@@ -451,7 +478,8 @@ async function loadSubject(sub){ curSubject=sub; const s=await api(`/api/stats?p
   if(_et) _u+=`&error_type=${encodeURIComponent(_et)}`;
   if(_mm) _u+=`&kp_match_status=${encodeURIComponent(_mm)}`;
   const qs=await api(_u);
-  $('subject-list').innerHTML=qs.map(q=>qCard(q)).join('')||`<p class="muted">暂无${sub}错题，点右上角“＋ 添加错题”拍照录入。</p>`;
+  subjectQs=qs; batchSel.clear(); updateBatchBar();
+  $('subject-list').innerHTML=qs.map(q=>qCard(q,false,true)).join('')||`<p class="muted">暂无${sub}错题，点右上角“＋ 添加错题”拍照录入。</p>`;
   tex($('sec-subject')); }
 async function loadMath(){ return loadSubject(curSubject); }
 function openEdit(id){ api(`/api/questions/${id}?profile=${pid}`).then(q=>{ editId=id;
@@ -544,7 +572,35 @@ async function loadSettings(){ const s=await api('/api/settings');
   $('s-vision-fallback').value=p==='deepseek'?(s.deepseek_vision_fallback_model||''): (s.glm_vision_fallback_model||'');
   $('s-text').value=p==='deepseek'?(s.deepseek_text_model||''): (s.glm_text_model||'');
   $('s-glm-masked').textContent=s.glm_api_key||'未填';
-  $('s-ds-masked').textContent=s.deepseek_api_key||'未填'; }
+  $('s-ds-masked').textContent=s.deepseek_api_key||'未填';
+  loadPrompts(); }
+async function loadPrompts(){ const box=$('prompts-list'); if(!box) return;
+  try{ const d=await api('/api/prompts'); const stages=d.stages||[];
+    if(!stages.length){ box.innerHTML='<p class="muted">暂无提示词环节。</p>'; return; }
+    box.innerHTML=stages.map(s=>{ const k=esc(s.prompt_key);
+      return `<div style="border-top:1px solid #EAECF0;padding:10px 0">
+      <div class="kv"><span><b>${esc(s.prompt_name||s.prompt_key)}</b>${s.is_custom?' · 已改过':''}</span><span class="muted">v${s.version||1}</span></div>
+      <label>任务说明（可改）</label>
+      <textarea id="prompt-task-${k}" rows="4" style="width:100%">${esc(s.task_instruction||'')}</textarea>
+      <label>输出格式（只读，不能改）</label>
+      <pre style="white-space:pre-wrap;background:#F5F6F8;padding:8px;border-radius:8px;font-size:12px;margin:4px 0">${esc(s.format_prompt||'')}</pre>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="savePrompt('${k}',this)">保存这段</button>
+      <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="restorePrompt('${k}',this)">恢复默认</button>
+      </div></div>`; }).join('');
+  }catch(e){ box.innerHTML='<p class="muted">提示词加载失败：'+esc(e.message||e)+'</p>'; } }
+async function savePrompt(key,btn){ const el=$('prompts-status'); const ta=$('prompt-task-'+key); if(!ta) return;
+  if(btn) btn.disabled=true;
+  try{ await api(`/api/prompts/${encodeURIComponent(key)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_instruction:ta.value})});
+    if(el) el.textContent='已保存，立即生效。'; loadPrompts();
+  }catch(e){ if(el) el.textContent='保存失败：'+(e.message||e); }
+  finally{ if(btn) btn.disabled=false; } }
+async function restorePrompt(key,btn){ if(!confirm('恢复默认？当前改过的任务说明会被默认内容替换（会记一条历史）。')) return;
+  const el=$('prompts-status'); if(btn) btn.disabled=true;
+  try{ await api(`/api/prompts/${encodeURIComponent(key)}/restore`,{method:'POST'});
+    if(el) el.textContent='已恢复默认。'; loadPrompts();
+  }catch(e){ if(el) el.textContent='恢复失败：'+(e.message||e); }
+  finally{ if(btn) btn.disabled=false; } }
 async function saveSettings(){ const p=$('s-provider').value; const b={llm_provider:p};
   if($('s-glm-key').value) b.glm_api_key=$('s-glm-key').value;
   if($('s-ds-key').value) b.deepseek_api_key=$('s-ds-key').value;
@@ -607,6 +663,7 @@ async function upload(){ const files=[...(($('photo')&&$('photo').files)||[])]; 
 // cropHtml：待人工切题时在暂存整张图上框选裁剪（借鉴 ZhiTi 框选切题）。
 function gateHtml(q){ const m=q.muse_reviewed?1:0, p=q.parent_reviewed?1:0; let s='';
   if(q.needs_manual_crop) s+='<span class="tag warn">待人工切题</span>';
+  if(q.orientation_status==='unknown') s+=`<span class="tag warn" id="orient-tag-${q.id}">方向待确认</span>`;
   s+=`<span class="tag ${m?'':'warn'}">Muse 审核：${m?'已通过':'待审核'}</span><span class="tag ${p?'':'warn'}">家长审核：${p?'已通过':'待确认'}</span>`;
   if(q.collection_status==='collected') s+='<span class="tag">已收录</span>';
   return s; }
@@ -615,12 +672,22 @@ function cleanHtml(q){ let s='';
   if((q.figure_images||[]).length) s+=`<div class="figs">${q.figure_images.map(f=>`<img src="/uploads/${esc(f)}" alt="题目配图">`).join('')}</div>`;
   return s; }
 function toggleOrig(id){ const d=$('orig-'+id); if(d) d.style.display=d.style.display==='none'?'block':'none'; }
+async function rotateOrig(id,dir,btn){ await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/rotate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,direction:dir})});
+  // 只换图不重渲染整张卡：卡上的题干、答案等人工改了一半不能丢；
+  // 图地址加 ?v=时间戳，免得浏览器拿缓存里的旧方向图。
+  const img=document.querySelector(`#orig-${id} img`);
+  if(img){ const rel=q.original_image||q.source_image; if(rel) img.src=`/uploads/${esc(rel)}?v=${encodeURIComponent(q.updated_at||Date.now())}`; }
+  const cimg=document.querySelector(`#crop-${id} img`);
+  if(cimg){ const rel=q.original_image||q.source_image; if(rel) cimg.src=`/uploads/${esc(rel)}?v=${encodeURIComponent(q.updated_at||Date.now())}`; }
+  const tag=$('orient-tag-'+id); if(tag){ tag.textContent='方向已摆正'; tag.className='tag'; } }); }
 function origToggleHtml(q){ if(!q.original_image) return '';
-  return `<button class="ghost" onclick="toggleOrig(${q.id})">看原图</button><div id="orig-${q.id}" style="display:none;margin-top:6px"><img src="/uploads/${esc(q.original_image)}" alt="单题原图" style="max-width:100%"><p class="muted">单题原图，只含这一道题（含孩子解答），仅核对用；文本改了原图也不改。</p></div>`; }
+  const v=q.updated_at?`?v=${encodeURIComponent(q.updated_at)}`:'';
+  return `<button class="ghost" onclick="toggleOrig(${q.id})">看原图</button><div id="orig-${q.id}" style="display:none;margin-top:6px"><img src="/uploads/${esc(q.original_image)}${v}" alt="单题原图" style="max-width:100%"><p><button class="ghost" onclick="rotateOrig(${q.id},'left',this)">↺ 左转 90°</button> <button class="ghost" onclick="rotateOrig(${q.id},'right',this)">↻ 右转 90°</button>${q.orientation_status==='unknown'?' <span class="warn">方向待确认：图是歪的就点旋转摆正。</span>':''}</p><p class="muted">单题原图，只含这一道题（含孩子解答），仅核对用；文本改了原图也不改；旋转只转图片，不动文本和审核状态。</p></div>`; }
 let cropSel={};
 function cropHtml(q){ if(!q.needs_manual_crop||!q.source_image) return '';
   return `<div class="card" style="background:#FFFBEB"><p class="warn">待人工切题：模型没给这道题的区域，没法自动切。请在下图里框选这道题（拖出一个框），再点“裁剪保存”。切完才能过审。</p>
   <div class="crop-wrap" id="crop-${q.id}"><img src="/uploads/${esc(q.source_image)}" alt="待切原图" onpointerdown="cropDown(event,${q.id})" onpointermove="cropMove(event,${q.id})" onpointerup="cropUp(event,${q.id})"><div class="crop-rect" id="crop-rect-${q.id}"></div></div><br>
+  <button class="ghost" onclick="rotateOrig(${q.id},'left',this)">↺ 左转 90°</button> <button class="ghost" onclick="rotateOrig(${q.id},'right',this)">↻ 右转 90°</button> <span class="muted">图是歪的先点旋转摆正，再框选。</span><br>
   <button class="ghost" onclick="cropSave(${q.id},this)">裁剪保存</button> <span class="muted">框选区域按 0-1000 相对坐标传给后端裁剪。</span></div>`; }
 function cropPos(e,id){ const img=document.querySelector(`#crop-${id} img`); const r=img.getBoundingClientRect();
   return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)), y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))}; }

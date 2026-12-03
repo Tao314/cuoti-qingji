@@ -37,9 +37,11 @@
 - 数据库：questions 加生命周期字段（collection_status/analysis_status/review_status/consecutive_wrong/total_review_count/last_review_at/mastered_at/archived_at/deleted_at/difficult 等，老库自动加列）；reviews 加 session_id/stage_before/stage_after/hint_used/independent_correct；新表 ai_tasks、question_relations、review_sessions、review_hints、ai_prompt_configs、ai_prompt_history、knowledge_points、question_knowledge_points、student_knowledge_stats、student_knowledge_summaries；删除改软删（只管理员，回收站可恢复/彻底删）
 - 最小可用线（2026-12-03 Tristan 定）：本次验收范围是导入（拍照/PDF/Word）→ 确认（两层+判重）→ 分析（逐题+知识点匹配+错因分类）→ 进错题库 → 每天复习（现有 /api/today + /api/reviews，15 分钟封顶、艾宾浩斯 1/2/4/7/15/30 天推进）；复习场次控制等新引擎表和接口已建好留作基础，验收时不算在内；变式验证接入掌握、知识点总结生成、薄弱 Top 10、打印、菜单重排、流程说明、知识图谱 453 点导入都留后面，等导入线验收通过再开工
 - 改：题目录入分原始图和干净文本两轨（2026-12-03 Tristan 定，取代上面“共用同一张原图”和“页面上不再显示原图”两处）——上传的整张图只是临时输入，识别时模型同时回每道题在图里的区域 bbox，后端按区域裁剪、一题一张切片存为该题的原始图（只含这一道题，含孩子解答）；模型没给坐标时不拿整张图凑数，标“待人工切题”，整张图暂存为切题源，家长/Muse 在审核页框选区域裁剪（借鉴 ZhiTi 框选切题）后才能过审，切完源图没人用就删掉；干净文本只认印的字（题干+选项+配图），手写答案/批注/涂改一律不进文本，填空括号里被填上手写答案的还原成空括号；题目本身的配图（图/表/公式图）按 figure_bbox 另裁一张存 figure_images，和原图分开；Word 内嵌图直接当题目配图；重做时孩子只看干净题目（文字+选项+原配图），原图只在家长核对、AI 分析复核时点“看原图”展开看；识别提示词仍保持 400 字以内（391 字），识别/分析各用各的 prompt_key，两段式不变；代码默认变了时，没被家长改过的提示词行跟进新默认（版本+1、记历史），家长改过的不动
+- 新增：切片原图摆正（2026-12-03 Tristan 定：“转正”是指图片方向摆正，方便后期阅读）——保存切片时先按 EXIF 方向自动摆正；微信等渠道常抹掉 EXIF，没 EXIF 的图用视觉模型给的顶层 image_rotation（顺时针转多少度文字才摆正，0/90/180/270）摆正，切片先按 bbox 裁、再按角度转；两个都没给的标“方向待确认”（orientation_status='unknown'），审核页显示；审核页每张原图（切片和待切的整张暂存图）都有左转/右转 90° 按钮（POST /api/questions/{id}/rotate），只动图片文件，不动文本、不动审核状态，转完记 'confirmed'；重识别时模型给了方向也把已有切片转正；干净文本不受方向影响
 - 新增：题目录入两道审核关卡（2026-12-03 Tristan 定）——Muse 审核 + 家长审核，两道都通过才正式收录（collection_status 置 collected）、进复习；任一道没过留在待审校，队列里标“待两道审核 / 待 Muse 审核 / 待家长审核”；Muse 审核走 POST /api/admin/review/{id}/muse（approve/fix/reject），家长审核走现有确认流程；两道审核发现问题都能直接改文本（题干、答案、选项、知识点、错因、判题），改完以最后一次修改为准，重分析不覆盖人工改过的内容（只补空字段，错因/知识点改过记 manual）；没切题的过不了审；已收录的老题两道都算通过
 - 底线：原始图片永久保留（2026-12-03 Tristan 定）——审核改的只是文本，原图不改、不删、不覆盖；编辑、重识别、确认、审核都不动 original_image 和附件；整张上传图是临时输入，切完即删，只有待切题的源图暂存到切完为止
-- 测试：238 项全过（旧 224 + 两轨录入/两道审核 14）
+- 新增：题库批量删除（2026-12-03 Tristan 定）——学科页（题库）每道题前有勾选框，正式、草稿、待审核、待人工切题、识别失败都能勾；顶部全选 + “批量删除（n 道）”按钮，删除前确认一次，写清删几道、含哪些状态；走单删同一逻辑：POST /api/questions/batch-delete，同一事务软删进回收站、可恢复，仅管理员能删（普通用户 403）；任一道不存在/已删就整批拒绝、一道都不删；统计口径本次不动
+- 测试：258 项全过（旧 252 + 批量删除 6）
 
 版本号同步：`APP_VERSION` + `RELEASE_DATE`（app.py，升版本时只改这两处）/ README 本节 / `/api/health` 的 `version` + `released_at` 字段；前端页脚和设置页从 `/api/health` 读，不写死在页面里。
 

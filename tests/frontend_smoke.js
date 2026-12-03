@@ -68,6 +68,9 @@ globalThis.fetch = async (url) => {
   if (u.includes('/api/auth/me')) return ok({ username: 'admin', role: 'admin' });
   if (u.includes('/api/admin/users')) return ok([]);
   if (u.includes('/api/admin/review-queue')) return ok([]);
+  if (u.includes('/api/prompts')) return ok({ output_format_version: 1, stages: [
+    { prompt_key: 'vision', prompt_name: '识别', task_instruction: '认题', default_instruction: '认题', format_prompt: '以下输出格式为固定约束，优先级高于上面的任务说明', version: 1, is_custom: false },
+    { prompt_key: 'analyze', prompt_name: '分析', task_instruction: '分析错因', default_instruction: '分析错因', format_prompt: '以下输出格式为固定约束，优先级高于上面的任务说明', version: 2, is_custom: true }] });
   if (u.includes('/api/questions?')) return ok([]);
   if (u.includes('/api/questions/') && u.includes('/qa')) return ok([]);
   return ok({});
@@ -99,6 +102,16 @@ const testCode = `
   globalThis.__checked=[{dataset:{qid:101}}];
   await confirmSelected();
   assert(JSON.stringify(globalThis.__confirmCalls)==='[101]', 'only checked question should be confirmed, got '+JSON.stringify(globalThis.__confirmCalls));
+  // 5. 提示词设置：任务说明可编辑、输出格式只读展示、每环节有保存/恢复默认
+  await loadPrompts();
+  const ph=document.getElementById('prompts-list').innerHTML;
+  assert(ph.includes('prompt-task-vision'), 'prompt task textarea missing');
+  assert(ph.includes('prompt-task-analyze'), 'prompt task textarea missing for analyze');
+  assert(ph.includes('输出格式'), 'prompt format label missing');
+  assert(ph.includes('只读'), 'prompt format must be marked readonly');
+  assert(ph.includes("savePrompt('vision'"), 'prompt save button missing');
+  assert(ph.includes("restorePrompt('vision'"), 'prompt restore button missing');
+  assert(ph.includes('已改过'), 'custom prompt should be marked');
   console.log('FRONTEND_SMOKE_PASS');
 })().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
 `;
