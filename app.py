@@ -2170,15 +2170,19 @@ def _find_same_image_draft(c, profile, path):
 def _find_same_image_rows(c, profile, path):
     """同一张图重复上传：按文件内容找已在库里、识别没失败的原图行（整页
     录入一题多行，都要找回来；单题只有一行）。返回 [row dict, ...]，
-    没有返回 []。识别失败的草稿不算：重传同一张图要再认一次。"""
+    没有返回 []。识别失败的草稿不算：重传同一张图要再认一次。
+    整页录入的行 original_image 为空、整页图只记在 source_image 里，
+    去重也要比 source_image；老行/单题行仍比 original_image。"""
     h = _file_sha256(path)
     if not h:
         return []
     out = []
-    for r in c.execute("SELECT * FROM questions WHERE profile_id=? AND original_sliced=1 "
+    for r in c.execute("SELECT * FROM questions WHERE profile_id=? "
+                       "AND (original_sliced=1 OR source_image<>'') "
                        "AND recognition_status<>'failed' AND deleted_at IS NULL"
                        " ORDER BY id", (profile,)).fetchall():
-        if _file_sha256(UPLOAD_DIR / (r["original_image"] or "")) == h:
+        if any(_file_sha256(UPLOAD_DIR / (rel or "")) == h
+               for rel in (r["original_image"], r["source_image"])):
             d = row2dict(r)
             d["recognition_warnings"] = []
             out.append(_with_analysis_block(d))
@@ -2217,10 +2221,17 @@ def _direct_entry_save_image(profile, raw):
     return sub, name, f"{profile}/{name}", orient_status
 
 
-def _insert_single_draft(c, profile, subject, rel, orientation_status="ok"):
+def _insert_single_draft(c, profile, subject, rel, orientation_status="ok",
+                         store_as_source=False):
     """单题直传建卡（直接识别兜底用）：一张图就是一道题，整张图直接当
     单题原图存 original_image（original_sliced=1、不待人工切题），文本留空
-    等单题识别立刻填。返回新行 dict。"""
+    等单题识别立刻填。返回新行 dict。
+    store_as_source=True（整页录入用）：整页图只当来源图存 source_image
+    （去重锚点），original_image 留空、original_sliced=0，不拿整页图冒充
+    单题原图；题目自己的配图另裁、另存 figure_images。"""
+    orig_rel = "" if store_as_source else rel
+    sliced = 0 if store_as_source else 1
+    source_rel = rel if store_as_source else ""
     cur = c.execute(
         """INSERT INTO questions (profile_id, subject, question_text,
              student_answer, correct_answer, original_image, recognition_status,
@@ -2230,12 +2241,13 @@ def _insert_single_draft(c, profile, subject, rel, orientation_status="ok"):
              source_image, orientation_status, answer_status, bbox_status,
              confirmed_answer)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (profile, subject, "", "", "", rel, "draft", "medium", 1, 1, "",
-         "pending_collected", "pending", "[]", "[]", 0, 0, 1, 0, "",
+        (profile, subject, "", "", "", orig_rel, "draft", "medium", 1, 1, "",
+         "pending_collected", "pending", "[]", "[]", 0, 0, sliced, 0, source_rel,
          orientation_status, "uncertain", "ok", ""))
     qid = cur.lastrowid
-    c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
-              (qid, rel))
+    if rel and not store_as_source:
+        c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
+                  (qid, rel))
     return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
 
 
@@ -2576,15 +2588,18 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
                                file: UploadFile = File(...), _user=Depends(current_user)):
     """试卷录入（整页，2026-12-03 Tristan 定，第二个接口）：上传一张整页试卷图，
     AI 直接读整页（paper key，vision_recognize_paper），一次认出里面所有题目，
-    识别出几道就录几道，每道一次给全：题目文本、孩子答案、判对错、正确答案、
-    错因分析、知识点、正确步骤。不切图、不预处理图片、不人工框选；整页图直接
-    当每道题的原图存 original_image（original_sliced=1 表示已有可用原图、
-    无需人工切题，卡片里显示整页图供核对）。
+    最多 50 道（超了只取前 50 道并明说，不静默截断），识别出几道就录几道。
+    视觉只做轻识别：题目文本、孩子答案、判对错、正确答案、题目自己的配图区域；
+    错因分析、知识点、正确步骤不随识别入库，每道建分析任务、Worker 用文本模型
+    逐题另补。不切图、不预处理图片、不人工框选；整页图不存作原图
+    （original_image 留空、卡片里不显示整页图，核对靠识别出的文本，不靠图），
+    只记 source_image 作去重锚点；题目自己的配图按 AI 给的 figure_bbox 从整页图
+    里截出来存 figure_images，没有配图/截不出来就不建图、不拿整页图冒充。
     每道进待确认（recognition_status='draft'、collection_status=
     'pending_collected'），家长逐道确认后才正式入库。整页识别失败也返回 200：
-    只留一张 failed 卡（整页图在，卡上可点“识别错题”重试或手动填），不建空题；
-    重传同一张图会再认一次（失败卡不算重复）。不建分析任务：分析已随识别
-    同步入库，确认时才建任务、Worker 只补空字段。"""
+    只留一张 failed 卡（整页图在，卡上可点“识别错题”重试或手动填——没有识别出
+    任何文本，图是唯一参照，这是唯一留整页图的地方），不建空题；
+    重传同一张图会再认一次（失败卡不算重复）。"""
     with conn() as c:
         prof = get_profile(c, profile)
     if subject not in profile_subjects(prof):
@@ -2616,7 +2631,7 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
     except Exception as e:
         msg = str(e)
         if "超时" in msg:
-            warning = "整页识别超时，请点“重试识别”，不要重新拍（55 秒内没认完）"
+            warning = "整页识别超时，请点“重试识别”，不要重新拍（150 秒内没认完）"
         elif "限流 429" in msg:
             warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
         else:
@@ -2632,8 +2647,25 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
     rows = []
     with conn() as c:
         for item in res["questions"]:
-            q = _insert_single_draft(c, profile, subject, rel, orient_status)
-            rows.append(_apply_recognize_result(c, q, item, ai_raw, prof))
+            # 整页图不存作原图（original_image 留空）；题目自己的配图按
+            # figure_bbox 另裁、存 figure_images，没有配图/截不出来就不建图；
+            # 视觉只给了轻识别，错因/知识点/步骤每道建分析任务、Worker 另补。
+            q = _insert_single_draft(c, profile, subject, rel, orient_status,
+                                     store_as_source=True)
+            d = _apply_recognize_result(c, q, item, ai_raw, prof)
+            _create_analysis_task(c, q["id"])
+            fig = item.get("figure_bbox")
+            if fig:
+                fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
+                if _crop_region(sub / name, fig, fig_dst) is not None:
+                    frel = f"{profile}/{fig_dst.name}"
+                    c.execute("UPDATE questions SET figure_images=? WHERE id=?",
+                              (json.dumps([frel], ensure_ascii=False), q["id"]))
+                    c.execute("INSERT INTO attachments (question_id, file_path, file_type) "
+                              "VALUES (?,?,'figure')", (q["id"], frel))
+                    d["figure_images"] = [frel]
+            rows.append(d)
+    asyncio.create_task(_ai_worker_kick())
     return {"questions": rows, **rows[0], "recognized_count": len(rows),
             "sliced_count": 0, "duplicates": 0, "manual_crop_sources": [],
             "recognition_status": "draft",
@@ -2927,6 +2959,38 @@ async def recognize_card(qid: int, profile: int = Query(...), _user=Depends(curr
     return d
 
 
+@app.post("/api/questions/{qid}/figure")
+async def upload_figure(qid: int, profile: int = Query(...),
+                        file: UploadFile = File(...), _user=Depends(current_user)):
+    """补充/替换配图（2026-12-03 Tristan 定）：AI 没截出配图、或截得不对时，
+    家长自己传一张该题的配图（截图），补到这道题上；已有配图的替换成新传的
+    （只留一张）。不走 AI、不改文本和审核状态；旧配图文件删掉，不留孤儿图。
+    只支持 JPG/PNG/WebP、≤5MB，和其他图片入口同一口径。已掌握的题不改。"""
+    with conn() as c:
+        q = get_question(c, qid, profile)
+    if q["recognition_status"] == "mastered":
+        raise HTTPException(400, "已掌握的题不用再改配图")
+    filename = (file.filename or "").lower()
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
+        raise HTTPException(400, "配图只支持 JPG/PNG/WebP 图片")
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 5MB")
+    sub, name, rel, _orient = _direct_entry_save_image(profile, raw)
+    with conn() as c:
+        old = json.loads(q["figure_images"] or "[]")
+        for frel in old:
+            (UPLOAD_DIR / frel).unlink(missing_ok=True)
+        c.execute("DELETE FROM attachments WHERE question_id=? AND file_type='figure'", (qid,))
+        c.execute("UPDATE questions SET figure_images=?, updated_at=datetime('now','localtime') WHERE id=?",
+                  (json.dumps([rel], ensure_ascii=False), qid))
+        c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'figure')",
+                  (qid, rel))
+        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    d["recognition_warnings"] = []
+    return _with_analysis_block(d)
+
+
 class CropBody(BaseModel):
     profile: int
     bbox: list[float]  # [x, y, w, h]，0-1000 相对坐标
@@ -2966,6 +3030,46 @@ def manual_crop(qid: int, body: CropBody, _user=Depends(current_user)):
         (UPLOAD_DIR / src).unlink(missing_ok=True)
     with conn() as c:
         return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+@app.post("/api/questions/{qid}/figure-crop")
+def figure_crop(qid: int, body: CropBody, _user=Depends(current_user)):
+    """人工框选配图（2026-12-03 Tristan 定）：前端展示整页图（paper 行存在
+    source_image 里）或原图（其他行是 original_image），用户在图上拖出一个框，
+    点保存，后端按框裁剪、保存为该题的配图；已有配图的替换成新框出来的
+    （只留一张）。不走 AI、不改文本和审核状态；旧配图文件删掉，不留孤儿图。
+    源图只取该题自己存的 source_image/original_image，不接受前端传路径；
+    框选不合法/裁剪失败 400。已掌握的题不改。"""
+    with conn() as c:
+        q = get_question(c, qid, body.profile)
+    if q["recognition_status"] == "mastered":
+        raise HTTPException(400, "已掌握的题不用再改配图")
+    src = q["source_image"] or q["original_image"]
+    if not src:
+        raise HTTPException(400, "这道题没有可框选的原图，请先传配图")
+    path = UPLOAD_DIR / src
+    if not path.exists():
+        raise HTTPException(400, "原图找不到了，请重新上传")
+    bbox = llm_mod._parse_bbox(body.bbox)
+    if not bbox:
+        raise HTTPException(400, "框选区域不合法")
+    dst = UPLOAD_DIR / str(q["profile_id"]) / f"{uuid.uuid4().hex}-fig.jpg"
+    if _crop_region(path, bbox, dst) is None:
+        raise HTTPException(400, "裁剪失败，请重新框选")
+    rel = f"{q['profile_id']}/{dst.name}"
+    with conn() as c:
+        old = json.loads(q["figure_images"] or "[]")
+        for frel in old:
+            (UPLOAD_DIR / frel).unlink(missing_ok=True)
+        c.execute("DELETE FROM attachments WHERE question_id=? AND file_type='figure'", (qid,))
+        c.execute("UPDATE questions SET figure_images=?, updated_at=datetime('now','localtime') WHERE id=?",
+                  (json.dumps([rel], ensure_ascii=False), qid))
+        c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'figure')",
+                  (qid, rel))
+        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    d["recognition_warnings"] = []
+    return _with_analysis_block(d)
+
 
 
 class CropNewBody(BaseModel):

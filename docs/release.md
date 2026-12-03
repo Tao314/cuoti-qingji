@@ -39,9 +39,10 @@ server {
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto $scheme;
         client_max_body_size 5m;   # 拍照单张上限 5MB
-        # 上传视觉最长 55 秒（后端已封顶）：proxy_read_timeout 务必放宽到 90 秒，
-        # 60 秒默认值只剩 5 秒余量，不够；不要小于 55 秒，否则上传先报 HTTP 504。
-        proxy_read_timeout 90s;
+        # 上传视觉最长 55 秒、整页识别最长 150 秒（后端已封顶）：
+        # proxy_read_timeout 务必放宽到 180 秒，60 秒默认值不够；
+        # 不要小于 150 秒，否则整页题多时先报 HTTP 504。
+        proxy_read_timeout 180s;
         proxy_connect_timeout 10s;
     }
 }

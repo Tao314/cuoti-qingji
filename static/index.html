@@ -125,7 +125,9 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <input type="file" id="direct-photo" accept="image/*" style="display:none" onchange="directEntry()">
       <button class="ghost" id="btn-direct-entry" style="display:none" onclick="document.getElementById('direct-photo').click()" title="一张图就是一道题：AI 直接读图、判对错、给错因和步骤，不切图；录入后待家长确认">直接录入</button>
       <input type="file" id="paper-photo" accept="image/*" style="display:none" onchange="paperEntry()">
-      <button class="ghost" id="btn-paper-entry" style="display:none" onclick="document.getElementById('paper-photo').click()" title="一张整页试卷图：AI 直接读整页、一次认出所有题目，不切图；每道待家长确认">试卷录入</button>
+      <button class="ghost" id="btn-paper-entry" style="display:none" onclick="document.getElementById('paper-photo').click()" title="一张整页试卷图：AI 直接读整页、一次最多认出 50 道题，不切图、不存整页图；每道待家长确认；有配图的题只留题目自己的配图">试卷录入</button>
+      <input type="file" id="camera-photo" accept="image/*" capture="environment" style="display:none" onchange="cameraPhoto()">
+      <button class="ghost" id="btn-camera" style="display:none" onclick="document.getElementById('camera-photo').click()" title="手机拍照录入：点开直接调相机，拍完选这是单题还是整页试卷，再走对应录入流程">拍照录入</button>
       <span class="muted" id="btn-add-hint" style="display:none">请先把图片转正（文字朝上）再上传；一张图可含多道题，AI 先切题再逐题识别</span>
     </div>
   </div>
@@ -285,7 +287,9 @@ function setSec(id,d){ const el=$(id); if(el) el.style.display=d; }
 function setTitle(t){ const el=$('page-title'); if(el) el.textContent=t; }
 function renderSubjectNav(){ $('subject-nav').innerHTML=curSubjects.map(s=>`<a data-subject="${esc(s)}" onclick="showSubject('${esc(s)}')">${esc(s)}</a>`).join('');
   document.querySelectorAll('#subject-nav a').forEach(a=>a.classList.toggle('on',a.dataset.subject===curSubject)); }
-function setAddBtn(v){ const b=$('btn-add'); if(b) b.style.display=v?'':'none'; const h=$('btn-add-hint'); if(h) h.style.display=v?'':'none'; const d=$('btn-direct-entry'); if(d) d.style.display=v?'':'none'; const p=$('btn-paper-entry'); if(p) p.style.display=v?'':'none'; }
+function setAddBtn(v){ const b=$('btn-add'); if(b) b.style.display=v?'':'none'; const h=$('btn-add-hint'); if(h) h.style.display=v?'':'none'; const d=$('btn-direct-entry'); if(d) d.style.display=v?'':'none'; const p=$('btn-paper-entry'); if(p) p.style.display=v?'':'none'; const cm=$('btn-camera'); if(cm) cm.style.display=(v&&isMobile())?'':'none'; }
+// 拍照录入只在移动端出现：粗指针（触屏手机/平板）才显示，桌面端没有这个按钮，上传入口不变。
+function isMobile(){ return !!(window.matchMedia&&window.matchMedia('(pointer: coarse)').matches); }
 // “＋ 添加错题”只在学科页出现：首页、工具区（重练/分析/变式/计划/待审校）、
 // 家长区（设置）一律不留，学科页是唯一入口。
 function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'数学'; curSubject=sub;
@@ -762,7 +766,14 @@ async function directEntryUpload(url,inputId,btnId,progress){
   }catch(e){ if(draftEl) draftEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 上传失败：'+esc(e.message||'请重试')+'，请重新选图再传。</p></div>'; }
   finally{ if(btn) btn.disabled=false; if(inp) inp.value=''; } }
 async function directEntry(){ await directEntryUpload('/api/questions/direct-entry','direct-photo','btn-direct-entry','正在直接录入这道题…'); }
-async function paperEntry(){ await directEntryUpload('/api/questions/paper-entry','paper-photo','btn-paper-entry','正在识别整页试卷…'); }
+async function paperEntry(){ await directEntryUpload('/api/questions/paper-entry','paper-photo','btn-paper-entry','正在识别整页试卷…（题多时可能要 1–2 分钟，请稍等）'); }
+// 拍照录入（只移动端）：点开直接调手机相机（capture="environment" 后置摄像头），
+// 拍完先选这是单题还是整页试卷，再走对应接口；桌面端没有这个按钮，上传入口不变。
+function cameraPhoto(){ const inp=$('camera-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return;
+  const draftEl=$('draft');
+  if(draftEl) draftEl.innerHTML=`<div class="card"><p>已拍好一张图，请选这是单题还是整页试卷：</p><p><button onclick="cameraUpload('/api/questions/direct-entry','正在直接录入这道题…',this)">单题直接录入</button> <button class="ghost" onclick="cameraUpload('/api/questions/paper-entry','正在识别整页试卷…（题多时可能要 1–2 分钟，请稍等）',this)">整页试卷录入</button> <button class="ghost" onclick="document.getElementById('camera-photo').click()">重拍</button></p><p class="muted">选完直接走录入流程，核对后才进题库。</p></div>`;
+  show('home'); }
+async function cameraUpload(url,progress,btn){ if(btn) btn.disabled=true; try{ await directEntryUpload(url,'camera-photo','btn-camera',progress); } finally{ if(btn) btn.disabled=false; } }
 // 切题/人工切题入口（2026-12-03 恢复切图）：上传先 AI 切题，一题一卡；
 // 切不出来的整张图留在 manual_crop_sources 里，前端渲染人工切题卡，家长在图上
 // 拖出区域再切（cropNewSave 走 /crop-new 出卡）；待人工切题的草稿卡（已有行，
@@ -798,7 +809,7 @@ function imgFail(img){ const p=document.createElement('p'); p.className='warn'; 
 // 人工切题框选：在图上按住拖出这道题的区域（指针事件，鼠标/触屏都行），
 // 坐标按 0～1000 相对坐标记在 cropSel 里，切题/直接识别时取用。
 let cropSel={}, cropDrag={};
-function cropHtml(key,src){ return `<div id="cropbox-${key}" style="position:relative;touch-action:none;user-select:none" onpointerdown="cropDown(event,'${key}')" onpointermove="cropMove(event,'${key}')" onpointerup="cropUp(event,'${key}')" onpointercancel="cropUp(event,'${key}')"><img src="/uploads/${esc(src)}" alt="待切原图" style="max-width:100%;height:auto;display:block" draggable="false" onerror="imgFail(this)"><div id="cropsel-${key}" style="position:absolute;border:2px solid #2563EB;background:rgba(37,99,235,.15);display:none"></div></div><p class="muted">在图上按住拖出这道题的区域，再点“切出这道题”。</p>`; }
+function cropHtml(key,src,hint){ return `<div id="cropbox-${key}" style="position:relative;touch-action:none;user-select:none" onpointerdown="cropDown(event,'${key}')" onpointermove="cropMove(event,'${key}')" onpointerup="cropUp(event,'${key}')" onpointercancel="cropUp(event,'${key}')"><img src="/uploads/${esc(src)}" alt="待切原图" style="max-width:100%;height:auto;display:block" draggable="false" onerror="imgFail(this)"><div id="cropsel-${key}" style="position:absolute;border:2px solid #2563EB;background:rgba(37,99,235,.15);display:none"></div></div><p class="muted">${hint||'在图上按住拖出这道题的区域，再点“切出这道题”。'}</p>`; }
 function cropPos(e,key){ const box=$('cropbox-'+key); if(!box) return null; const r=box.getBoundingClientRect();
   return [Math.max(0,Math.min(1000,(e.clientX-r.left)/r.width*1000)),Math.max(0,Math.min(1000,(e.clientY-r.top)/r.height*1000))]; }
 function cropShow(key){ const s=cropSel[key], el=$('cropsel-'+key);
@@ -874,6 +885,9 @@ function draftCard(q,idx){ const id=q.id; const failed=q.recognition_status==='f
   <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解（手写错误答案，原样）</label><textarea id="d-s-${id}" rows="2">${esc(q.student_answer||'')}</textarea></div><div class="ans-box right"><label class="req">正确答案</label><textarea id="d-a-${id}" rows="2">${esc(q.correct_answer||'')}</textarea></div></div>
   ${answerHintHtml(q)}
   ${cleanHtml(q)}
+  <input type="file" id="fig-${id}" accept="image/*" style="display:none" onchange="uploadFigure(${id},this)">
+  <button class="ghost" onclick="document.getElementById('fig-${id}').click()">${(q.figure_images||[]).length?'替换配图':'补充配图'}</button> <span class="muted">AI 没截出配图、或截得不对时，自己传一张该题的配图（截图）；传了就替换原来的配图。</span>
+  ${(q.source_image||q.original_image)?`<button class="ghost" onclick="toggleFigureCrop(${id},this,'${esc(q.source_image||q.original_image)}')">框选配图</button> <span class="muted">在整页图/原图上拖出配图区域，点保存配图；已有配图的会替换。</span><div id="figcrop-${id}"></div>`:''}
   <label>选项（印刷选项，每行一个）</label><textarea id="d-opt-${id}" rows="2">${esc((q.options||[]).join('\n'))}</textarea>
   <label>判题</label><select id="d-wrong-${id}"><option value="1" ${wrong?'selected':''}>做错了</option><option value="0" ${wrong?'':'selected'}>全对/没做</option></select>
   <label>看到的错</label><input id="d-o-${id}" value="${esc(q.observed_error||'')}">
@@ -918,6 +932,20 @@ async function retryRecognize(id,btn){ await withBtn(btn,async()=>{ const q=awai
 // 还没确认的卡片上出现（draftCard 里按 original_sliced/确认状态控制显示），
 // 识别完卡片就地重渲染，家长在卡上核对/改完再点确认勾选。
 async function recognizeCard(id,btn){ await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/recognize?profile=${pid}`,{method:'POST'}); const card=$('draft-'+id); if(card){ const tmp=document.createElement('div'); tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); } updateConfirmBtn(); }); }
+// 补充/替换配图：AI 没截出配图、或截得不对时，家长自己传一张该题的配图（截图）；
+// 传了就替换原来的配图（只留一张）。走 /api/questions/{id}/figure，不改文本和审核状态。
+async function uploadFigure(id,input){ const files=input&&input.files?[...input.files]:[]; if(!files.length) return; const btn=input.nextElementSibling; await withBtn(btn,async()=>{ const fd=new FormData(); fd.append('profile',pid); fd.append('file',files[0]); const q=await api(`/api/questions/${id}/figure?profile=${pid}`,{method:'POST',body:fd}); const card=$('draft-'+id); if(card){ const tmp=document.createElement('div'); tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); } updateConfirmBtn(); }); input.value=''; }
+// 人工框选配图：点“框选配图”展开整页图/原图，在图上拖出配图区域，点“保存配图”
+// 后端按框裁剪、保存为这道题的配图（/figure-crop）；已有配图的替换成新的。
+// 复用 cropHtml/cropBbox 框选；再点一次收起。
+function toggleFigureCrop(id,btn,src){ const box=$('figcrop-'+id); if(!box) return;
+  if(box.innerHTML){ box.innerHTML=''; btn.textContent='框选配图'; return; }
+  const key='fig-'+id;
+  box.innerHTML=cropHtml(key,src,'在图上按住拖出配图区域（几何图、实验图、统计图等），再点“保存配图”。')+`<button onclick="figureCropSave('${key}',${id},this)">保存配图</button> <span class="muted">只框题目自己的配图，不要框整页。</span>`;
+  btn.textContent='收起框选'; }
+async function figureCropSave(key,id,btn){ const bbox=cropBbox(key); if(!bbox) return;
+  await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/figure-crop`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,bbox})});
+  replaceWithDraftCard($('draft-'+id),q); }); }
 // 失败卡上的重试识别：没有草稿 id 可走 re-recognize，直接拿暂存的原图 File
 // 再调一次上传。成功则把失败卡换成草稿卡；仍失败则只改卡上的原因，按钮还在。
 async function retryFailedUpload(idx,btn){ const rec=failedUploads[idx];

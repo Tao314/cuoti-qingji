@@ -277,7 +277,8 @@ def test_direct_entry_confirm_can_edit_analysis(monkeypatch):
 # ---------- 整页试卷录入 ----------
 def test_paper_entry_success_multi(monkeypatch):
     """整页成功：一次认出 2 道，认出几道录几道；每道都有判对错+分析+步骤；
-    都进待确认；整页图是每道题的原图，不切图（sliced_count=0）。"""
+    都进待确认；整页图不存作原图（original_image 留空），只记 source_image
+    作去重锚点；每道已建分析任务（视觉只做轻识别，分析 Worker 文本另补）。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper", _paper_ok())
     r = _post_paper(_img_bytes())
@@ -304,8 +305,15 @@ def test_paper_entry_success_multi(monkeypatch):
         assert q["recognition_status"] == "draft"
         assert q["collection_status"] == "pending_collected"
         assert q["needs_manual_crop"] == 0
-    assert q1["original_image"] == q2["original_image"]  # 同一张整页图
-    assert (appmod.UPLOAD_DIR / q1["original_image"]).exists()
+    assert q1["original_image"] == "" and q2["original_image"] == ""  # 整页图不存作原图
+    assert q1["original_sliced"] == 0 and q2["original_sliced"] == 0
+    assert q1["source_image"] == q2["source_image"]  # 同一张整页图，只作去重锚点
+    assert (appmod.UPLOAD_DIR / q1["source_image"]).exists()
+    assert q1["figure_images"] == [] and q2["figure_images"] == []  # mock 没给配图区域
+    with appmod.conn() as c:
+        for q in qs:
+            assert c.execute("SELECT COUNT(*) FROM ai_tasks WHERE question_id=? AND task_type='analysis'",
+                             (q["id"],)).fetchone()[0] == 1
     today = client.get("/api/today?profile=1").json()
     assert all(t["id"] not in (q1["id"], q2["id"]) for t in today["questions"])
 
@@ -378,13 +386,15 @@ def test_paper_prompt_two_part_mechanism(monkeypatch):
     assert "paper" in stages, stages.keys()
     s = stages["paper"]
     assert "所有题目" in s["task_instruction"]
-    assert "不编造" in s["task_instruction"] and "待判断" in s["task_instruction"]
+    assert "不编造" in s["task_instruction"] and "不做错因分析" in s["task_instruction"]
     assert s["format_prompt"].startswith("以下输出格式为固定约束，优先级高于上面的任务说明")
     for f in ("question_text", "student_answer", "correct_answer", "is_wrong",
               "options", "error_type", "error_type_secondary", "error_reason",
               "knowledge_points", "solution_steps", "answer_status"):
         assert f in s["format_prompt"], f
-    assert "bbox" not in s["format_prompt"]  # 整页不切图，格式里没有区域字段
+    assert "figure_bbox" in s["format_prompt"]  # 只要题目自己的配图区域
+    # 格式里只有 figure_bbox 这一个带 bbox 的字段，没有题目区域字段
+    assert s["format_prompt"].count("bbox") == s["format_prompt"].count("figure_bbox")
     assert s["task_instruction"] == s["default_instruction"]
     assert s["task_instruction"] == llm_mod.PAPER_TASK_PROMPT
     assert s["format_prompt"] == llm_mod.PAPER_FORMAT_PROMPT
@@ -435,8 +445,10 @@ def test_paper_llm_uses_paper_key(monkeypatch):
     assert item["error_type_secondary"] == "计算错误"  # 合法且与主错因不同，保留
     assert item["solution_steps"] == ["a", "b", "c"]
     system = captured[0][0]["content"]
-    assert "所有题目" in system and "error_type_secondary" in system
-    assert "bbox" not in system
+    assert "所有题目" in system and "figure_bbox" in system
+    # 错因分析后台 Worker 另补：格式里明说不要输出这些字段，不是让视觉给
+    assert "不要输出 error_type" in system
+    assert system.count("bbox") == system.count("figure_bbox")  # 只有配图区域，没有题目区域
 
 
 # ---------- 前端：两个入口在，切图流程不动 ----------
@@ -446,7 +458,11 @@ def test_frontend_direct_and_paper_entries():
     for frag in ("直接录入", "试卷录入", "btn-direct-entry", "btn-paper-entry",
                  "direct-photo", "paper-photo", "function directEntry",
                  "function paperEntry", "/api/questions/direct-entry",
-                 "/api/questions/paper-entry"):
+                 "/api/questions/paper-entry",
+                 "补充配图", "框选配图", "function uploadFigure",
+                 "function toggleFigureCrop", "function figureCropSave",
+                 "拍照录入", "btn-camera", "camera-photo",
+                 "function cameraPhoto", "function cameraUpload", "function isMobile"):
         assert frag in html, f"missing frontend fragment: {frag}"
     # 切图流程原样不动：框选/切题卡片/待切标签还在
     for frag in ("function cropHtml", "function cropSave", "function cropNewSave",
@@ -455,3 +471,187 @@ def test_frontend_direct_and_paper_entries():
     # 确认表单本就能看/改分析：主错因、次错因、正确步骤字段在
     for frag in ("d-et-", "d-et2-", "d-steps-"):
         assert frag in html, f"missing confirm analysis fragment: {frag}"
+
+
+# ---------- 整页上限 50 道 + 截断抢救（llm 层） ----------
+def _paper_img(tmp_name="t.jpg"):
+    import tempfile
+    from pathlib import Path
+    img = Path(tempfile.mkdtemp()) / tmp_name
+    img.write_bytes(_img_bytes())
+    return str(img)
+
+
+def _paper_cfg():
+    return {"provider": "deepseek", "base_url": "x", "api_key": "k",
+            "vision_model": "deepseek-flash"}
+
+
+def test_paper_cap_50_and_warning(monkeypatch):
+    """整页上限 50 道：模型回 55 道只取前 50 道，警告明说，不静默截断；
+    走整页专用预算（150 秒 / 12000 token），不占上传那套 55 秒。"""
+    captured = {}
+
+    async def fake_fallback(messages, config, total_timeout, **kw):
+        captured["timeout"] = total_timeout
+        captured["max_tokens"] = kw.get("max_tokens")
+        items = [{"question_text": f"第{i}题：{i}+{i}=?", "student_answer": "",
+                  "correct_answer": str(i + i), "is_wrong": False,
+                  "options": [], "answer_status": "not_applicable"}
+                 for i in range(1, 56)]
+        return json.dumps({"questions": items}, ensure_ascii=False), "x"
+
+    monkeypatch.setattr(llm_mod, "_vision_with_fallback", fake_fallback)
+    out = asyncio.run(llm_mod.vision_recognize_paper(
+        _paper_img(), subject="数学", grade="初三", config=_paper_cfg()))
+    assert llm_mod.PAPER_MAX_QUESTIONS == 50
+    assert len(out["questions"]) == 50
+    assert out["questions"][0]["question_text"].startswith("第1题")
+    assert out["questions"][-1]["question_text"].startswith("第50题")
+    assert any("55 道题" in w and "前 50 道" in w for w in out["recognition_warnings"])
+    assert captured["timeout"] == llm_mod.PAPER_VISION_TIMEOUT == 150.0
+    assert captured["max_tokens"] == llm_mod.PAPER_MAX_TOKENS == 12000
+
+
+def test_paper_truncated_json_salvages_complete_questions(monkeypatch):
+    """整页输出被截断：已写完的题抢救回来 + 警告，不整页报废；
+    一个都救不出来才按解析失败抛。"""
+    items = [{"question_text": f"第{i}题：{i}+{i}=?", "student_answer": "x",
+              "correct_answer": str(i + i), "is_wrong": True,
+              "options": [], "answer_status": "confident"} for i in (1, 2, 3)]
+    full = json.dumps({"questions": items}, ensure_ascii=False)
+    raw_cut = full[:full.index("第3题") + 5]  # 第三道写一半截断
+
+    async def fake_cut(messages, config, total_timeout, **kw):
+        return raw_cut, "x"
+
+    monkeypatch.setattr(llm_mod, "_vision_with_fallback", fake_cut)
+    out = asyncio.run(llm_mod.vision_recognize_paper(
+        _paper_img(), subject="数学", grade="初三", config=_paper_cfg()))
+    assert len(out["questions"]) == 2
+    assert out["questions"][0]["question_text"].startswith("第1题")
+    assert any("截断" in w for w in out["recognition_warnings"])
+
+    async def fake_garbage(messages, config, total_timeout, **kw):
+        return "模型胡言乱语，没有 JSON", "x"
+
+    monkeypatch.setattr(llm_mod, "_vision_with_fallback", fake_garbage)
+    with pytest.raises(llm_mod.LLMError):
+        asyncio.run(llm_mod.vision_recognize_paper(
+            _paper_img(), subject="数学", grade="初三", config=_paper_cfg()))
+
+
+# ---------- 整页配图：AI 截取 + 人工上传 + 人工框选 ----------
+def _paper_fig(*a, **k):
+    async def _f(*a, **k):
+        return {"questions": [
+            _single_item(figure_bbox=[100, 100, 200, 200]),
+            _single_item(question_text="第二题：3+4=?", student_answer="",
+                         correct_answer="7", is_wrong=True,
+                         options=["A. 6", "B. 7"], error_type="待判断",
+                         error_type_secondary="", error_reason="",
+                         knowledge_points=["分数运算"],
+                         solution_steps=["3+4=7"], answer_status="not_applicable",
+                         figure_bbox=[0, 0, 5, 5]),
+        ], "recognition_warnings": [], "ai_raw_json": "{}",
+            "vision_model_used": "x"}
+    return _f
+
+
+def test_paper_entry_figure_bbox_cropped(monkeypatch):
+    """AI 给配图区域：合法的框从整页图截出存配图；太小的框不建图、不拿整页图冒充；
+    整页图本身不存作原图。"""
+    _clean(1)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper", _paper_fig())
+    r = _post_paper(_img_bytes())
+    assert r.status_code == 200, r.text
+    qs = r.json()["questions"]
+    assert len(qs[0]["figure_images"]) == 1
+    assert (appmod.UPLOAD_DIR / qs[0]["figure_images"][0]).exists()
+    assert qs[0]["original_image"] == ""  # 整页图不存作原图
+    assert qs[1]["figure_images"] == []
+
+
+def _post_figure(qid, data, name="fig.jpg"):
+    return client.post(f"/api/questions/{qid}/figure?profile=1",
+                       files={"file": (name, data, "image/jpeg")})
+
+
+def _paper_draft_ids(monkeypatch):
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper", _paper_ok())
+    return _post_paper(_img_bytes()).json()["questions"]
+
+
+def test_paper_figure_upload_add_and_replace(monkeypatch):
+    """补充配图：没配图的题传一张截图补上；再传一张替换旧的（只留一张，旧文件删掉）；
+    文本和原图状态不动；非图片 400。"""
+    _clean(1)
+    qs = _paper_draft_ids(monkeypatch)
+    qid = qs[0]["id"]
+    assert qs[0]["figure_images"] == []
+    r = _post_figure(qid, _img_bytes())
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["figure_images"]) == 1
+    first = body["figure_images"][0]
+    assert (appmod.UPLOAD_DIR / first).exists()
+    assert body["question_text"] == "第一题：2(x+3)=14，x=?"
+    assert body["original_image"] == ""
+    r = _post_figure(qid, _img_bytes())
+    assert r.status_code == 200, r.text
+    assert len(r.json()["figure_images"]) == 1
+    assert r.json()["figure_images"][0] != first
+    assert not (appmod.UPLOAD_DIR / first).exists()  # 旧配图删掉
+    r = client.post(f"/api/questions/{qid}/figure?profile=1",
+                    files={"file": ("t.txt", b"hello", "text/plain")})
+    assert r.status_code == 400
+
+
+def test_paper_figure_crop_from_source(monkeypatch):
+    """人工框选配图：在整页图（source_image）上拖框，后端裁剪存配图；再框一次替换旧的；
+    框太小 400；没图的题 400。"""
+    _clean(1)
+    qs = _paper_draft_ids(monkeypatch)
+    qid = qs[0]["id"]
+    src = qs[0]["source_image"]
+    assert src and (appmod.UPLOAD_DIR / src).exists()
+    r = client.post(f"/api/questions/{qid}/figure-crop",
+                    json={"profile": 1, "bbox": [100, 100, 200, 200]})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert len(body["figure_images"]) == 1
+    first = body["figure_images"][0]
+    assert (appmod.UPLOAD_DIR / first).exists()
+    assert body["original_image"] == "" and body["source_image"] == src  # 源图不动
+    assert body["question_text"] == "第一题：2(x+3)=14，x=?"
+    r = client.post(f"/api/questions/{qid}/figure-crop",
+                    json={"profile": 1, "bbox": [400, 400, 100, 100]})
+    assert r.status_code == 200, r.text
+    assert len(r.json()["figure_images"]) == 1
+    assert r.json()["figure_images"][0] != first
+    assert not (appmod.UPLOAD_DIR / first).exists()
+    r = client.post(f"/api/questions/{qid}/figure-crop",
+                    json={"profile": 1, "bbox": [0, 0, 5, 5]})
+    assert r.status_code == 400
+    m = client.post("/api/questions/manual", json={"profile": 1, "subject": "数学",
+                                                   "question_text": "手动题：1+1=?"})
+    assert m.status_code == 200, m.text
+    r = client.post(f"/api/questions/{m.json()['id']}/figure-crop",
+                    json={"profile": 1, "bbox": [100, 100, 200, 200]})
+    assert r.status_code == 400
+
+
+# ---------- 移动端拍照录入 ----------
+def test_camera_entry_mobile_only():
+    """拍照录入只移动端：相机 input 带 capture="environment"（后置摄像头），
+    桌面端 direct/paper 两个上传 input 不带 capture；按钮只在粗指针时由
+    setAddBtn 显示，桌面端不出现；拍完单题/整页各走对应接口。"""
+    html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                             "static/index.html"), encoding="utf-8").read()
+    assert 'id="camera-photo" accept="image/*" capture="environment"' in html
+    # 桌面端 direct/paper 两个上传 input 不带 capture，上传入口不变
+    assert 'id="direct-photo" accept="image/*" style="display:none"' in html
+    assert 'id="paper-photo" accept="image/*" style="display:none"' in html
+    assert "pointer: coarse" in html and "btn-camera" in html
+    assert "cameraUpload('/api/questions/direct-entry'" in html
+    assert "cameraUpload('/api/questions/paper-entry'" in html

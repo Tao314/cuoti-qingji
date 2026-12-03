@@ -143,28 +143,43 @@ error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计�
 RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 
 # 整页识别提示词（2026-12-03 Tristan 定，第二个录入接口：上传整张试卷图，
-# AI 直接读整页、一次认出里面所有题目，不切图）：每道题一次给全——题干/
-# 选项只认印的字、孩子答案原样录、简洁正确答案、判对错、错因分析（主+次）、
-# 知识点（1 主最多 2 辅）、正确步骤（最多 3 步）。第一段任务说明家长可在
-# 设置页改；第二段输出格式固定只读。prompt_key="paper"，和单题识别
-# （recognize）/切题（slice）/整图识别（vision）各用各的 key，不混用。
-PAPER_TASK_PROMPT = """识别这张整页试卷图里的所有题目，一道都不要漏，也不要把一道题拆成两道、不要把两道题并成一道。
+# AI 直接读整页、一次认出里面所有题目，不切图）：这一步只做轻识别——题干/
+# 选项只认印的字、孩子答案原样录、简洁正确答案、判对错，再加题目自己的
+# 配图区域（figure_bbox）；错因分析/知识点/步骤不由视觉给，由后台 Worker
+# 用文本模型逐题另补（见 app.py paper-entry 建分析任务），和上传第一阶段
+# 同一套两段式分工。一页最多 50 道题（2026-12-03 Tristan 定，10 道→50 道）。
+# 第一段任务说明家长可在设置页改；第二段输出格式固定只读。prompt_key="paper"，
+# 和单题识别（recognize）/切题（slice）/整图识别（vision）各用各的 key，不混用。
+PAPER_TASK_PROMPT = """识别这张整页试卷图里的所有题目，一道都不要漏，也不要把一道题拆成两道、不要把两道题并成一道；一页最多 50 道题。
 每道题：题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
 给出简洁正确答案（不写步骤），不确定留空、不编造；对照正确答案判对错：孩子答案和正确答案一致是答对，不一致是答错，没写答案是没做（不算做错）。
-错因分析：主错因只从固定 7 类里选，推不出来选待判断，不猜；次错因是固定 7 类里和主错因不同的另一类，推不出来留空、不猜；错因只说孩子答案错在哪一步，推不出来写空。
-知识点只从给出的候选里选，1 个主知识点、最多 2 个辅助，选不到留空，不要编新词。
-正确解题步骤最多 3 步，每步一句话，只按题目和正确答案推导，推不出来留空、不编造。"""
+题目本身有配图（几何图、实验图、统计图等）时，给出配图区域 figure_bbox；没有配图的题不给配图区域。
+这一步只认题目、答案和对错，不做错因分析、不关联知识点、不给解题步骤（后台另补）。"""
 
 PAPER_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
 只输出合法 JSON，不输出其他内容：{"questions": [...]}。
-每道题字段：question_text、student_answer、correct_answer、is_wrong、options、error_type、error_type_secondary、error_reason、knowledge_points、solution_steps、answer_status。
-error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计算错误/表达错误/粗心失误/待判断；error_type_secondary 只能是上面 7 类真错因之一、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，无就 []；answer_status：confident / uncertain / not_applicable。"""
+每道题字段：question_text、student_answer、correct_answer、is_wrong、options、answer_status、figure_bbox。
+options 是印刷选项，无就 []；answer_status：confident / uncertain / not_applicable。
+figure_bbox：题目自己的配图区域 [x,y,w,h]，0-1000 整数（x、y 是配图左上角，w、h 是宽高）；没有配图写 null；只要题目自己的配图，不要整页图。
+不要输出 error_type、error_type_secondary、error_reason、knowledge_points、solution_steps（后台文本分析另补）。
+questions 最多 50 道。"""
 
 PAPER_SYSTEM_PROMPT = PAPER_TASK_PROMPT + "\n" + PAPER_FORMAT_PROMPT
 
-# 整页识别输出上限（token）：一页多道题、每道带错因分析+步骤，输出比单题
-# 长得多，3000 不够；6000 够 10 道题用，总预算仍是上传那套 55 秒。
-PAPER_MAX_TOKENS = 6000
+# 整页识别上限（2026-12-03 Tristan 定：上限 10 道→50 道，网页版 DeepSeek
+# 一张试卷几十道都能认）：一页最多 50 道题，超过只取前 50 道并在
+# recognition_warnings 里明说，不静默截断。MAX_QUESTIONS_PER_IMAGE=10
+# 只管上传第一阶段（vision）和切题（slice），整页另走这套预算。
+PAPER_MAX_QUESTIONS = 50
+# 整页识别输出上限（token）：只认题目+答案+对错（轻字段，错因/知识点/
+# 步骤由后台文本分析另补），每道约 150 token，50 道约 7500；12000
+# 留余量。6000 只够 10 道全分析用，50 道全分析要 3 万 token，单次
+# 调用放不下（DeepSeek 上限 8192），所以视觉只做轻识别、不做全分析。
+PAPER_MAX_TOKENS = 12000
+# 整页识别总预算（秒）：输出量是 10 道的 5 倍，生成时间跟着涨，55 秒
+# 不够；150 秒。nginx proxy_read_timeout 要同步放宽到 180 秒（见
+# docs/release.md），否则反代先报 504。上传/重识仍是 55 秒那套，不动。
+PAPER_VISION_TIMEOUT = 150.0
 
 QA_TASK_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。"""
 
@@ -768,6 +783,8 @@ def _normalize_recognize_item(data):
     错因不在固定 8 值里一律归待判断（不猜）；次错因不在 7 类真错因里、
     或和主错因相同的一律留空；解题步骤最多 3 步；知识点最多 3 个（1 主最多 2 辅）；
     is_wrong 没给默认 true（有正确答案可再按答案重算，见 app.py）。
+    figure_bbox：题目自己的配图区域 [x,y,w,h]，不合法/没有就是 None
+    （调用方按无配图处理，不拿整页图冒充）。
     没写答案（student_answer 为空）时 answer_status 一律记 not_applicable。"""
     if isinstance(data, dict) and isinstance(data.get("questions"), list):
         items = [x for x in data["questions"] if isinstance(x, dict)]
@@ -816,6 +833,7 @@ def _normalize_recognize_item(data):
         "error_reason": _s("error_reason"), "knowledge_points": kps,
         "solution_steps": steps,
         "answer_status": ans_status,
+        "figure_bbox": _parse_bbox(data.get("figure_bbox")),
     }
 
 
@@ -881,23 +899,79 @@ async def vision_recognize_card(image_path, subject="", grade="", config=None,
     return item
 
 
+def _salvage_questions_array(raw):
+    """从被截断的整页识别输出里抢救已完整的题目对象：输出写到一半被
+    max_tokens 截断时，整段 JSON 解析失败；但数组里已经写完的 {...}
+    对象还是好的，一个个抠出来、能救几道回几道，不整页报废。
+    扫描 "questions" 数组，按花括号配对切对象（字符串/转义内的大括号
+    不计数）；最后一个没写完的对象丢掉，解析失败的对象也丢掉。
+    返回 [dict, ...]，一个都救不出来返回 []。"""
+    start = raw.find('"questions"')
+    if start < 0:
+        return []
+    arr = raw.find("[", start)
+    if arr < 0:
+        return []
+    items, i, n = [], arr + 1, len(raw)
+    while i < n:
+        while i < n and raw[i] in " \t\r\n,":
+            i += 1
+        if i >= n or raw[i] != "{":
+            break
+        depth, in_str, esc, j = 0, False, False, i
+        while j < n:
+            ch = raw[j]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        j += 1
+                        break
+            j += 1
+        if depth != 0:
+            break  # 最后一个对象没写完，丢掉
+        try:
+            obj = json.loads(raw[i:j])
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, dict):
+            items.append(obj)
+        i = j
+    return items
+
+
 async def vision_recognize_paper(image_path, subject="", grade="", config=None,
                                  task_instruction=None, candidate_kps=None):
     """第二个录入接口：整页识别。拿一张整页试卷图再让视觉模型处理一次，
-    一次认出里面所有题目，不切图、不框区域：每道题一次给全——题干/选项
-    只认印的字、孩子答案原样录、简洁正确答案、判对错、错因分析（主+次，
-    固定 7 类 + 待判断，不猜）、知识点（只从候选里选，1 主最多 2 辅）、
-    正确步骤（最多 3 步）。
+    一次认出里面所有题目，不切图、不框题目区域：这一步只做轻识别——题干/
+    选项只认印的字、孩子答案原样录、简洁正确答案、判对错，再加题目自己的
+    配图区域（figure_bbox，[x,y,w,h]）；错因分析（主+次）、知识点、正确步骤
+    不由视觉给，由调用方（app.py paper-entry）给每道建分析任务、Worker 用
+    文本模型逐题另补。
     走 prompt_key="paper"（build_system_prompt("paper")），不走单题识别
     （recognize）/切题（slice）/整图识别（vision）的 key；候选知识点名
     只进 user 消息，不动 system 提示词。逐题规范化复用
     _normalize_recognize_item（和单题同一套校验）；题干答案双空的题丢掉，
-    识别出几道就返回几道，最多 MAX_QUESTIONS_PER_IMAGE 道。
+    识别出几道就返回几道，最多 PAPER_MAX_QUESTIONS=50 道，超过在
+    recognition_warnings 里明说，不静默截断。
     返回 {"questions": [...], "recognition_warnings": [...], "ai_raw_json": raw,
     "vision_model_used": model}。一道可用题都没有、JSON 解析失败、超时/
     限流都抛 LLMError，调用方按识别失败处理（只留一张失败卡，不建空题）。
-    预算走上传那套：55 秒、最多 2 个模型、429 只重试 1 次等 5 秒；输出
-    上限 PAPER_MAX_TOKENS=6000（一页多道题、每道带分析，3000 不够）。"""
+    输出被截断（JSON 写一半）时抢救已完整的题目对象（见 _salvage_questions_array），
+    能救几道回几道 + 警告，不整页报废。
+    预算走整页那套：PAPER_VISION_TIMEOUT=150 秒、最多 2 个模型、429 只重试
+    1 次等 5 秒；输出上限 PAPER_MAX_TOKENS=12000。"""
     provider = ((config or {}).get("provider") or PROVIDER).lower()
     if config:
         base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
@@ -930,7 +1004,7 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     started = time.monotonic()
     try:
         raw, model_used = await _vision_with_fallback(
-            messages, cfg, UPLOAD_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
+            messages, cfg, PAPER_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
             rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
             rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
             rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
@@ -940,7 +1014,17 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
         raise
     _log_prompt_call("paper", model_used, True)
     logger.info("整页识别耗时 %.1fs（模型 %s）", time.monotonic() - started, model_used)
-    data = _parse_json(raw)
+    # 输出被截断（JSON 写一半）时抢救已完整的题目对象，能救几道回几道；
+    # 一个都救不出来才按解析失败抛。
+    truncated = False
+    try:
+        data = _parse_json(raw)
+    except LLMError:
+        salvaged = _salvage_questions_array(raw)
+        if not salvaged:
+            raise
+        data = {"questions": salvaged}
+        truncated = True
     top_warnings = data.get("recognition_warnings")
     top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
     raw_items = data.get("questions")
@@ -951,10 +1035,13 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     else:
         raw_items, total = [], 0
     items = [it for it in (_normalize_recognize_item(x) for x in raw_items) if it]
-    if total > MAX_QUESTIONS_PER_IMAGE:
+    if truncated:
         top_warnings = top_warnings + [
-            f"图上共认出 {total} 道题，只取前 {MAX_QUESTIONS_PER_IMAGE} 道"]
-    items = items[:MAX_QUESTIONS_PER_IMAGE]
+            f"整页输出被截断，只认出前 {len(items)} 道，剩下的请分批传或手动补"]
+    if total > PAPER_MAX_QUESTIONS:
+        top_warnings = top_warnings + [
+            f"图上共认出 {total} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
+    items = items[:PAPER_MAX_QUESTIONS]
     if not items:
         raise LLMError("整页识别没有返回可用内容（没有识别出题目）")
     return {"questions": items, "recognition_warnings": top_warnings,
