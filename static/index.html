@@ -104,7 +104,6 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div class="sub">工具</div>
     <a data-page="review" onclick="show('review')">错题重练</a>
     <div class="sub">家长</div>
-    <a data-page="reviewq" onclick="show('reviewq')">待审校</a>
     <a data-page="trash" id="nav-trash" style="display:none" onclick="show('trash')">回收站</a>
     <a data-page="settings" onclick="show('settings')">系统设置</a>
   </nav>
@@ -131,7 +130,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <span class="muted" id="btn-add-hint" style="display:none">请先把图片转正（文字朝上）再上传；一张图可含多道题，AI 先切题再逐题识别</span>
     </div>
   </div>
-  <div id="draft"></div>
+  <div id="draft" style="display:none"></div>
 
   <!-- 首页总览 -->
   <section id="sec-home">
@@ -163,6 +162,9 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="batch-all" style="width:auto" onchange="toggleBatchAll(this)"> 全选</label>
       <span id="batch-count" class="muted"></span>
       <button class="ghost danger" id="batch-del-btn" style="display:none;background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="batchDelete()">批量删除</button>
+      <span id="unconfirmed-count" class="muted"></span>
+      <button class="ghost" id="btn-confirm-all-unconfirmed" disabled onclick="confirmAllUnconfirmed(this)">一键全部录入</button>
+      <button class="ghost danger" id="btn-clear-unconfirmed" disabled style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="clearUnconfirmed(this)">清空未确认</button>
     </div><div id="subject-list"></div></div>
     <div class="card" id="edit-card" style="display:none"><h3>编辑错题</h3>
       <label>题目</label><textarea id="e-q" rows="2"></textarea>
@@ -195,14 +197,6 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div id="round" style="margin-top:12px"></div>
     </div>
     <div class="card"><h3>复习历史</h3><div id="review-history"><p class="muted">加载中…</p></div></div>
-  </section>
-
-  <!-- 待审校（家长同一处看） -->
-  <section id="sec-reviewq" style="display:none">
-    <div class="card"><h3>待审校</h3>
-      <p class="muted">识别失败、低置信度、AI 推测错因待确认的题都在这里。点“通过并进复习”确认后才进复习计划；也可以先点“编辑”改好再通过。</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span class="muted" id="reviewq-count"></span><span class="muted" id="reviewq-subject-note"></span></div>
-      <div id="reviewq-list"></div></div>
   </section>
 
   <!-- 回收站（家长，仅管理员；只接现有后端接口，不改删除/恢复逻辑） -->
@@ -243,7 +237,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     </div>
     <!-- 2026-12-03：只留收集 + 错题重练两条线，清理空题入口隐藏（接口和按钮代码留着） -->
     <div class="card" style="display:none"><h3>清理空题</h3>
-      <p class="muted">识别失败攒下的空题（题目为空的草稿/失败题）一键删掉，已确认的题不动。删完待审校和各列表里就不再出现“(无题干)”的空卡。</p>
+      <p class="muted">识别失败攒下的空题（题目为空的草稿/失败题）一键删掉，已确认的题不动。删完各列表里就不再出现“(无题干)”的空卡。</p>
       <button class="ghost" id="btn-cleanup-empty" onclick="cleanupEmpty()">清理空题</button>
       <p id="cleanup-status" class="muted"></p>
     </div>
@@ -278,7 +272,7 @@ function tex(el){ if(window.renderMathInElement){ try{ renderMathInElement(el,{d
 function mathHtml(t){ return esc(t); } // KaTeX 由 tex() 对容器统一渲染
 async function api(p,o){const r=await fetch(p,o);if(r.status===401){location.href='/login';throw new Error('请先登录');}const t=await r.json().catch(()=>({}));if(!r.ok)throw new Error(t.detail||t.message||('HTTP '+r.status));return t}
 async function withBtn(btn,fn){ if(!btn){ try{ await fn(); }catch(e){ alert(e.message); } return; } if(btn.disabled) return; btn.disabled=true; try{ await fn(); }catch(e){ alert(e.message); } finally{ btn.disabled=false; } }
-const TITLES={home:'首页总览',review:'错题重练',reviewq:'待审校',trash:'回收站',settings:'系统设置'};
+const TITLES={home:'首页总览',review:'错题重练',trash:'回收站',settings:'系统设置'};
 const ERR_TYPES=['概念不清','知识遗忘','方法错误','审题错误','计算错误','表达错误','粗心失误','待判断'];
 const ERR_TYPES_REAL=ERR_TYPES.slice(0,7);
 function errOpts(sel,allowPending){ const list=allowPending?ERR_TYPES:ERR_TYPES_REAL;
@@ -290,26 +284,26 @@ function renderSubjectNav(){ $('subject-nav').innerHTML=curSubjects.map(s=>`<a d
 function setAddBtn(v){ const b=$('btn-add'); if(b) b.style.display=v?'':'none'; const h=$('btn-add-hint'); if(h) h.style.display=v?'':'none'; const d=$('btn-direct-entry'); if(d) d.style.display=v?'':'none'; const p=$('btn-paper-entry'); if(p) p.style.display=v?'':'none'; const cm=$('btn-camera'); if(cm) cm.style.display=(v&&isMobile())?'':'none'; }
 // 拍照录入只在移动端出现：粗指针（触屏手机/平板）才显示，桌面端没有这个按钮，上传入口不变。
 function isMobile(){ return !!(window.matchMedia&&window.matchMedia('(pointer: coarse)').matches); }
-// “＋ 添加错题”只在学科页出现：首页、工具区（重练/分析/变式/计划/待审校）、
+// “＋ 添加错题”只在学科页出现：首页、工具区（重练/分析/变式/计划）、
 // 家长区（设置）一律不留，学科页是唯一入口。
 function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'数学'; curSubject=sub;
   setAddBtn(true);
-  const dr0=$('draft'); if(dr0) dr0.style.display='';  // 学科页恢复草稿区（回收站页藏起来了）
+  const dr0=$('draft'); if(dr0) dr0.style.display='';  // 草稿区只在学科页显示
   for(const x of Object.keys(TITLES)) setSec('sec-'+x,'none');
   setSec('sec-subject','block'); setTitle(sub);
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
   loadSubject(sub); window.scrollTo(0,0); }
 function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   setAddBtn(false);
-  // 2026-12-03：草稿区 #draft 在 main 顶部全局共用，回收站页藏起来，只显示
-  // 回收站本身；切走其他页再恢复（草稿内容不动，只是 display 切换）。
-  const dr=$('draft'); if(dr) dr.style.display=s==='trash'?'none':'';
+  // 2026-12-03：未录入的草稿只在学科页出现——#draft 只在 showSubject 里显示；
+  // 首页/重练/回收站/设置切过来都藏起来（草稿内容不动，只是 display 切换），
+  // 各页只显示自己该显示的题，已确认的进题库/复习，未确认的只在学科页录入/确认。
+  const dr=$('draft'); if(dr) dr.style.display='none';
   for(const x of Object.keys(TITLES)) setSec('sec-'+x,x===s?'block':'none');
   setSec('sec-subject','none');
   setTitle(TITLES[s]||'');
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.page===s));
   if(s==='home')loadHome(); if(s==='review')loadReview();
-  if(s==='reviewq')loadReviewQueue();
   if(s==='trash')loadTrash();
   if(s==='settings')loadSettings(); window.scrollTo(0,0); }
 async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
@@ -345,7 +339,6 @@ async function reloadCurrentPage(){ const sec=visibleSection();
   if(sec==='subject'){ showSubject(curSubject); return; }  // 新孩子若没有当前学科，curSubject 已在 refreshSubjects 里切到该孩子第一科
   if(sec==='home') await loadHome();
   else if(sec==='review'){ resetReviewState(); await loadReview(); }
-  else if(sec==='reviewq') await loadReviewQueue();
   else if(sec==='trash') await loadTrash();
   else if(sec==='settings') await loadSettings(); }
 async function loadAll(){ pid=+$('profile').value; const p=profiles.find(x=>x.id===pid); if(!p) return;
@@ -406,8 +399,7 @@ function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><l
 //    手写解答会泄露答案，只在审阅视图核对用）；错解、正确答案、错因、步骤全
 //    隐去；提交判对错后才在同一张卡上追加对照区（答案对照 + 步骤 + 错因 +
 //    知识点 + 下次复习）。
-//  审阅视图（待确认草稿 draftCard、题库 qCard、待审校 loadReviewQueue、
-//    回收站 loadTrash）：按需全显，字段顺序固定如下。
+//  审阅视图（待确认草稿 draftCard、题库 qCard、回收站 loadTrash）：按需全显，字段顺序固定如下。
 // 字段顺序（自上而下）：
 //   1 状态标签行（家长审核/已收录/待人工切题/识别失败/待审校原因/掌握状态）
 //   2 题干  3 选项  4 题目配图  5 单题原图（sliceImgHtml；只在审阅视图：
@@ -447,9 +439,13 @@ let batchSel=new Set(); let subjectQs=[];
 function qStatusLabel(q){ if(q.recognition_status==='failed') return '识别失败';
   if(q.recognition_status==='confirmed'||q.recognition_status==='mastered') return q.collection_status==='collected'?'正式':'待审核';
   return '草稿'; }
+// 未确认 = 还没正式收录（待家长确认）：草稿/失败/待人工切题都在内；
+// 学科页 /api/questions 全量返回这些题，卡片上直接确认或删除，不再经过待审校页。
+function isUnconfirmed(q){ return q.collection_status!=='collected'||(q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered'); }
 // 题库卡（审阅视图）：状态标签 + 题干 + 选项 + 配图 + 单题原图 + 错因 +
 // 知识点 + 元信息；错解/正确答案/步骤默认不展开，点“看解析”才进
-// #steps-{id} 折叠区（showSteps 填）。
+// #steps-{id} 折叠区（showSteps 填）。未确认的题卡上多一个“确认录入”按钮，
+// 点了直接按卡上现有内容确认入库（确认接口不变）；不想要就点“删除”进回收站。
 function qCard(q,home,batch){ return `<div class="card">${batch?`<label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" class="batch-cb" style="width:auto" ${batchSel.has(q.id)?'checked':''} onchange="toggleBatch(${q.id},this.checked)"> <span class="muted">选这道题（${esc(qStatusLabel(q))}）</span></label>`:''}${qStatusLabel(q)==='正式'?'':`<span class="tag warn">${esc(qStatusLabel(q))}</span> `}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
   ${cleanHtml(q)}
   ${sliceImgHtml(q)}
@@ -457,6 +453,7 @@ function qCard(q,home,batch){ return `<div class="card">${batch?`<label style="d
   ${kpHtml(q)}
   ${metaLine(q,{stage:true,created:true})}
   <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+  ${isUnconfirmed(q)?`<button onclick="confirmFromCard(${q.id},this)">确认录入</button>`:''}
   <button onclick="showSteps(${q.id})">看解析</button>
   <button class="ghost" onclick="markMastered(${q.id},this)">标记已掌握</button>
   <button class="ghost" onclick="openEdit(${q.id})">编辑</button>
@@ -471,7 +468,13 @@ async function delQ(id,btn){ if(!confirm('确定删除这道错题？'))return;
   await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'DELETE'}); loadHome(); loadSubject(curSubject); }); }
 function updateBatchBar(){ const n=batchSel.size; const c=$('batch-count'); if(c) c.textContent=n?`已选 ${n} 道`:'';
   const b=$('batch-del-btn'); if(b){ b.style.display=n?'':'none'; b.textContent=`批量删除（${n} 道）`; }
-  const a=$('batch-all'); if(a) a.checked=subjectQs.length>0&&subjectQs.every(q=>batchSel.has(q.id)); }
+  const a=$('batch-all'); if(a) a.checked=subjectQs.length>0&&subjectQs.every(q=>batchSel.has(q.id));
+  // 未确认计数 + 两个批量按钮的可用状态（0 道时灰掉，点不了）：
+  // 一键全部录入 / 清空未确认只针对当前学科当前孩子的未确认题。
+  const un=(subjectQs||[]).filter(isUnconfirmed);
+  const uc=$('unconfirmed-count'); if(uc) uc.textContent=un.length?`未确认 ${un.length} 道`:'';
+  const ca=$('btn-confirm-all-unconfirmed'); if(ca) ca.disabled=!un.length;
+  const cl=$('btn-clear-unconfirmed'); if(cl) cl.disabled=!un.length; }
 function toggleBatch(id,checked){ if(checked) batchSel.add(id); else batchSel.delete(id); updateBatchBar(); }
 function toggleBatchAll(cb){ if(cb.checked) subjectQs.forEach(q=>batchSel.add(q.id)); else batchSel.clear();
   document.querySelectorAll('.batch-cb').forEach(el=>{ el.checked=cb.checked; }); updateBatchBar(); }
@@ -482,6 +485,56 @@ async function batchDelete(){ const ids=[...batchSel]; if(!ids.length) return;
   try{ await api('/api/questions/batch-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,ids})}); }
   catch(e){ alert(e.message); return; }
   batchSel.clear(); loadHome(); loadSubject(curSubject); }
+// 卡片上确认/删除（2026-12-03 待审校页删掉后，未确认题的唯一处理口就是
+// 学科页题库卡 + 顶部草稿卡；确认走原 /confirm 接口，逻辑不动；删除走原
+// 单删接口，软删进回收站、可恢复；删/批量删只认管理员，后端 403 时弹提示）。
+function confirmBodyFrom(q){ return {question_text:q.question_text,student_answer:q.student_answer||'',correct_answer:q.correct_answer||'',subject:q.subject,question_type:q.question_type||'',observed_error:q.observed_error||'',error_reason:q.error_reason||'',error_type:q.error_type||'',error_type_secondary:q.error_type_secondary||'',knowledge_points:q.knowledge_points||[],solution_steps:q.solution_steps||[],options:q.options||[],is_wrong:!!q.is_wrong,difficulty:q.difficulty||'normal'}; }
+// 题库卡“确认录入”：按卡上现有内容直接确认入库；没题干/待人工切题的确认不了，
+// 先提示、让家长点“编辑”补好或先切题，不要静默 400。
+async function confirmFromCard(id,btn){
+  await withBtn(btn,async()=>{
+    const q=await api(`/api/questions/${id}?profile=${pid}`);
+    if(!(q.question_text||'').trim()){ alert('这道题还没题干，确认不了：请先点“编辑”补上题干再确认。'); return; }
+    if(q.needs_manual_crop){ alert('这道题还没有单题原图，请先人工切题或直接识别整张图，再确认。'); return; }
+    const r=await api(`/api/questions/${id}/confirm?profile=${pid}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(confirmBodyFrom(q))});
+    if(r&&r.duplicate_warning) alert(r.duplicate_warning);
+    loadHome(); loadSubject(curSubject); }); }
+// 草稿卡“删除”：和题库卡删除同一接口，删后卡片就地消失、进回收站可恢复。
+async function delDraft(id,btn){ if(!confirm('确定删除这道题？删后进回收站，可恢复。'))return;
+  await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'DELETE'}); const card=$('draft-'+id); if(card) card.remove(); updateConfirmBtn(); loadHome(); loadSubject(curSubject); }); }
+// 一键全部录入：只录当前学科当前孩子的未确认题；识别失败、没题干、
+// 没正确答案、待人工切题的跳过不录入，录完报录了几道、跳过几道和每道跳过原因。
+async function confirmAllUnconfirmed(btn){
+  const list=(subjectQs||[]).filter(isUnconfirmed);
+  if(!list.length) return;
+  if(!confirm(`确定把当前学科 ${curSubject} 的 ${list.length} 道未确认题一次性确认录入吗？确认后正式入库、进复习队列；识别失败、没题干、没正确答案、待人工切题的题会跳过不录入。`)) return;
+  await withBtn(btn,async()=>{
+    let ok=0; const skipped=[];
+    for(const q of list){
+      if(q.recognition_status==='failed'){ skipped.push({id:q.id,reason:'识别失败'}); continue; }
+      if(!(q.question_text||'').trim()){ skipped.push({id:q.id,reason:'没题干'}); continue; }
+      if(!(q.correct_answer||'').trim()){ skipped.push({id:q.id,reason:'没正确答案'}); continue; }
+      if(q.needs_manual_crop){ skipped.push({id:q.id,reason:'待人工切题'}); continue; }
+      try{ await api(`/api/questions/${q.id}/confirm?profile=${pid}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(confirmBodyFrom(q))}); ok++; }
+      catch(e){ skipped.push({id:q.id,reason:e.message||'确认失败'}); }
+    }
+    const lines=[`已录入 ${ok} 道，跳过 ${skipped.length} 道。`];
+    if(skipped.length) lines.push('跳过的题：'+skipped.map(s=>`第 ${s.id} 题（${s.reason}）`).join('、')+'。跳过的题仍留在未确认里，可改好再确认，或删除。');
+    alert(lines.join('\n'));
+    loadHome(); await loadSubject(curSubject); });
+  updateBatchBar(); }
+// 清空未确认：一次删掉当前学科当前孩子的全部未确认题，走批量删除接口，
+// 删后进回收站、可恢复；确认框里说清数量。
+async function clearUnconfirmed(btn){
+  const list=(subjectQs||[]).filter(isUnconfirmed);
+  if(!list.length) return;
+  const ids=list.map(q=>q.id);
+  if(!confirm(`确定清空当前学科 ${curSubject} 的 ${list.length} 道未确认题吗？删后进回收站、可恢复。`)) return;
+  await withBtn(btn,async()=>{
+    try{ await api('/api/questions/batch-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,ids})}); }
+    catch(e){ alert(e.message); return; }
+    loadHome(); await loadSubject(curSubject); });
+  updateBatchBar(); }
 async function loadSubject(sub){ curSubject=sub; const s=await api(`/api/stats?profile=${pid}`);
   const bs=(s.by_subject||[]).find(x=>x.subject===sub)||{total:0,due:0,mastered:0};
   const rate=bs.total?Math.round(bs.mastered/bs.total*100):0;
@@ -597,17 +650,6 @@ async function loadReviewHistory(){ const box=$('review-history'); if(!box) retu
   try{ const h=await api(`/api/review/history?profile=${pid}&limit=20`); const list=Array.isArray(h)?h:[];
     box.innerHTML=list.map(r=>`<div class="kv"><span>${esc((r.question_text||'').slice(0,24))} · ${esc(r.subject||'')}</span><span>${esc(r.review_date||'')} · ${r.result==='correct'?'做对':'做错'}${r.hint_used?' · 用过提示':''}</span></div>`).join('')||'<p class="muted">暂无复习记录。</p>';
   }catch(e){ box.innerHTML='<p class="muted">复习历史加载失败：'+esc(e.message||e)+'</p>'; } }
-async function loadReviewQueue(){ // 学科跟随导航当前学科（curSubject），本页不再留学科下拉
-  const sub=curSubject||'';
-  const qs=await api(`/api/admin/review-queue?profile=${pid}`+(sub?`&subject=${encodeURIComponent(sub)}`:''));
-  const cnt=$('reviewq-count'); if(cnt) cnt.textContent=`共 ${qs.length} 条待审校`;
-  const note=$('reviewq-subject-note'); if(note) note.textContent=sub?`当前学科：${sub}（切导航里的学科切换）`:'';
-  $('reviewq-list').innerHTML=qs.map(q=>`<div class="card"><span class="tag warn">${esc(q.review_reason||'待审校')}</span> ${gateHtml(q)}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
-  ${cleanHtml(q)}${sliceImgHtml(q)}${analysisHtml(q)}
-  ${ansPair(q)}${errLine(q)}${kpHtml(q)}
-  ${metaLine(q,{stage:true,created:true,extra:[`识别：${esc(q.recognition_status)}`,`置信度：${esc(q.confidence||'')}`]})}<br>
-  <button class="ghost" onclick="openEdit(${q.id})">编辑</button></div>`).join('')||'<p class="muted">没有待审校的题。</p>';
-  tex($('sec-reviewq')); }
 // 回收站：只接现有后端接口 GET /api/admin/trash、POST .../restore、POST .../purge；
 // 列表按当前孩子过滤（?profile=pid），每项显示题干、学科、删除时间、删除前状态。
 const PREV_STATUS={pending:'待确认',reviewing:'审校中',archived:'已归档'};
@@ -755,7 +797,7 @@ async function upload(){ const files=[...(($('photo')&&$('photo').files)||[])]; 
       // 多图节流：每张之间歇 2 秒再发下一张，避免一次多张瞬间撞 GLM 限流 429。
       if(i<files.length-1){ const prog2=$('upload-progress'); if(prog2) prog2.textContent=`第 ${i+1}/${files.length} 个文件已发，歇 2 秒再发下一个（防 GLM 限流）…`; await new Promise(r=>setTimeout(r,2000)); }
     }
-    renderDrafts(drafts,failures,sources,notices); show('home');
+    renderDrafts(drafts,failures,sources,notices); showSubject(curSubject);
   } finally { if(btn) btn.disabled=false; const ph=$('photo'); if(ph) ph.value=''; } }
 // 直接录入两条线（2026-12-03 Tristan 定，和上传切图并行，不动切图流程）：
 // 直接录入：一张单题图 → /api/questions/direct-entry；试卷录入：一张整页
@@ -770,7 +812,7 @@ async function directEntryUpload(url,inputId,btnId,progress){
     const q=await api(url,{method:'POST',body:fd}); const items=normalizeDrafts(q);
     const notices=q.duplicates?[(q.message||'这张图已经传过了，不重复建卡')]:[];
     if(!items.length){ if(draftEl) draftEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 没有识别出题目：'+esc(((q.recognition_warnings||[]).join('；'))||q.message||'请重试或手动录入')+'</p></div>'; return; }
-    renderDrafts(items,[],[],notices); show('home');
+    renderDrafts(items,[],[],notices); showSubject(curSubject);
   }catch(e){ if(draftEl) draftEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 上传失败：'+esc(e.message||'请重试')+'，请重新选图再传。</p></div>'; }
   finally{ if(btn) btn.disabled=false; if(inp) inp.value=''; } }
 async function directEntry(){ await directEntryUpload('/api/questions/direct-entry','direct-photo','btn-direct-entry','正在直接录入这道题…'); }
@@ -780,7 +822,7 @@ async function paperEntry(){ await directEntryUpload('/api/questions/paper-entry
 function cameraPhoto(){ const inp=$('camera-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return;
   const draftEl=$('draft');
   if(draftEl) draftEl.innerHTML=`<div class="card"><p>已拍好一张图，请选这是单题还是整页试卷：</p><p><button onclick="cameraUpload('/api/questions/direct-entry','正在直接录入这道题…',this)">单题直接录入</button> <button class="ghost" onclick="cameraUpload('/api/questions/paper-entry','正在识别整页试卷…（题多时可能要 1–2 分钟，请稍等）',this)">整页试卷录入</button> <button class="ghost" onclick="document.getElementById('camera-photo').click()">重拍</button></p><p class="muted">选完直接走录入流程，核对后才进题库。</p></div>`;
-  show('home'); }
+  showSubject(curSubject); }
 async function cameraUpload(url,progress,btn){ if(btn) btn.disabled=true; try{ await directEntryUpload(url,'camera-photo','btn-camera',progress); } finally{ if(btn) btn.disabled=false; } }
 // 切题/人工切题入口（2026-12-03 恢复切图）：上传先 AI 切题，一题一卡；
 // 切不出来的整张图留在 manual_crop_sources 里，前端渲染人工切题卡，家长在图上
@@ -871,7 +913,7 @@ async function retryAnalysis(id,btn){ await withBtn(btn,async()=>{ const ts=awai
   await api(`/api/analysis/${t.id}/retry`,{method:'POST'});
   const card=$('draft-'+id);
   if(card){ const q=await api(`/api/questions/${id}?profile=${pid}`); const tmp=document.createElement('div'); tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); }
-  loadReviewQueue(); }); }
+  }); }
 function draftCard(q,idx){ const id=q.id; const failed=q.recognition_status==='failed';
   // 默认勾选只看 is_wrong：做错了默认勾选，全对/没做的默认不勾选；
   // 老草稿没有 is_wrong 字段时按做错了处理（以前只认错题）。
@@ -904,7 +946,8 @@ function draftCard(q,idx){ const id=q.id; const failed=q.recognition_status==='f
   <label>知识点（逗号分隔）</label><input id="d-k-${id}" value="${esc((q.knowledge_points||[]).join('，'))}">
   <label>主错因</label><select id="d-et-${id}">${errOpts(q.error_type||'',true)}</select>
   <label>次错因（可选）</label><select id="d-et2-${id}">${errOpts(q.error_type_secondary||'',false)}</select>
-  <label>正确步骤（每行一步）</label><textarea id="d-steps-${id}" rows="3">${esc((q.solution_steps||[]).join('\n'))}</textarea></div>`; }
+  <label>正确步骤（每行一步）</label><textarea id="d-steps-${id}" rows="3">${esc((q.solution_steps||[]).join('\n'))}</textarea>
+  <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost danger" style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="delDraft(${id},this)">删除（进回收站）</button> <span class="muted">不想要这道题就删掉，删后进回收站、可恢复。</span></div></div>`; }
 // 失败上传的原图暂存：upload() 里失败一张就存一条，失败卡上的
 // “重试识别”直接拿它再调一次上传，不用重新拍；切档案/刷新页面后失效。
 let failedUploads=[];

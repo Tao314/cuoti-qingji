@@ -250,6 +250,6 @@ def test_hidden_entries_not_reachable():
         assert s not in HTML, f"应隐藏的入口还在：{s}"
     titles = re.search(r"const TITLES=\{([^}]*)\}", HTML).group(1)
     keys = set(re.findall(r"(\w+):", titles))
-    assert keys == {"home", "review", "reviewq", "trash", "settings"}, keys
+    assert keys == {"home", "review", "trash", "settings"}, keys
     assert "cleanupEmpty" in HTML and "cleanup-empty-drafts" in HTML  # 收集线的清理空题保留
     assert 'id="review-history"' in HTML  # 重练线：复习历史保留

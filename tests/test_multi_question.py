@@ -325,7 +325,7 @@ def test_weekly_new_count_excludes_empty():
     client.post("/api/questions/cleanup-empty-drafts?profile=1")
 
 
-def test_frontend_single_question_upload_and_reviewq_markup():
+def test_frontend_single_question_upload_and_subject_unconfirmed_markup():
     html = open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8").read()
     # 上传提示：先切题再逐题识别（按钮旁、空列表引导、上传进行中卡片三处统一）
     assert "一张图可含多道题，AI 先切题再逐题识别" in html
@@ -336,11 +336,23 @@ def test_frontend_single_question_upload_and_reviewq_markup():
     # 失败卡可手动录入；normalizeDrafts 对 questions=[] 返回空数组（不建假卡）
     assert "manualAdd" in html and "/api/questions/manual" in html
     assert "Array.isArray(q.questions)" in html
-    # 待审校：页头计数取同一份数组；学科下拉已删，筛选跟随导航当前学科
-    assert 'id="reviewq-subject"' not in html and 'id="reviewq-count"' in html
-    assert "共 ${qs.length} 条待审校" in html
-    assert "const sub=curSubject" in html
-    assert "subject=${encodeURIComponent(sub)}" in html
+    # 待审校页已删（2026-12-03）：入口、页面、TITLES、加载函数都不留；
+    # 后端 /api/admin/review-queue 接口留着兼容，但前端不再走它。
+    assert 'data-page="reviewq"' not in html and 'id="sec-reviewq"' not in html
+    assert "loadReviewQueue" not in html and "reviewq-count" not in html
+    assert "/api/admin/review-queue" not in html
+    # 未确认题改在学科页处理：题库卡有“确认录入”（走原 /confirm 接口），
+    # 草稿卡和题库卡都有删除（走原单删接口，进回收站）；表头有一键全部录入、
+    # 清空未确认和批量删除。
+    assert "confirmFromCard" in html and "确认录入" in html
+    assert "/api/questions/${id}/confirm" in html
+    assert "delDraft" in html and "delQ" in html
+    assert 'id="btn-confirm-all-unconfirmed"' in html and "confirmAllUnconfirmed" in html
+    assert 'id="btn-clear-unconfirmed"' in html and "clearUnconfirmed" in html
+    assert 'id="batch-del-btn"' in html and "batchDelete" in html
+    # 一键全部录入的跳过规则：识别失败、没题干、没正确答案、待人工切题
+    assert "recognition_status==='failed'" in html
+    assert "没正确答案" in html and "待人工切题" in html
     # 全站扫一遍：学科 <select> 只剩导航那一处（导航是链接不是下拉）；
     # 其余 <select> 只能是档案/提供商/年级/角色，id 里不许带 subject
     import re as _re
@@ -348,8 +360,8 @@ def test_frontend_single_question_upload_and_reviewq_markup():
     assert _sel_ids and all('subject' not in s for s in _sel_ids), _sel_ids
     # 设置页清理空题按钮
     assert "cleanupEmpty" in html and "cleanup-empty-drafts" in html
-    # 切档案时待审校页正开着也重载
-    assert "sec-reviewq" in html and "loadReviewQueue()" in html
+    # 切档案时学科页按新档案重载（待审校页已删，不再有待审校页的重载分支）
+    assert "reloadCurrentPage" in html and "loadReviewQueue" not in html
     # 学科入口只留一处：顶栏拍照科目下拉已删，标题旁只留“+ 添加错题”；
     # 上传/手动录入的科目跟当前学科页（curSubject，导航切换的那一处）；
     # 确认时读草稿卡上的学科下拉（默认当前学科，家长可在卡上改）。

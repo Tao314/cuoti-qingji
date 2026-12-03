@@ -301,5 +301,5 @@ def test_frontend_only_collection_and_review_entries():
     assert "setSec('kids-card','block')" not in html
     assert "setSec('users-card','block')" not in html
     assert 'style="display:none"><h3>清理空题</h3>' in html
-    assert 'data-page="review"' in html and 'data-page="reviewq"' in html
+    assert 'data-page="review"' in html and 'data-page="reviewq"' not in html
     assert "提示词设置" in html and "系统设置 · LLM" in html

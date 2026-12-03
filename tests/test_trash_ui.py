@@ -21,8 +21,8 @@ def test_trash_nav_entry_single_and_admin_only():
     # 默认隐藏，只有管理员才显示（loadMe 的 admin 分支里放开）
     assert 'id="nav-trash" style="display:none"' in SRC
     assert "if(nt) nt.style.display=''" in SRC
-    # 入口在家长区：待审校之后、系统设置之前
-    assert SRC.index('data-page="reviewq"') < SRC.index('data-page="trash"') \
+    # 入口在家长区：错题重练之后、系统设置之前（待审校页已删，未确认题改在学科页处理）
+    assert SRC.index('data-page="review"') < SRC.index('data-page="trash"') \
         < SRC.index('data-page="settings"')
 
 
@@ -90,9 +90,12 @@ def test_trash_buttons_always_visible_disabled_when_empty():
 
 
 def test_trash_page_hides_shared_drafts():
-    # 2026-12-03：草稿区 #draft 在 main 顶部全局共用，进回收站页藏起来，
-    # 只显示回收站本身；切走其他页/学科页再恢复。
-    assert "dr.style.display=s==='trash'?'none':''" in SRC
+    # 2026-12-03：未录入的草稿只在学科页出现——#draft 默认隐藏，只有
+    # showSubject 才显示；show() 切到首页/重练/回收站/设置都藏起来，
+    # 各页只显示自己该显示的题。
+    assert '<div id="draft" style="display:none">' in SRC
+    assert "dr.style.display='none'" in SRC
+    assert "dr.style.display=s==='trash'?'none':''" not in SRC
     assert "dr0.style.display=''" in SRC
 
 

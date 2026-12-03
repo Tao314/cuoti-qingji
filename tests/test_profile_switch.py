@@ -51,7 +51,7 @@ def test_loadAll_reloads_current_page_not_only_home():
     reload = _fn("reloadCurrentPage")
     # 学科页：按新档案 + 当前学科重载（标题、统计、列表一起走 showSubject）
     assert "showSubject(curSubject)" in reload
-    for loader in ("loadHome()", "loadReview()", "loadReviewQueue()",
+    for loader in ("loadHome()", "loadReview()",
                    "loadSettings()"):
         assert loader in reload, f"reloadCurrentPage 缺少 {loader}：切档案后该页还是旧孩子的数据"
 
