@@ -212,8 +212,8 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span class="muted" id="trash-count"></span>
       <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="trash-batch-all" style="width:auto" onchange="toggleTrashBatchAll(this)"> 全选</label>
       <span id="trash-batch-count" class="muted"></span>
-      <button class="ghost danger" id="trash-batch-purge-btn" style="display:none;background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="batchPurgeTrash(this)">批量彻底删除</button>
-      <button class="ghost danger" id="trash-clear-btn" style="display:none;background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="clearTrash(this)">清空回收站</button></div>
+      <button class="ghost danger" id="trash-batch-purge-btn" disabled style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="batchPurgeTrash(this)">批量彻底删除</button>
+      <button class="ghost danger" id="trash-clear-btn" disabled style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="clearTrash(this)">清空回收站</button></div>
       <div id="trash-list"></div></div>
   </section>
 
@@ -294,12 +294,16 @@ function isMobile(){ return !!(window.matchMedia&&window.matchMedia('(pointer: c
 // 家长区（设置）一律不留，学科页是唯一入口。
 function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'数学'; curSubject=sub;
   setAddBtn(true);
+  const dr0=$('draft'); if(dr0) dr0.style.display='';  // 学科页恢复草稿区（回收站页藏起来了）
   for(const x of Object.keys(TITLES)) setSec('sec-'+x,'none');
   setSec('sec-subject','block'); setTitle(sub);
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
   loadSubject(sub); window.scrollTo(0,0); }
 function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   setAddBtn(false);
+  // 2026-12-03：草稿区 #draft 在 main 顶部全局共用，回收站页藏起来，只显示
+  // 回收站本身；切走其他页再恢复（草稿内容不动，只是 display 切换）。
+  const dr=$('draft'); if(dr) dr.style.display=s==='trash'?'none':'';
   for(const x of Object.keys(TITLES)) setSec('sec-'+x,x===s?'block':'none');
   setSec('sec-subject','none');
   setTitle(TITLES[s]||'');
@@ -608,9 +612,11 @@ async function loadReviewQueue(){ // 学科跟随导航当前学科（curSubject
 // 列表按当前孩子过滤（?profile=pid），每项显示题干、学科、删除时间、删除前状态。
 const PREV_STATUS={pending:'待确认',reviewing:'审校中',archived:'已归档'};
 let trashSel=new Set(); let trashQs=[];
+// 2026-12-03：两按钮一直显示、用 disabled 灰掉，不再 display:none 藏起来——
+// 回收站为空用户也看得到“清空回收站”这个功能；没选题时批量按钮点不了。
 function updateTrashBatchBar(){ const n=trashSel.size; const c=$('trash-batch-count'); if(c) c.textContent=n?`已选 ${n} 道`:'';
-  const b=$('trash-batch-purge-btn'); if(b){ b.style.display=n?'':'none'; b.textContent=`批量彻底删除（${n} 道）`; }
-  const cl=$('trash-clear-btn'); if(cl) cl.style.display=trashQs.length?'':'none';
+  const b=$('trash-batch-purge-btn'); if(b){ b.disabled=n===0; b.textContent=n?`批量彻底删除（${n} 道）`:'批量彻底删除'; }
+  const cl=$('trash-clear-btn'); if(cl) cl.disabled=trashQs.length===0;
   const a=$('trash-batch-all'); if(a) a.checked=trashQs.length>0&&trashQs.every(q=>trashSel.has(q.id)); }
 function toggleTrashBatch(id,checked){ if(checked) trashSel.add(id); else trashSel.delete(id); updateTrashBatchBar(); }
 function toggleTrashBatchAll(cb){ if(cb.checked) trashQs.forEach(q=>trashSel.add(q.id)); else trashSel.clear();
@@ -623,7 +629,8 @@ async function batchPurgeTrash(btn){ const ids=[...trashSel]; if(!ids.length) re
     for(const id of ids){ try{ await api(`/api/admin/trash/${id}/purge`,{method:'POST'}); }catch(e){ failed.push(id); } }
     trashSel.clear();
     if(failed.length) alert(`有 ${failed.length} 道没删掉（第 ${failed.join('、')} 题），其余已彻底删除。`);
-    loadTrash(); }); }
+    await loadTrash(); });
+  updateTrashBatchBar(); }  // withBtn finally 会把 disabled 改回 false，删完按最新状态重算一次
 // 清空回收站：确认一次（说清数量、不可恢复）后逐个调现有 purge 接口删掉当前孩子回收站里的全部题。
 async function clearTrash(btn){ const n=trashQs.length; if(!n) return;
   if(!confirm(`确定清空回收站吗？当前共 ${n} 道题，全部彻底删除，不可恢复。`))return;
@@ -631,7 +638,8 @@ async function clearTrash(btn){ const n=trashQs.length; if(!n) return;
     for(const q of [...trashQs]){ try{ await api(`/api/admin/trash/${q.id}/purge`,{method:'POST'}); }catch(e){ failed.push(q.id); } }
     trashSel.clear();
     if(failed.length) alert(`有 ${failed.length} 道没删掉（第 ${failed.join('、')} 题），其余已彻底删除。`);
-    loadTrash(); }); }
+    await loadTrash(); });
+  updateTrashBatchBar(); }  // 同上：withBtn finally 改回 disabled=false 后按空回收站重算灰掉
 async function loadTrash(){
   const list=$('trash-list'); const cnt=$('trash-count');
   try{

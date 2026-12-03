@@ -75,6 +75,34 @@ def test_trash_clear_all():
     assert "purge-all" not in SRC and "/api/admin/trash/clear" not in SRC
 
 
+def test_trash_buttons_always_visible_disabled_when_empty():
+    # 2026-12-03：清空/批量彻底删除一直显示，不再 display:none 藏起来；
+    # 为空/没选题时用 disabled 灰掉、点不了，有题/选了题才能点。
+    assert 'id="trash-batch-purge-btn" disabled' in SRC
+    assert 'id="trash-clear-btn" disabled' in SRC
+    assert 'id="trash-batch-purge-btn" style="display:none' not in SRC
+    assert 'id="trash-clear-btn" style="display:none' not in SRC
+    # updateTrashBatchBar 按状态算 disabled，不再改 display
+    assert "b.disabled=n===0" in SRC
+    assert "cl.disabled=trashQs.length===0" in SRC
+    assert "trash-batch-purge-btn'); if(b){ b.style.display" not in SRC
+    assert "trash-clear-btn'); if(cl) cl.style.display" not in SRC
+
+
+def test_trash_page_hides_shared_drafts():
+    # 2026-12-03：草稿区 #draft 在 main 顶部全局共用，进回收站页藏起来，
+    # 只显示回收站本身；切走其他页/学科页再恢复。
+    assert "dr.style.display=s==='trash'?'none':''" in SRC
+    assert "dr0.style.display=''" in SRC
+
+
+def test_trash_purge_and_clear_reapply_disabled_after_withbtn():
+    # withBtn finally 会把 disabled 改回 false，删完/清空完必须等 loadTrash
+    # 刷新后再按最新状态重算一次 disabled，否则空回收站按钮会被误点亮。
+    assert "await loadTrash(); });\n  updateTrashBatchBar(); }" in SRC
+    assert SRC.count("updateTrashBatchBar(); }") >= 2
+
+
 def test_frontend_smoke_passes():
     r = subprocess.run(["node", "tests/frontend_smoke.js", "static/index.html"],
                        cwd=os.path.dirname(os.path.dirname(__file__)),
