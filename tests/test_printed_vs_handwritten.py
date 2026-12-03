@@ -43,6 +43,9 @@ def _img():
 
 
 def _fields(items):
+    # 模型给了区域坐标：上传按题切分出切片，不过“待人工切题”那道关
+    for it in items:
+        it.setdefault("bbox", [0, 0, 1000, 1000])
     return {"questions": items, "recognition_warnings": [],
             "ai_raw_json": '{"questions": []}', "vision_model_used": "deepseek-flash"}
 
@@ -267,11 +270,12 @@ def test_image_url_only_in_vision_extract_and_test_ping():
 # ---------- 4. 识别完成后页面不再显示原图 ----------
 
 def test_no_original_image_displayed_in_frontend():
-    """前端静态检查：页面上不再有任何 <img>，也不再引用原图路径；
-    草稿卡只显示已识别的文本字段（题目/错解/答案/知识点/步骤）。"""
+    """前端静态检查（2026-12-03 两轨规则改了 2026-12-02 的“不显示原图”）：
+    原图默认不展开，只在家长核对、AI 复核时点“看原图”才显示；列表/复习页
+    只显示干净文本（题目/错解/答案/知识点/步骤）+ 选项 + 题目配图。
+    原图用相对路径 /uploads/ 引用，不写死域名。"""
     html = Path(ROOT, "static/index.html").read_text()
-    assert "<img" not in html
-    assert "original_image" not in html
-    assert "/uploads/" not in html
+    assert "看原图" in html and "toggleOrig" in html  # 原图只在点“看原图”时展开核对
+    assert "original_image" in html and "/uploads/" in html  # 相对路径，不写死域名
     for field in ("d-q-", "d-s-", "d-a-", "d-k-", "d-steps-"):
         assert field in html, field

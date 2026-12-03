@@ -36,7 +36,10 @@
 - 新增：提示词两段式——每环节提示词分任务说明（家长可改，存 ai_prompt_configs 表 + ai_prompt_history 历史表，版本号+1）+ 输出格式（固定只读，代码常量 OUTPUT_FORMATS，调用时统一 build_system_prompt 拼接）；正文一字不动；格式部分前端不可改、后端不接受前端传来的格式覆盖；保存即生效（内存缓存）、恢复默认也产生新版本、试运行验 JSON 不每次调 AI；AI 调用日志只记环节/版本/模型/结果，不存完整提示词
 - 数据库：questions 加生命周期字段（collection_status/analysis_status/review_status/consecutive_wrong/total_review_count/last_review_at/mastered_at/archived_at/deleted_at/difficult 等，老库自动加列）；reviews 加 session_id/stage_before/stage_after/hint_used/independent_correct；新表 ai_tasks、question_relations、review_sessions、review_hints、ai_prompt_configs、ai_prompt_history、knowledge_points、question_knowledge_points、student_knowledge_stats、student_knowledge_summaries；删除改软删（只管理员，回收站可恢复/彻底删）
 - 最小可用线（2026-12-03 Tristan 定）：本次验收范围是导入（拍照/PDF/Word）→ 确认（两层+判重）→ 分析（逐题+知识点匹配+错因分类）→ 进错题库 → 每天复习（现有 /api/today + /api/reviews，15 分钟封顶、艾宾浩斯 1/2/4/7/15/30 天推进）；复习场次控制等新引擎表和接口已建好留作基础，验收时不算在内；变式验证接入掌握、知识点总结生成、薄弱 Top 10、打印、菜单重排、流程说明、知识图谱 453 点导入都留后面，等导入线验收通过再开工
-- 测试：223 项全过（旧 160 + 架构/复习/提示词/知识点 48 + 收集导入线 15）
+- 改：题目录入分原始图和干净文本两轨（2026-12-03 Tristan 定，取代上面“共用同一张原图”和“页面上不再显示原图”两处）——上传的整张图只是临时输入，识别时模型同时回每道题在图里的区域 bbox，后端按区域裁剪、一题一张切片存为该题的原始图（只含这一道题，含孩子解答）；模型没给坐标时不拿整张图凑数，标“待人工切题”，整张图暂存为切题源，家长/Muse 在审核页框选区域裁剪（借鉴 ZhiTi 框选切题）后才能过审，切完源图没人用就删掉；干净文本只认印的字（题干+选项+配图），手写答案/批注/涂改一律不进文本，填空括号里被填上手写答案的还原成空括号；题目本身的配图（图/表/公式图）按 figure_bbox 另裁一张存 figure_images，和原图分开；Word 内嵌图直接当题目配图；重做时孩子只看干净题目（文字+选项+原配图），原图只在家长核对、AI 分析复核时点“看原图”展开看；识别提示词仍保持 400 字以内（391 字），识别/分析各用各的 prompt_key，两段式不变；代码默认变了时，没被家长改过的提示词行跟进新默认（版本+1、记历史），家长改过的不动
+- 新增：题目录入两道审核关卡（2026-12-03 Tristan 定）——Muse 审核 + 家长审核，两道都通过才正式收录（collection_status 置 collected）、进复习；任一道没过留在待审校，队列里标“待两道审核 / 待 Muse 审核 / 待家长审核”；Muse 审核走 POST /api/admin/review/{id}/muse（approve/fix/reject），家长审核走现有确认流程；两道审核发现问题都能直接改文本（题干、答案、选项、知识点、错因、判题），改完以最后一次修改为准，重分析不覆盖人工改过的内容（只补空字段，错因/知识点改过记 manual）；没切题的过不了审；已收录的老题两道都算通过
+- 底线：原始图片永久保留（2026-12-03 Tristan 定）——审核改的只是文本，原图不改、不删、不覆盖；编辑、重识别、确认、审核都不动 original_image 和附件；整张上传图是临时输入，切完即删，只有待切题的源图暂存到切完为止
+- 测试：238 项全过（旧 224 + 两轨录入/两道审核 14）
 
 版本号同步：`APP_VERSION` + `RELEASE_DATE`（app.py，升版本时只改这两处）/ README 本节 / `/api/health` 的 `version` + `released_at` 字段；前端页脚和设置页从 `/api/health` 读，不写死在页面里。
 

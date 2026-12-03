@@ -46,6 +46,11 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
 /* 错解 / 正确答案并排（Tristan 定：复习时对照错解和正确答案看
    为什么错，两边必须同时出现，不要只显示正确答案；手机上也保持两列） */
 .ans-pair{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
+.opts{margin:6px 0;font-size:14px;line-height:1.7}
+.figs img{max-width:100%;margin-top:6px}
+.crop-wrap{position:relative;display:inline-block;max-width:100%;margin-top:6px}
+.crop-wrap img{max-width:100%;display:block;touch-action:none;cursor:crosshair}
+.crop-rect{position:absolute;border:2px solid #2563eb;background:rgba(37,99,235,.18);display:none;pointer-events:none}
 .ans-box{border:1px solid #E7E5D9;border-radius:8px;padding:8px 10px;min-width:0;overflow-wrap:anywhere}
 .ans-box.wrong{border-color:#FECDC2;background:#FFFBFA}
 .ans-box.right{border-color:#A6F4C5;background:#F0FDF4}
@@ -166,6 +171,8 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <label>看到的错</label><input id="e-o">
       <label>AI 推测错因（可空）</label><input id="e-e">
       <label>知识点（逗号分隔）</label><input id="e-k">
+      <label>选项（印刷选项，每行一个）</label><textarea id="e-opt" rows="2"></textarea>
+      <label>判题</label><select id="e-wrong"><option value="1">做错了</option><option value="0">全对/没做</option></select>
       <label>主错因</label><select id="e-et"></select>
       <label>次错因（可选）</label><select id="e-et2"></select>
       <p class="muted" id="e-match"></p>
@@ -406,6 +413,7 @@ async function loadHome(){ const s=await api(`/api/stats?profile=${pid}`);
   tex($('sec-home')); }
 function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><div>${mathHtml(q.student_answer||'（无）')}</div></div><div class="ans-box right"><label>正确答案</label><div>${mathHtml(q.correct_answer||'（无）')}</div></div></div>`; }
 function qCard(q,home){ return `<div class="card"><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
+  ${cleanHtml(q)}
   <span class="muted">${esc(q.subject||'')} · ${esc(q.question_type||'')} · 错 ${q.wrong_count} 次 · 下次 ${esc(q.next_review_date||'-')}${q.error_type?` · ${esc(q.error_type)}`:''}</span><br>
   ${(q.knowledge_points||[]).map(k=>`<span class="tag">${esc(k)}</span>`).join('')}
   <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
@@ -449,6 +457,7 @@ async function loadMath(){ return loadSubject(curSubject); }
 function openEdit(id){ api(`/api/questions/${id}?profile=${pid}`).then(q=>{ editId=id;
   $('e-q').value=q.question_text||''; $('e-s').value=q.student_answer||''; $('e-a').value=q.correct_answer||'';
   $('e-o').value=q.observed_error||''; $('e-e').value=q.error_reason||''; $('e-k').value=(q.knowledge_points||[]).join('，');
+  $('e-opt').value=(q.options||[]).join('\n'); $('e-wrong').value=(q.is_wrong?'1':'0');
   $('e-et').innerHTML=errOpts(q.error_type||'',true); $('e-et2').innerHTML=errOpts(q.error_type_secondary||'',false);
   const _mm={matched:'已匹配标准库',pending:'待确认',unmatched:'未匹配（自由文字）'}[q.kp_match_status]||'—';
   $('e-match').textContent='知识点匹配：'+_mm+(q.ai_error_type?(' · AI 原始判断错因：'+q.ai_error_type):'')+((q.ai_knowledge_points||[]).length?(' · AI 知识点：'+q.ai_knowledge_points.join('、')):'');
@@ -458,6 +467,8 @@ async function saveEdit(){ const b={question_text:$('e-q').value,student_answer:
   observed_error:$('e-o').value,error_reason:$('e-e').value,
   error_type:$('e-et').value,error_type_secondary:$('e-et2').value,
   knowledge_points:$('e-k').value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),
+  options:$('e-opt').value.split('\n').map(s=>s.trim()).filter(Boolean),
+  is_wrong:$('e-wrong').value==='1',
   solution_steps:$('e-steps').value.split('\n').map(s=>s.trim()).filter(Boolean),
   next_review_date:$('e-next').value||undefined};
   await withBtn($('btn-save-edit'),async()=>{ await api(`/api/questions/${editId}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
@@ -474,6 +485,7 @@ function startRound(){ api(`/api/today?profile=${pid}`).then(t=>{ roundQs=t.ques
 function renderRound(){ const q=roundQs[roundIdx]; if(!q){ $('round').innerHTML='<p>本轮完成！</p>'; loadReview(); return; }
   $('round').innerHTML=`<div class="card"><div class="muted">第 ${roundIdx+1}/${roundQs.length} 题 · ${esc(q.subject||'')}</div>
   <div class="qtext">${mathHtml(q.question_text||'')}</div>
+  ${cleanHtml(q)}
   ${ansPair(q)}
   <div id="round-steps"></div><div id="qa-${q.id}"></div>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
@@ -508,12 +520,13 @@ async function loadReviewQueue(){ // 学科跟随导航当前学科（curSubject
   const qs=await api(`/api/admin/review-queue?profile=${pid}`+(sub?`&subject=${encodeURIComponent(sub)}`:''));
   const cnt=$('reviewq-count'); if(cnt) cnt.textContent=`共 ${qs.length} 条待审校`;
   const note=$('reviewq-subject-note'); if(note) note.textContent=sub?`当前学科：${sub}（切导航里的学科切换）`:'';
-  $('reviewq-list').innerHTML=qs.map(q=>`<div class="card"><span class="tag warn">${esc(q.review_reason||'待审校')}</span><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
+  $('reviewq-list').innerHTML=qs.map(q=>`<div class="card"><span class="tag warn">${esc(q.review_reason||'待审校')}</span> ${gateHtml(q)}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
+  ${cleanHtml(q)}${origToggleHtml(q)}${cropHtml(q)}
   <span class="muted">识别：${esc(q.recognition_status)} · 置信度：${esc(q.confidence||'')} · 错 ${q.wrong_count} 次</span><br>
-  <button onclick="approveReview(${q.id},this)">通过并进复习</button>
+  <button onclick="museApprove(${q.id},this)">Muse 通过</button>
   <button class="ghost" onclick="openEdit(${q.id})">编辑</button></div>`).join('')||'<p class="muted">没有待审校的题。</p>';
   tex($('sec-reviewq')); }
-async function approveReview(id,btn){ await withBtn(btn,async()=>{ await api(`/api/admin/review/${id}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,action:'approve',note:'家长/后台通过'})}); loadReviewQueue(); loadHome(); }); }
+async function museApprove(id,btn){ await withBtn(btn,async()=>{ await api(`/api/admin/review/${id}/muse`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,action:'approve',note:'Muse 审核通过'})}); loadReviewQueue(); loadHome(); }); }
 async function loadPlan(){ const p=profiles.find(x=>x.id===pid);
   if(p){ $('p-limit').value=p.daily_limit; $('p-min').value=p.daily_minutes; }
   const qs=await api(`/api/questions?profile=${pid}`);
@@ -587,16 +600,56 @@ async function upload(){ const files=[...(($('photo')&&$('photo').files)||[])]; 
     }
     renderDrafts(drafts,failures); show('home');
   } finally { if(btn) btn.disabled=false; const ph=$('photo'); if(ph) ph.value=''; } }
+// 两道审核关卡 + 两轨展示（2026-12-03）：
+// gateHtml：Muse 审核 / 家长审核 / 待人工切题 / 已收录；
+// cleanHtml：干净题目（印刷选项 + 题目配图，重做就看这些，不含手写痕迹）；
+// origToggleHtml：切出来的单题原图（只含这一道题），家长核对、AI 复核时看；
+// cropHtml：待人工切题时在暂存整张图上框选裁剪（借鉴 ZhiTi 框选切题）。
+function gateHtml(q){ const m=q.muse_reviewed?1:0, p=q.parent_reviewed?1:0; let s='';
+  if(q.needs_manual_crop) s+='<span class="tag warn">待人工切题</span>';
+  s+=`<span class="tag ${m?'':'warn'}">Muse 审核：${m?'已通过':'待审核'}</span><span class="tag ${p?'':'warn'}">家长审核：${p?'已通过':'待确认'}</span>`;
+  if(q.collection_status==='collected') s+='<span class="tag">已收录</span>';
+  return s; }
+function cleanHtml(q){ let s='';
+  if((q.options||[]).length) s+=`<div class="opts">${q.options.map(o=>`<div>${esc(o)}</div>`).join('')}</div>`;
+  if((q.figure_images||[]).length) s+=`<div class="figs">${q.figure_images.map(f=>`<img src="/uploads/${esc(f)}" alt="题目配图">`).join('')}</div>`;
+  return s; }
+function toggleOrig(id){ const d=$('orig-'+id); if(d) d.style.display=d.style.display==='none'?'block':'none'; }
+function origToggleHtml(q){ if(!q.original_image) return '';
+  return `<button class="ghost" onclick="toggleOrig(${q.id})">看原图</button><div id="orig-${q.id}" style="display:none;margin-top:6px"><img src="/uploads/${esc(q.original_image)}" alt="单题原图" style="max-width:100%"><p class="muted">单题原图，只含这一道题（含孩子解答），仅核对用；文本改了原图也不改。</p></div>`; }
+let cropSel={};
+function cropHtml(q){ if(!q.needs_manual_crop||!q.source_image) return '';
+  return `<div class="card" style="background:#FFFBEB"><p class="warn">待人工切题：模型没给这道题的区域，没法自动切。请在下图里框选这道题（拖出一个框），再点“裁剪保存”。切完才能过审。</p>
+  <div class="crop-wrap" id="crop-${q.id}"><img src="/uploads/${esc(q.source_image)}" alt="待切原图" onpointerdown="cropDown(event,${q.id})" onpointermove="cropMove(event,${q.id})" onpointerup="cropUp(event,${q.id})"><div class="crop-rect" id="crop-rect-${q.id}"></div></div><br>
+  <button class="ghost" onclick="cropSave(${q.id},this)">裁剪保存</button> <span class="muted">框选区域按 0-1000 相对坐标传给后端裁剪。</span></div>`; }
+function cropPos(e,id){ const img=document.querySelector(`#crop-${id} img`); const r=img.getBoundingClientRect();
+  return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)), y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))}; }
+function cropDown(e,id){ const p=cropPos(e,id); cropSel[id]={x0:p.x,y0:p.y,x1:p.x,y1:p.y,drag:true}; e.preventDefault(); }
+function cropMove(e,id){ const s=cropSel[id]; if(!s||!s.drag) return; const p=cropPos(e,id); s.x1=p.x; s.y1=p.y;
+  const r=$('crop-rect-'+id); if(r){ r.style.display='block'; r.style.left=Math.min(s.x0,s.x1)*100+'%'; r.style.top=Math.min(s.y0,s.y1)*100+'%'; r.style.width=Math.abs(s.x1-s.x0)*100+'%'; r.style.height=Math.abs(s.y1-s.y0)*100+'%'; } }
+function cropUp(e,id){ const s=cropSel[id]; if(s) s.drag=false; }
+async function cropSave(id,btn){ const s=cropSel[id];
+  if(!s||Math.abs(s.x1-s.x0)<0.02||Math.abs(s.y1-s.y0)<0.02){ alert('请先在图上框选这道题的区域（拖出一个框）。'); return; }
+  const bbox=[Math.round(Math.min(s.x0,s.x1)*1000),Math.round(Math.min(s.y0,s.y1)*1000),
+              Math.round(Math.abs(s.x1-s.x0)*1000),Math.round(Math.abs(s.y1-s.y0)*1000)];
+  await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/crop?profile=${pid}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,bbox})});
+    delete cropSel[id]; const card=$('draft-'+id)||btn.closest('.card');
+    if(card&&card.id&&card.id.startsWith('draft-')){ const tmp=document.createElement('div'); tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); }
+    else loadReviewQueue(); updateConfirmBtn(); }); }
 function draftCard(q,idx){ const id=q.id; const failed=q.recognition_status==='failed';
   // 默认勾选只看 is_wrong：做错了默认勾选，全对/没做的默认不勾选；
   // 老草稿没有 is_wrong 字段时按做错了处理（以前只认错题）。
   const wrong=q.is_wrong!==false && q.is_wrong!==0;
   return `<div class="card" id="draft-${id}"><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:#14532d;font-weight:700"><input type="checkbox" class="draft-check" data-qid="${id}" ${wrong?'checked':''} onchange="updateConfirmBtn()" style="width:auto;margin:0"> 录入这道题（第 ${idx+1} 道）${wrong?'<span class="warn"> · 做错了</span>':'<span class="muted"> · 全对/没做</span>'}</label>
   <h3>同一屏确认（${failed?'<span class="warn">AI 识别失败或未填 Key，请手动填</span>':'草稿，确认后才进复习'}）</h3>
+  ${gateHtml(q)}<br>${origToggleHtml(q)}${cropHtml(q)}
   ${(failed&&(q.recognition_warnings||[]).length)?`<p class="warn">${(q.recognition_warnings||[]).map(w=>esc(w)).join('<br>')}</p>`:''}
   ${failed?`<button class="ghost" onclick="retryRecognize(${id},this)">重试识别</button> <span class="muted">用已存的原图再识别一次，不用重新上传；GLM 限流时等一两分钟再点。</span>`:''}
   <label class="req">题目</label><textarea id="d-q-${id}" rows="2">${esc(q.question_text||'')}</textarea>
   <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解（手写错误答案，原样）</label><textarea id="d-s-${id}" rows="2">${esc(q.student_answer||'')}</textarea></div><div class="ans-box right"><label class="req">正确答案</label><textarea id="d-a-${id}" rows="2">${esc(q.correct_answer||'')}</textarea></div></div>
+  ${cleanHtml(q)}
+  <label>选项（印刷选项，每行一个）</label><textarea id="d-opt-${id}" rows="2">${esc((q.options||[]).join('\n'))}</textarea>
+  <label>判题</label><select id="d-wrong-${id}"><option value="1" ${wrong?'selected':''}>做错了</option><option value="0" ${wrong?'':'selected'}>全对/没做</option></select>
   <label>看到的错</label><input id="d-o-${id}" value="${esc(q.observed_error||'')}">
   <label>AI 推测错因（可空）</label><input id="d-e-${id}" value="${esc(q.error_reason||'')}">
   <label>学科</label><select class="subject-filter" id="d-sub-${id}">${(curSubjects||[]).map(s=>`<option value="${esc(s)}" ${s===(q.subject||curSubject)?'selected':''}>${esc(s)}</option>`).join('')}</select>
@@ -618,6 +671,8 @@ function renderDraft(q){ renderDrafts(normalizeDrafts(q),[]); }
 async function confirmOne(id){ const b={question_text:$('d-q-'+id).value,student_answer:$('d-s-'+id).value,correct_answer:$('d-a-'+id).value,
   subject:($('d-sub-'+id)?$('d-sub-'+id).value:curSubject),observed_error:$('d-o-'+id).value,error_reason:$('d-e-'+id).value,
   error_type:$('d-et-'+id)?$('d-et-'+id).value:'',error_type_secondary:$('d-et2-'+id)?$('d-et2-'+id).value:'',
+  options:$('d-opt-'+id).value.split('\n').map(s=>s.trim()).filter(Boolean),
+  is_wrong:$('d-wrong-'+id).value==='1',
   knowledge_points:$('d-k-'+id).value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),
   solution_steps:$('d-steps-'+id).value.split('\n').map(s=>s.trim()).filter(Boolean)};
   await api(`/api/questions/${id}/confirm?profile=${pid}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); }
@@ -655,7 +710,7 @@ async function confirmSelected(){ const checked=[...document.querySelectorAll('.
   for(const id of checked){ try{ await confirmOne(id); ok++; const card=$('draft-'+id); if(card) card.remove(); }catch(e){ failed.push({id,msg:e.message}); } }
   const el=$('draft');
   if(el && failed.length) el.insertAdjacentHTML('beforeend', failed.map(f=>`<div class="card"><p class="warn">第 ${f.id} 题确认失败：${esc(f.msg)}，已保留草稿，可改好再确认。</p></div>`).join(''));
-  if(el && ok) el.insertAdjacentHTML('beforeend',`<div class="card"><p>已保存 ${ok} 道，明天开始复习。${checked.length-ok?('另 '+(checked.length-ok)+' 道确认失败，已保留。'):''}未勾选的题仍留在草稿里，不进题库。</p></div>`);
+  if(el && ok) el.insertAdjacentHTML('beforeend',`<div class="card"><p>已保存 ${ok} 道，家长审核通过，等 Muse 审核通过后进复习。${checked.length-ok?('另 '+(checked.length-ok)+' 道确认失败，已保留。'):''}未勾选的题仍留在草稿里，不进题库。</p></div>`);
   updateConfirmBtn(); loadHome(); loadSubject(curSubject); }
 async function loadVersion(){ try{ const r=await fetch('/api/health'); const h=await r.json();
   const t=`错题轻记 v${h.version} · 发布于 ${h.released_at}`;

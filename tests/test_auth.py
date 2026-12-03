@@ -55,6 +55,10 @@ def _mk_confirmed(profile=1):
         "correct_answer": "x=4", "knowledge_points": ["去括号"],
         "solution_steps": ["2x+6=14", "2x=8", "x=4"]})
     assert r.status_code == 200, r.text
+    # 两道审核：家长确认后补 Muse 审核，否则进不了复习
+    r = admin.post(f"/api/admin/review/{q['id']}/muse",
+                   json={"profile": profile, "action": "approve"})
+    assert r.status_code == 200, r.text
     return r.json()
 
 

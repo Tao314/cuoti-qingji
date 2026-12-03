@@ -43,6 +43,11 @@ def _mk(profile=1, confirm=True):
             "solution_steps": ["2x+6=14", "2x=8", "x=4"]})
         assert r.status_code == 200, r.text
         q = r.json()
+        # 两道审核：家长确认后补 Muse 审核，否则进不了复习
+        r = client.post(f"/api/admin/review/{q['id']}/muse",
+                        json={"profile": profile, "action": "approve"})
+        assert r.status_code == 200, r.text
+        q = r.json()
     return q
 
 

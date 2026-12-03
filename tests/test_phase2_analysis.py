@@ -97,7 +97,8 @@ def _upload_one(monkeypatch, analyze):
     async def fake_vision(*a, **k):
         return {"questions": [{
             "question_text": "选出读音正确的一项", "student_answer": "D",
-            "correct_answer": "", "knowledge_points": [], "is_wrong": True}],
+            "correct_answer": "", "knowledge_points": [], "is_wrong": True,
+            "bbox": [0, 0, 1000, 1000]}],
             "recognition_warnings": [], "ai_raw_json": "{}",
             "vision_model_used": "deepseek-flash"}
 

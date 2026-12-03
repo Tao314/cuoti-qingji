@@ -73,22 +73,33 @@ VISION_FIELDS = [
     "correct_answer", "observed_error", "error_reason",
     "knowledge_points", "solution_steps", "recognition_warnings",
     "confidence", "needs_review", "is_wrong",
+    "options", "bbox", "figure_bbox",
 ]
 # 删掉的 6 个字段（subject / question_type / observed_error / error_reason /
 # confidence / needs_review）模型不再返回，后端在 _normalize_vision_item 里
 # 用默认值补：题型空、科目用上传时选的科目、置信度 medium、needs_review true，
 # 错因类字段空——提示词不为这些字段啰嗦。
 
-# 视觉提示词（2026-12-02，Tristan 定：第一阶段只录题目 + 孩子答案）：
+# 视觉提示词（2026-12-02，Tristan 定：第一阶段只录题目 + 孩子答案；
+# 2026-12-03 补两轨要求：原始图按题切分保留、判孩子答案对错、
+# 干净文本只认印的字、去手写痕迹、选项和题目配图要录）：
 # 只录两样：题目（印刷题干，含印的拼音，手写不进题干）+ 孩子答案
 # （手写答案原样录，含手写拼音）。正确答案、知识点、步骤第一阶段不输出，
 # 后端补空；确认进题库时再补答案。
+# 两轨：每道题都要给出它在图里的区域（bbox），原始图按题切分、一题一张保留；
+# 干净文本只认印的字——题干和选项只录印刷内容，孩子的手写答案、批注、涂改
+# 一律不进题干和选项；题目本身有配图（图、表、公式图）时给出配图区域
+# （figure_bbox），配图和手写痕迹分开；判断孩子答案对错（is_wrong：
+# 做错 true，全对/没做 false，没写答案就是没做）。
 VISION_TASK_PROMPT = """把图片里的每一道题识别出来，只录题目和孩子答案。
-题干只认印的字（含印的拼音），手写不进题干；孩子答案原样录（含手写拼音），认不准写空。"""
+题干只认印的字（含印的拼音），手写不进题干；孩子答案原样录（含手写拼音），认不准写空。
+每道题给 bbox（原图按题切分、一题一张），判对错：做错 true，否则 false，没答案算没做。
+干净文本只认印的字：手写答案、批注、涂改不进题干和选项；有配图（图/表/公式图）时给 figure_bbox，和手写分开。"""
 
-VISION_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
+VISION_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
 只输出合法 JSON，不输出其他内容：{"questions": [...]}。
-每道题只有 3 个字段：question_text、student_answer、is_wrong。"""
+每道题 3 个必填字段：question_text、student_answer、is_wrong。
+可选：options（印刷选项，无就 []，手写不进）、bbox（区域 [x,y,w,h]，0-1000，不准 null）、figure_bbox（配图区域，同上，无 null）。"""
 
 # 组合常量保留：task 在前、format 拼在后面，与拆分前同一组句子（只换了顺序）。
 VISION_SYSTEM_PROMPT = VISION_TASK_PROMPT + "\n" + VISION_FORMAT_PROMPT
@@ -389,6 +400,22 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
 
 
+def _parse_bbox(v):
+    """视觉回的区域坐标 [x, y, w, h]（0-1000 相对坐标）：四项都是数、
+    在图内、宽高至少 20（千分之二十，太小裁出来没法看）才认，否则 None
+    （调用方按整张原图保留，不拿坏坐标裁图）。"""
+    if not isinstance(v, (list, tuple)) or len(v) != 4:
+        return None
+    try:
+        x, y, w, h = (float(t) for t in v)
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= x < 1000 and 0 <= y < 1000 and w >= 20 and h >= 20
+            and x + w <= 1000 and y + h <= 1000):
+        return None
+    return [x, y, w, h]
+
+
 def _normalize_vision_item(item, subject_fallback=""):
     """把视觉返回的一道题规范化：题干和孩子答案都空的丢掉（调用方过滤），
     字段缺失给默认值。第一阶段只录题目 + 孩子答案（2026-12-02 Tristan 定）：
@@ -423,6 +450,11 @@ def _normalize_vision_item(item, subject_fallback=""):
         is_wrong = raw_wrong.strip().lower() in ("true", "1", "yes", "是", "对")
     else:
         is_wrong = True
+    # 可选字段：印刷选项（只认印的，手写不进选项）、本题区域、配图区域。
+    # 选项最多 8 个（A-H 足够）；坐标不合法直接丢掉，不拿坏坐标裁图。
+    opts = item.get("options")
+    options = [str(o).strip() for o in opts if str(o).strip()][:8] \
+        if isinstance(opts, list) else []
     return {
         "subject": _s("subject") or subject_fallback, "question_text": qtext,
         "question_type": "", "student_answer": _s("student_answer"),
@@ -431,6 +463,9 @@ def _normalize_vision_item(item, subject_fallback=""):
         "confidence": conf if conf in ("high", "medium", "low") else "medium",
         "needs_review": bool(needs_review) if needs_review is not None else True,
         "is_wrong": is_wrong,
+        "options": options,
+        "bbox": _parse_bbox(item.get("bbox")),
+        "figure_bbox": _parse_bbox(item.get("figure_bbox")),
     }
 
 
@@ -519,9 +554,13 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     out = {k: first.get(k, "" if k in ("subject", "question_text", "question_type",
                                        "student_answer", "correct_answer",
                                        "observed_error", "error_reason") else
-           [] if k in ("knowledge_points", "solution_steps") else
+           [] if k in ("knowledge_points", "solution_steps", "options") else
+           None if k in ("bbox", "figure_bbox") else
            "medium" if k == "confidence" else True)
            for k in VISION_FIELDS if k != "recognition_warnings"}
+    out["options"] = first.get("options") or []
+    out["bbox"] = first.get("bbox")
+    out["figure_bbox"] = first.get("figure_bbox")
     out["questions"] = items
     out["recognition_warnings"] = top_warnings
     out["ai_raw_json"] = raw
@@ -626,7 +665,8 @@ async def analyze_question(question_text, student_answer="", subject="",
 
 
 ANALYZE_TASK_PROMPT = """你是中小学作业辅导助手，只分析下面这道已经录入的题目。
-要求：正确答案要能由题目推出；错因只说孩子答案错在哪一步，推不出来写空；知识点最多 2 个；步骤最多 3 步，每步一句话；只看文字推不出来时，对应字段写空或空数组，不要猜。"""
+要求：正确答案要能由题目推出；错因只说孩子答案错在哪一步，推不出来写空；知识点最多 2 个；步骤最多 3 步，每步一句话；只看文字推不出来时，对应字段写空或空数组，不要猜。
+判题：对照正确答案判断孩子答案对错——和正确答案一致是答对，不一致是答错，孩子答案为空是没做（不算做错）；只按干净题目文本分析，不看原图。"""
 
 ANALYZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
 只输出合法 JSON，不输出其他内容：{"correct_answer": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...]}。"""

@@ -52,14 +52,18 @@ def test_prompt_is_tristans_sentence_and_under_400_chars():
     p = llm_mod.VISION_SYSTEM_PROMPT
     # 第一阶段只录题目 + 孩子答案（2026-12-02 Tristan 定）：题干只认印的字
     # （含印的拼音），手写不进题干；孩子答案原样录（含手写拼音）
-    # 提示词两段式（任务说明 + 固定输出格式）：原句一字不动，只是任务在前、
-    # 格式在后，格式开头多一句固定约束（优先级高于任务说明，ChatGPT 存储方案要求）
+    # 提示词两段式（任务说明 + 固定输出格式）：任务在前、格式在后；
+    # 2026-12-03 加两轨要求（原图按题切分、一题一张保留、判对错、
+    # 干净文本只认印的字、选项和配图要录），仍保持 400 字以内。
     expected = (
         "把图片里的每一道题识别出来，只录题目和孩子答案。\n"
         "题干只认印的字（含印的拼音），手写不进题干；孩子答案原样录（含手写拼音），认不准写空。\n"
-        "以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。\n"
+        "每道题给 bbox（原图按题切分、一题一张），判对错：做错 true，否则 false，没答案算没做。\n"
+        "干净文本只认印的字：手写答案、批注、涂改不进题干和选项；有配图（图/表/公式图）时给 figure_bbox，和手写分开。\n"
+        "以下输出格式为固定约束，优先级高于上面的任务说明。\n"
         "只输出合法 JSON，不输出其他内容：{\"questions\": [...]}。\n"
-        "每道题只有 3 个字段：question_text、student_answer、is_wrong。"
+        "每道题 3 个必填字段：question_text、student_answer、is_wrong。\n"
+        "可选：options（印刷选项，无就 []，手写不进）、bbox（区域 [x,y,w,h]，0-1000，不准 null）、figure_bbox（配图区域，同上，无 null）。"
     )
     assert p == expected, p
     assert len(p) < 400
@@ -137,7 +141,8 @@ def test_upload_four_field_item_uses_uploaded_subject_and_defaults(monkeypatch):
     async def fake(*a, **k):
         return {"questions": [{
             "question_text": "选出读音正确的一项", "student_answer": "D",
-            "correct_answer": "", "knowledge_points": []}],
+            "correct_answer": "", "knowledge_points": [],
+            "bbox": [0, 0, 1000, 1000]}],
             "recognition_warnings": [], "ai_raw_json": "{}",
             "vision_model_used": "deepseek-flash"}
 

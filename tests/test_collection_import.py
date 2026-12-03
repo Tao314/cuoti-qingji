@@ -93,7 +93,8 @@ async def _page_vision(path, *a, **k):
     m = re.search(r"-p(\d+)\.png$", str(path))
     pg = m.group(1) if m else "1"
     return {"questions": [{"question_text": f"第{pg}页的题：2(x+3)=14，x=?",
-                           "student_answer": "2x+3=14", "is_wrong": True}],
+                           "student_answer": "2x+3=14", "is_wrong": True,
+                           "bbox": [0, 0, 1000, 1000]}],
             "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
 
@@ -112,6 +113,15 @@ def _confirm(qid, profile=1, **fields):
     return r.json()
 
 
+def _muse_approve(qid, profile=1, **fields):
+    """Muse 审核通过（两道关里的 Muse 那道）。"""
+    body = {"profile": profile, "action": "approve"}
+    body.update(fields)
+    r = client.post(f"/api/admin/review/{qid}/muse", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
 # ---------- 收集：拍照 ----------
 def test_photo_upload_two_questions_enter_drafts(monkeypatch):
     """拍照上传：1 张图认出 2 道 → 2 张草稿，未确认不分析、不建任务。"""
@@ -119,8 +129,10 @@ def test_photo_upload_two_questions_enter_drafts(monkeypatch):
 
     async def _vision2(*a, **k):
         return {"questions": [
-            {"question_text": "拍照题1：2(x+3)=14，x=?", "student_answer": "2x+3=14", "is_wrong": True},
-            {"question_text": "拍照题2：3(x+1)=12，x=?", "student_answer": "3x+1=12", "is_wrong": True}],
+            {"question_text": "拍照题1：2(x+3)=14，x=?", "student_answer": "2x+3=14", "is_wrong": True,
+             "bbox": [0, 0, 1000, 500]},
+            {"question_text": "拍照题2：3(x+1)=12，x=?", "student_answer": "3x+1=12", "is_wrong": True,
+             "bbox": [0, 500, 1000, 500]}],
             "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
     monkeypatch.setattr(appmod.llm_mod, "vision_extract", _vision2)
@@ -138,7 +150,7 @@ def test_photo_upload_two_questions_enter_drafts(monkeypatch):
 
 # ---------- 收集：PDF ----------
 def test_pdf_upload_two_pages_two_drafts(monkeypatch):
-    """PDF 上传：2 页各认 1 道 → 2 张草稿，每道挂自己那页的图。"""
+    """PDF 上传：2 页各认 1 道 → 2 张草稿，每道切自己那页的图（一题一张切片）。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
@@ -149,7 +161,7 @@ def test_pdf_upload_two_pages_two_drafts(monkeypatch):
     assert ds[0]["question_text"].startswith("第1页的题")
     assert ds[1]["question_text"].startswith("第2页的题")
     assert ds[0]["original_image"] != ds[1]["original_image"]
-    assert all(d["original_image"].endswith(".png") for d in ds)
+    assert all(d["original_image"].endswith("-crop.jpg") for d in ds)
     assert all(d["recognition_status"] == "draft" for d in ds)
 
 
@@ -463,6 +475,7 @@ def test_bank_and_daily_review_run(monkeypatch):
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     q = r.json()["questions"][0]
     _confirm(q["id"])
+    _muse_approve(q["id"])
     _drive_worker()
     _wait_for(q["id"], lambda g: g["analysis_status"] == "success")
     today = client.get("/api/today?profile=1").json()

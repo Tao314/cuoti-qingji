@@ -55,7 +55,8 @@ def _item(i, wrong=True, subject="语文"):
             "question_type": "选择题", "student_answer": "D" if wrong else "B",
             "correct_answer": "B", "knowledge_points": ["拼音"],
             "solution_steps": ["看拼音"], "confidence": "high",
-            "needs_review": False, "is_wrong": wrong}
+            "needs_review": False, "is_wrong": wrong,
+            "bbox": [0, 0, 1000, 1000]}
 
 
 def test_vision_extract_keeps_explicit_is_wrong(monkeypatch, tmp_path):

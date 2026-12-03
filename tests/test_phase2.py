@@ -39,6 +39,10 @@ def _mk(profile=1):
         "error_reason": "", "knowledge_points": ["因式分解"],
         "solution_steps": ["(x-2)(x-3)=0", "x=2 或 x=3"]})
     assert r.status_code == 200, r.text
+    # 两道审核：家长确认后补 Muse 审核，否则进不了复习
+    r = client.post(f"/api/admin/review/{q['id']}/muse",
+                    json={"profile": profile, "action": "approve"})
+    assert r.status_code == 200, r.text
     return r.json()
 
 
@@ -114,6 +118,10 @@ def test_no_key_manual_flow_still_works():
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=2", json={
         "question_text": "1+1=?", "correct_answer": "2"})
     assert r.status_code == 200 and r.json()["recognition_status"] == "confirmed"
+    # 两道审核：家长确认后补 Muse 审核，否则进不了复习
+    r = client.post(f"/api/admin/review/{q['id']}/muse",
+                    json={"profile": 2, "action": "approve"})
+    assert r.status_code == 200, r.text
     # 今日任务有 3 道上限，之前测试已占满；直接走复习接口验证手动流程通
     got = client.get(f"/api/questions/{q['id']}?profile=2").json()
     assert got["recognition_status"] == "confirmed"

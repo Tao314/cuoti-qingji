@@ -46,6 +46,10 @@ def _mk(profile=1, wrong=0):
         "solution_steps": ["2x+6=14", "2x=8", "x=4"]})
     assert r.status_code == 200, r.text
     q = r.json()
+    # 两道审核：家长确认后补 Muse 审核，否则进不了复习
+    r = client.post(f"/api/admin/review/{q['id']}/muse",
+                    json={"profile": profile, "action": "approve"})
+    assert r.status_code == 200, r.text
     for _ in range(wrong):
         r = client.post("/api/reviews", json={"question_id": q["id"], "profile": profile,
                                               "result": "wrong",
@@ -148,7 +152,8 @@ def test_review_queue_lists_failed_and_clears_after_confirm(monkeypatch):
                                "correct_answer": "2", "observed_error": "算错",
                                "error_reason": "", "knowledge_points": ["加法"],
                                "solution_steps": ["1+1=2"], "confidence": "low",
-                               "needs_review": False}],
+                               "needs_review": False,
+                               "bbox": [0, 0, 1000, 1000]}],
                 "recognition_warnings": [], "ai_raw_json": "{}",
                 "vision_model_used": "deepseek-flash"}
 
@@ -163,11 +168,22 @@ def test_review_queue_lists_failed_and_clears_after_confirm(monkeypatch):
     q1 = client.get("/api/admin/review-queue?profile=1").json()
     assert all(x["profile_id"] == 1 for x in q1)
     assert all(x["id"] != q["id"] for x in q1)
-    # 家长手动确认后：出队列（确认=已复核）
+    # 家长手动确认后：只过家长这道关，Muse 还没审，仍留在待审校（待 Muse 审核）
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=2", json={
         "question_text": "1+1=?", "correct_answer": "2"})
     assert r.status_code == 200
     assert r.json()["needs_review"] == 0
+    assert r.json()["parent_reviewed"] == 1
+    assert r.json()["collection_status"] == "pending_collected"
+    queue = client.get("/api/admin/review-queue?profile=2").json()
+    assert any(x["id"] == q["id"] for x in queue)
+    assert [x for x in queue if x["id"] == q["id"]][0]["review_reason"] == "待 Muse 审核"
+    # Muse 审核通过：两道都过，正式收录，出队列
+    r = client.post(f"/api/admin/review/{q['id']}/muse",
+                    json={"profile": 2, "action": "approve"})
+    assert r.status_code == 200, r.text
+    assert r.json()["muse_reviewed"] == 1
+    assert r.json()["collection_status"] == "collected"
     queue = client.get("/api/admin/review-queue?profile=2").json()
     assert all(x["id"] != q["id"] for x in queue)
 
@@ -210,6 +226,8 @@ def test_no_hardcoded_deployment_domain():
     assert "<你的域名>" in deploy
     html = open(os.path.join(base, "static/index.html"), encoding="utf-8").read()
     assert "fetch(`http" not in html and 'fetch("http' not in html
-    # 前端只用相对路径调接口；原图识别后不再在页面上展示（2026-12-02 Tristan
-    # 定：只显示已识别的题目文本），所以 /uploads/ 不再出现在前端里
-    assert "/api/" in html and "/uploads/" not in html
+    # 前端只用相对路径调接口；/uploads/ 是原图/配图的相对路径引用
+    # （2026-12-03 两轨：原图点“看原图”才展开核对，配图在重做时显示），
+    # 不是硬编码域名/地址
+    assert "/api/" in html and "/uploads/" in html
+    assert "http://uploads" not in html and "https://uploads" not in html

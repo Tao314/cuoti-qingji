@@ -46,6 +46,10 @@ def _mk_question(profile, subject="数学"):
     r = client.post(f"/api/questions/{q['id']}/confirm?profile={profile}", json={
         "question_text": "测试题", "correct_answer": "正解"})
     assert r.status_code == 200, r.text
+    # 两道审核：家长确认后补 Muse 审核，否则进不了复习
+    r = client.post(f"/api/admin/review/{q['id']}/muse",
+                    json={"profile": profile, "action": "approve"})
+    assert r.status_code == 200, r.text
     return q
 
 

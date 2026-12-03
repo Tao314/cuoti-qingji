@@ -71,6 +71,10 @@ def _mk(profile=1, text="2(x+3)=14，x=?", subject="数学", kps=None):
         "knowledge_points": kps if kps is not None else ["去括号"],
         "solution_steps": ["2x+6=14", "2x=8", "x=4"]})
     assert r.status_code == 200, r.text
+    # 两道审核：家长确认后补 Muse 审核，否则进不了复习
+    r = client.post(f"/api/admin/review/{q['id']}/muse",
+                    json={"profile": profile, "action": "approve"})
+    assert r.status_code == 200, r.text
     _drive_worker()
     got = _wait_for(q["id"], lambda g: g["analysis_status"] == "success", profile=profile)
     assert got["analysis_status"] == "success", got

@@ -182,6 +182,7 @@ def _good_fields():
             "question_type": "选择题", "student_answer": "D", "correct_answer": "B",
             "observed_error": "选错", "error_reason": "",
             "knowledge_points": ["拼音"], "solution_steps": ["看拼音"],
+            "bbox": [0, 0, 1000, 1000],
             "recognition_warnings": [], "confidence": "high", "needs_review": False,
             "ai_raw_json": GOOD_JSON}
 
