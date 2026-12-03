@@ -110,6 +110,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <a data-page="plan" onclick="show('plan')">学习计划</a>
     <div class="sub">家长</div>
     <a data-page="reviewq" onclick="show('reviewq')">待审校</a>
+    <a data-page="trash" id="nav-trash" style="display:none" onclick="show('trash')">回收站</a>
     <a data-page="settings" onclick="show('settings')">系统设置</a>
   </nav>
   <div class="aside-meta">
@@ -233,6 +234,14 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div id="reviewq-list"></div></div>
   </section>
 
+  <!-- 回收站（家长，仅管理员；只接现有后端接口，不改删除/恢复逻辑） -->
+  <section id="sec-trash" style="display:none">
+    <div class="card"><h3>回收站</h3>
+      <p class="muted">删除的错题先放这里，恢复后回到删除前的状态；彻底删除后无法恢复。</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span class="muted" id="trash-count"></span></div>
+      <div id="trash-list"></div></div>
+  </section>
+
   <!-- 系统设置（家长） -->
   <section id="sec-settings" style="display:none">
     <div class="card"><h3>系统设置 · LLM</h3>
@@ -309,7 +318,7 @@ function tex(el){ if(window.renderMathInElement){ try{ renderMathInElement(el,{d
 function mathHtml(t){ return esc(t); } // KaTeX 由 tex() 对容器统一渲染
 async function api(p,o){const r=await fetch(p,o);if(r.status===401){location.href='/login';throw new Error('请先登录');}const t=await r.json().catch(()=>({}));if(!r.ok)throw new Error(t.detail||t.message||('HTTP '+r.status));return t}
 async function withBtn(btn,fn){ if(!btn){ try{ await fn(); }catch(e){ alert(e.message); } return; } if(btn.disabled) return; btn.disabled=true; try{ await fn(); }catch(e){ alert(e.message); } finally{ btn.disabled=false; } }
-const TITLES={home:'首页总览',review:'错题重练',analysis:'错题分析',variant:'举一反三',plan:'学习计划',reviewq:'待审校',settings:'系统设置'};
+const TITLES={home:'首页总览',review:'错题重练',analysis:'错题分析',variant:'举一反三',plan:'学习计划',reviewq:'待审校',trash:'回收站',settings:'系统设置'};
 const ERR_TYPES=['概念不清','知识遗忘','方法错误','审题错误','计算错误','表达错误','粗心失误','待判断'];
 const ERR_TYPES_REAL=ERR_TYPES.slice(0,7);
 function errOpts(sel,allowPending){ const list=allowPending?ERR_TYPES:ERR_TYPES_REAL;
@@ -336,11 +345,13 @@ function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   if(s==='home')loadHome(); if(s==='review')loadReview();
   if(s==='analysis')loadAnalysis(); if(s==='variant')loadVariant(); if(s==='plan')loadPlan();
   if(s==='reviewq')loadReviewQueue();
+  if(s==='trash')loadTrash();
   if(s==='settings')loadSettings(); window.scrollTo(0,0); }
 async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
   $('me-name').textContent=me.username+'（'+(me.role==='admin'?'管理员':'普通用户')+'）';
   setSec('kids-card','block'); loadKids();
-  if(me.role==='admin'){ setSec('users-card','block'); loadUsers(); } }
+  if(me.role==='admin'){ setSec('users-card','block'); loadUsers();
+    const nt=$('nav-trash'); if(nt) nt.style.display=''; } }  // 回收站入口只给管理员看，后端接口同样只认管理员
 async function logout(){ await api('/api/auth/logout',{method:'POST'}); location.href='/login'; }
 async function loadUsers(){ const us=await api('/api/admin/users');
   $('users-list').innerHTML=us.map(u=>`<div class="kv"><span>${esc(u.username)} · ${u.role==='admin'?'管理员':'普通用户'} · ${u.active?'启用':'已停用'}</span>
@@ -373,6 +384,7 @@ async function reloadCurrentPage(){ const sec=visibleSection();
   else if(sec==='variant') await loadVariant();
   else if(sec==='plan') await loadPlan();
   else if(sec==='reviewq') await loadReviewQueue();
+  else if(sec==='trash') await loadTrash();
   else if(sec==='settings') await loadSettings(); }
 async function loadAll(){ pid=+$('profile').value; const p=profiles.find(x=>x.id===pid); if(!p) return;
   $('p-limit').value=p.daily_limit; $('p-min').value=p.daily_minutes;
@@ -554,6 +566,25 @@ async function loadReviewQueue(){ // 学科跟随导航当前学科（curSubject
   <span class="muted">识别：${esc(q.recognition_status)} · 置信度：${esc(q.confidence||'')} · 错 ${q.wrong_count} 次</span><br>
   <button class="ghost" onclick="openEdit(${q.id})">编辑</button></div>`).join('')||'<p class="muted">没有待审校的题。</p>';
   tex($('sec-reviewq')); }
+// 回收站：只接现有后端接口 GET /api/admin/trash、POST .../restore、POST .../purge；
+// 列表按当前孩子过滤（?profile=pid），每项显示题干、学科、删除时间、删除前状态。
+const PREV_STATUS={pending:'待确认',reviewing:'审校中',archived:'已归档'};
+async function loadTrash(){
+  const list=$('trash-list'); const cnt=$('trash-count');
+  try{
+    const qs=await api(`/api/admin/trash?profile=${pid}`);
+    if(cnt) cnt.textContent=`共 ${qs.length} 道已删除的题`;
+    list.innerHTML=qs.map(q=>`<div class="card"><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
+    <span class="muted">${esc(q.subject||'')} · 删除于 ${esc(q.deleted_at||'')} · 删除前：${esc(PREV_STATUS[q.prev_review_status]||q.prev_review_status||'待确认')}</span><br>
+    <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+    <button onclick="restoreTrash(${q.id},this)">恢复</button>
+    <button class="ghost danger" style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="purgeTrash(${q.id},this)">彻底删除</button>
+    </div></div>`).join('')||'<p class="muted">回收站是空的。</p>';
+  }catch(e){ if(cnt) cnt.textContent=''; list.innerHTML='<p class="muted">回收站只有管理员能看：'+esc(e.message||e)+'</p>'; }
+  tex($('sec-trash')); }
+async function restoreTrash(id,btn){ await withBtn(btn,async()=>{ await api(`/api/admin/trash/${id}/restore`,{method:'POST'}); loadTrash(); loadHome(); }); }
+async function purgeTrash(id,btn){ if(!confirm('确定彻底删除这道题？删后无法恢复。'))return;
+  await withBtn(btn,async()=>{ await api(`/api/admin/trash/${id}/purge`,{method:'POST'}); loadTrash(); }); }
 async function loadPlan(){ const p=profiles.find(x=>x.id===pid);
   if(p){ $('p-limit').value=p.daily_limit; $('p-min').value=p.daily_minutes; }
   const qs=await api(`/api/questions?profile=${pid}`);
