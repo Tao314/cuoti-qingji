@@ -137,15 +137,14 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
 # ---------- AI 任务：分析结果回填 + Worker ----------
 def _apply_analysis_result(c, qid, res):
     """把一次 AI 分析结果写回题目：只补空字段，人工已填不覆盖；
-    有了正确答案重算 is_wrong。调用方负责事务。"""
+    第二阶段只补错因、知识点、步骤，正确答案不动；判题按家长确认答案
+    （confirmed_answer）优先、没有就用第一阶段的初判重算 is_wrong。
+    调用方负责事务。"""
     row = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
     if not row:
         return False
     cur = dict(row)
     updates, params = [], []
-    if res.get("correct_answer") and not (cur["correct_answer"] or "").strip():
-        updates.append("correct_answer=?")
-        params.append(res["correct_answer"])
     if res.get("error_reason") and not (cur["error_reason"] or "").strip():
         updates.append("error_reason=?")
         params.append(res["error_reason"])
@@ -172,7 +171,7 @@ def _apply_analysis_result(c, qid, res):
     if not (cur["error_type"] or "").strip() and not (cur["error_type_manual"] or 0):
         updates.append("error_type=?")
         params.append(et or "待判断")
-    ca = res.get("correct_answer") or cur["correct_answer"]
+    ca = (cur["confirmed_answer"] or cur["correct_answer"]) or ""
     sa = cur["student_answer"] or ""
     if ca:
         updates.append("is_wrong=?")
@@ -183,15 +182,16 @@ def _apply_analysis_result(c, qid, res):
 
 
 def _create_analysis_task(c, qid):
-    """收录确认后建分析任务：已有待处理/处理中任务不重复建；已有成功任务不再建。"""
+    """建分析任务（2026-12-03 改：上传/手动录入建草稿时就建，不等收录确认；
+    确认/审核时若还没有再建）：已有待处理/处理中任务不重复建；已有成功任务不再建。"""
     row = c.execute("""SELECT * FROM ai_tasks WHERE question_id=? AND task_type='analysis'
                        AND status IN ('pending','processing')""", (qid,)).fetchone()
     if row:
         return dict(row)
-    done = c.execute("""SELECT 1 FROM ai_tasks WHERE question_id=? AND task_type='analysis'
+    done = c.execute("""SELECT * FROM ai_tasks WHERE question_id=? AND task_type='analysis'
                         AND status='success'""", (qid,)).fetchone()
     if done:
-        return None
+        return dict(done)  # 已有成功任务不再建，但把这条返回给调用方（确认时要带上）
     cur = c.execute("INSERT INTO ai_tasks (question_id, task_type, status) VALUES (?, 'analysis', 'pending')",
                     (qid,))
     return dict(c.execute("SELECT * FROM ai_tasks WHERE id=?", (cur.lastrowid,)).fetchone())
@@ -251,9 +251,16 @@ async def _process_ai_tasks_once():
         res = await llm_mod.analyze_question(
             q["question_text"] or "", q["student_answer"] or "",
             subject=q["subject"] or "", grade=prof["grade"] if prof else "", config=cfg,
-            candidate_kps=cands)
+            candidate_kps=cands,
+            correct_answer=(q["confirmed_answer"] or q["correct_answer"] or ""))
     except Exception as e:
         return _fail_ai_task(task, str(e))
+    # analyze_question 失败时回全空字段、不抛异常：全空等于没分析出来，
+    # 不能标 success（否则错因/步骤空着还没重试入口）；按失败走重试，
+    # 3 次后标 failed、审核卡上可见、可重试。
+    if not (res.get("error_reason")
+            or res.get("knowledge_points") or res.get("solution_steps")):
+        return _fail_ai_task(task, "分析未返回可用结果（错因/知识点/步骤全空）")
     with conn() as c:
         # 先把分析状态翻成 success，再同步知识点匹配状态（_sync 按它定 matched/unmatched）
         c.execute("UPDATE questions SET analysis_status='success' WHERE id=?", (qid,))
@@ -725,8 +732,13 @@ CREATE TABLE IF NOT EXISTS questions (
   reviewed_at TEXT DEFAULT '',
   collection_status TEXT NOT NULL DEFAULT 'collected'
     CHECK (collection_status IN ('pending_collected','collected','not_collected')),
-  analysis_status TEXT NOT NULL DEFAULT 'success'
+  analysis_status TEXT NOT NULL DEFAULT 'pending'
     CHECK (analysis_status IN ('pending','processing','success','failed')),
+  answer_status TEXT NOT NULL DEFAULT 'uncertain'
+    CHECK (answer_status IN ('confident','uncertain','not_applicable')),
+  bbox_status TEXT NOT NULL DEFAULT 'uncertain'
+    CHECK (bbox_status IN ('ok','uncertain','failed')),
+  confirmed_answer TEXT DEFAULT '',
   review_status TEXT NOT NULL DEFAULT 'pending'
     CHECK (review_status IN ('pending','reviewing','archived','trash')),
   consecutive_wrong INTEGER NOT NULL DEFAULT 0,
@@ -815,7 +827,7 @@ CREATE TABLE IF NOT EXISTS review_sessions (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   UNIQUE(profile_id, review_date)
 );
--- v1.0：AI 后台任务队列（收录确认后才建 analysis 任务）
+-- v1.0：AI 后台任务队列（建草稿时就建 analysis 任务，确认时只补、不重建）
 CREATE TABLE IF NOT EXISTS ai_tasks (
   id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
   task_type TEXT NOT NULL DEFAULT 'analysis' CHECK (task_type IN ('recognition','analysis')),
@@ -920,7 +932,10 @@ def init_db():
                 ("needs_review", "ALTER TABLE questions ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0"),
                 ("reviewed_at", "ALTER TABLE questions ADD COLUMN reviewed_at TEXT DEFAULT ''"),
                 ("collection_status", "ALTER TABLE questions ADD COLUMN collection_status TEXT NOT NULL DEFAULT 'collected' CHECK (collection_status IN ('pending_collected','collected','not_collected'))"),
-                ("analysis_status", "ALTER TABLE questions ADD COLUMN analysis_status TEXT NOT NULL DEFAULT 'success' CHECK (analysis_status IN ('pending','processing','success','failed'))"),
+                ("analysis_status", "ALTER TABLE questions ADD COLUMN analysis_status TEXT NOT NULL DEFAULT 'pending' CHECK (analysis_status IN ('pending','processing','success','failed'))"),
+                ("answer_status", "ALTER TABLE questions ADD COLUMN answer_status TEXT NOT NULL DEFAULT 'uncertain' CHECK (answer_status IN ('confident','uncertain','not_applicable'))"),
+                ("bbox_status", "ALTER TABLE questions ADD COLUMN bbox_status TEXT NOT NULL DEFAULT 'uncertain' CHECK (bbox_status IN ('ok','uncertain','failed'))"),
+                ("confirmed_answer", "ALTER TABLE questions ADD COLUMN confirmed_answer TEXT DEFAULT ''"),
                 ("review_status", "ALTER TABLE questions ADD COLUMN review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending','reviewing','archived','trash'))"),
                 ("consecutive_wrong", "ALTER TABLE questions ADD COLUMN consecutive_wrong INTEGER NOT NULL DEFAULT 0"),
                 ("total_review_count", "ALTER TABLE questions ADD COLUMN total_review_count INTEGER NOT NULL DEFAULT 0"),
@@ -949,8 +964,49 @@ def init_db():
                 ("orientation_status", "ALTER TABLE questions ADD COLUMN orientation_status TEXT NOT NULL DEFAULT 'ok' CHECK (orientation_status IN ('ok','unknown','confirmed'))")):
             if col not in cols:
                 c.execute(ddl)
+        # 老行切图回填（2026-12-03 真机 bug：切图功能上线前上传的题，
+        # original_image 里是整张试卷，不是切片；original_sliced /
+        # needs_manual_crop 列默认值 0，老行没被回填，前端就把它当单题图
+        # 展示）。整张图挪到 source_image 当切题源、original_image 置空、
+        # 标待人工切题；文件已丢的行也置空、不显示假图。真正已切的行
+        # （original_sliced=1 或文件名为 *-crop.jpg）一律不动。
+        for r in c.execute(
+                "SELECT id, original_image, source_image FROM questions"
+                " WHERE original_image<>'' AND original_sliced=0").fetchall():
+            rel = r["original_image"] or ""
+            if rel.endswith("-crop.jpg"):
+                continue
+            if (UPLOAD_DIR / rel).exists():
+                src = r["source_image"] or rel
+                c.execute("UPDATE questions SET source_image=?, original_image='',"
+                          " needs_manual_crop=1, original_sliced=0, bbox_status='failed'"
+                          " WHERE id=?", (src, r["id"]))
+            else:
+                c.execute("UPDATE questions SET original_image='', needs_manual_crop=1,"
+                          " original_sliced=0, bbox_status='failed' WHERE id=?", (r["id"],))
+        # 已切好的老行：区域状态补 'ok'（切图时 bbox 是 ok 的）。
+        c.execute("UPDATE questions SET bbox_status='ok'"
+                  " WHERE original_sliced=1 AND bbox_status='uncertain'")
+        # 老行分析状态回填（2026-12-03 真机 bug：analysis_status 默认值
+        # 是 'success'，没分析过的老行也谎称成功，复习候选的 success 关口
+        # 等于没设）。没有成功分析任务且正确答案为空的行置 'pending'；
+        # 不在这里补建任务——分析任务只在收录确认时建（第一步不提前建）。
+        c.execute(
+            "UPDATE questions SET analysis_status='pending'"
+            " WHERE deleted_at IS NULL AND ("
+            " (analysis_status='success' AND TRIM(correct_answer)=''"
+            "  AND NOT EXISTS (SELECT 1 FROM ai_tasks WHERE question_id=questions.id"
+            "   AND task_type='analysis' AND status='success'))"
+            " OR (analysis_status IN ('pending','processing')"
+            "  AND NOT EXISTS (SELECT 1 FROM ai_tasks WHERE question_id=questions.id"
+            "   AND task_type='analysis' AND status IN ('pending','processing','success'))"
+            "))")
         # 两道审核关卡（2026-12-03 Tristan 定）：已收录的老题两道都算通过，不卡住
         c.execute("UPDATE questions SET muse_reviewed=1, parent_reviewed=1 WHERE collection_status='collected'")
+        # 已收录的老题：正确答案是家长确认过的，记 confirmed_answer、答案状态 confident。
+        c.execute("UPDATE questions SET confirmed_answer=correct_answer, answer_status='confident'"
+                  " WHERE collection_status='collected' AND TRIM(correct_answer)<>''"
+                  " AND TRIM(confirmed_answer)=''")
         # 之前版本里 deleted_at 默认值是 ''，统一改回 NULL（NULL=未删，幂等）
         c.execute("UPDATE questions SET deleted_at=NULL WHERE deleted_at=''")
         # reviews 表加列（场次/阶段/提示/独立答对/答案文本/复习时间）
@@ -1696,23 +1752,34 @@ def _rotate_image_file(path: Path, direction: str):
 
 def _crop_region(src: Path, bbox, dst: Path):
     """按视觉回的区域坐标（0-1000 相对坐标）从原图裁一块：每道题的原始图、
-    题目配图都走这里。坐标不合法、图打不开、裁出来太小都返回 None，
-    调用方按整张原图保留，不拿坏坐标裁图。返回裁后相对路径由调用方拼。"""
+    题目配图都走这里。校验：坐标先夹到图内再验（x1<x2、y1<y2、在 0～1000
+    内、区域不能过小 w/h≥20、图不能为空）；裁剪加 3% 留白（每边扩区域
+    宽/高的 3%，夹到图边为止）。不合法、图打不开、裁出来太小都返回 None，
+    调用方按待人工切题处理（original_image 留空、整张图暂存 source_image），
+    不拿整张图冒充切片、不拿坏坐标裁图。返回裁后相对路径由调用方拼。"""
     if Image is None or not bbox or not src.exists():
         return None
     try:
         x, y, w, h = (float(t) for t in bbox)
     except (TypeError, ValueError):
         return None
-    if not (0 <= x < 1000 and 0 <= y < 1000 and w >= 20 and h >= 20
-            and x + w <= 1000 and y + h <= 1000):
+    # 坐标夹到图内再校验：越界的收进来，不合法的才拒掉
+    x1, y1 = max(0.0, x), max(0.0, y)
+    x2, y2 = min(1000.0, x + w), min(1000.0, y + h)
+    if not (x1 < x2 and y1 < y2 and x2 - x1 >= 20 and y2 - y1 >= 20):
         return None
     try:
         from PIL import ImageOps
         im = ImageOps.exif_transpose(Image.open(src))
         W, H = im.size
-        box = (int(x / 1000 * W), int(y / 1000 * H),
-               int((x + w) / 1000 * W), int((y + h) / 1000 * H))
+        if W <= 0 or H <= 0:
+            return None
+        # 3% 留白：每边扩区域宽/高的 3%，夹到图边为止
+        mx, my = (x2 - x1) * 0.03, (y2 - y1) * 0.03
+        x1, y1 = max(0.0, x1 - mx), max(0.0, y1 - my)
+        x2, y2 = min(1000.0, x2 + mx), min(1000.0, y2 + my)
+        box = (int(x1 / 1000 * W), int(y1 / 1000 * H),
+               int(x2 / 1000 * W), int(y2 / 1000 * H))
         if box[2] - box[0] < 10 or box[3] - box[1] < 10:
             return None
         crop = im.crop(box)
@@ -1744,7 +1811,7 @@ def _compress_image(src: Path, dst: Path):
     """压缩上传图：返回原图有没有 EXIF 方向信息（True=有，False=没有）。
     有 EXIF 就按它转正再存（EXIF 本身不保留，存出来的图方向就是正的）；
     没有 EXIF 的图方向没法凭空判断——调用方把这道题标 orientation_status
-    ='unknown'（方向待确认），再靠视觉模型给的 image_rotation 或人工旋转摆正。"""
+    ='unknown'（方向待确认），歪了等审核页人工旋转（不自动摆正，2026-12-03 定）。"""
     if Image is None:
         dst.write_bytes(src.read_bytes())
         return False
@@ -1770,30 +1837,94 @@ def _has_content(it):
                  or str(it.get("student_answer") or "").strip()))
 
 
+def _file_sha256(path: Path):
+    """文件 sha256（不存在/读不出返回 None），供切片去重用。"""
+    try:
+        import hashlib
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except Exception:
+        return None
+
+
+def _bbox_iou(a, b):
+    """两个 [x,y,w,h] 0-1000 区域的交并比（0～1），去重用。"""
+    try:
+        ax, ay, aw, ah = (float(t) for t in a)
+        bx, by, bw, bh = (float(t) for t in b)
+    except (TypeError, ValueError):
+        return 0.0
+    x1, y1 = max(ax, bx), max(ay, by)
+    x2, y2 = min(ax + aw, bx + bw), min(ay + ah, by + bh)
+    inter = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+    if inter <= 0:
+        return 0.0
+    union = aw * ah + bw * bh - inter
+    return inter / union if union > 0 else 0.0
+
+
+def _dedup_regions(regions):
+    """切题去重：同一道题不要重复出卡。IoU > 0.5 或中心点几乎相同
+    （中心距 < 20）算同一道题，只留第一次出现的。返回去重后的列表。"""
+    kept = []
+    for r in regions:
+        b = (r or {}).get("bbox")
+        if not b:
+            kept.append(r)
+            continue
+        cx, cy = b[0] + b[2] / 2, b[1] + b[3] / 2
+        dup = False
+        for k in kept:
+            kb = (k or {}).get("bbox")
+            if not kb:
+                continue
+            kcx, kcy = kb[0] + kb[2] / 2, kb[1] + kb[3] / 2
+            if _bbox_iou(b, kb) > 0.5 or (abs(cx - kcx) < 20 and abs(cy - kcy) < 20):
+                dup = True
+                break
+        if not dup:
+            kept.append(r)
+    return kept
+
+
 def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings,
-                    orientation_status="ok"):
+                    orientation_status="ok", keep_sources=()):
     """草稿建库（拍照/PDF/Word 三路共用）：每道一行，共用识别状态；
     识别警告只挂第一道卡上，避免每道卡都重复同一句话。
-    方向（2026-12-03 Tristan 定：切片要摆正，方便后期阅读）：
-    - orientation_status='ok'：原图带 EXIF 方向（压缩时已按 EXIF 转正），
-      或 PDF/Word 渲染页（没有相机旋转这回事）。
-    - 'unknown'：照片没 EXIF 方向信息，方向没法凭空判断——视觉模型给了
-      image_rotation 就按它把切片转正、状态变 'ok'；没给就标“方向待确认”，
-      等审核页人工旋转。
-    - 切片先按 bbox 裁（bbox 是模型在原图坐标系里给的），再按角度转切片，
-      坐标不用跟着转；配图同理跟着转。干净文本不受方向影响。
+    两步录入第一步（2026-12-03 Tristan 定）：上传只切题、不识别文字——
+    切题卡片的题目文本/孩子答案/正确答案都留空，第二步单题识别再填。
+    方向不自动摆正：只保留调用方传进来的 orientation_status
+    （有 EXIF='ok'，没 EXIF='unknown'），歪了等审核页人工旋转。
     两轨（2026-12-03 Tristan 定）：
     - 原始图只存切片：一题一张，只含这一道题（含孩子解答）。整张上传图只是
       临时输入：模型给了合法 bbox 就按题裁出切片存为 original_image，整张图
-      随后删掉；没给 bbox 就不拿整张图凑数——original_image 留空、
-      needs_manual_crop=1，整张图暂存为 source_image，只供人工框选切题，
-      裁完即删。attachments 里只有切出来的切片（file_type='original'）。
+      随后删掉；裁不出来的不建卡片、不建空题行（调用方在 entries 里就不传
+      没 bbox 的区域，统计进 failed），只留整张图给人工框选（keep_sources），
+      框选切好后走 crop-new 出卡片。attachments 里只有切出来的切片
+      （file_type='original'）。
     - 干净文本：question_text/options 只认印的字；手写答案漏进括号里的
       （填空括号被填上手写答案）用 _scrub_handwriting_leak 还原成空括号；
       题目配图按 figure_bbox 裁出来存 figure_images，attachments 里记
-      file_type='figure'，和原图分开。"""
+      file_type='figure'，和原图分开。
+    去重：同一张图重复上传，已在库里的切片（文件内容相同）不重复建卡。
+    返回 (rows, stats)：stats={sliced: 切出的卡片数, failed: 裁失败数,
+    duplicates: 重复跳过数}。"""
     ds = []
     whole_rels = []
+    sliced_count = 0
+    failed_count = 0
+    dup_count = 0
+    failed_sources = []  # 裁剪失败的源图（留给人工框选，不删）
+    # 已在库里的切片内容指纹：同一张图重复上传，已有的切片不重复建卡。
+    seen_hashes = set()
+    for _r in c.execute("SELECT original_image FROM questions WHERE profile_id=? "
+                        "AND original_sliced=1 AND deleted_at IS NULL", (profile,)).fetchall():
+        _h = _file_sha256(UPLOAD_DIR / (_r["original_image"] or ""))
+        if _h:
+            seen_hashes.add(_h)
     for i, (fields_i, rel, ai_raw, src_abs) in enumerate(entries):
         llm_subject = fields_i.get("subject") or subject
         if llm_subject not in allowed:
@@ -1806,39 +1937,61 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
         options = [_scrub_handwriting_leak(str(o), sa)
                    for o in (fields_i.get("options") or []) if str(o).strip()]
         options = [o for o in options if o.strip()][:8]
-        # 原始图：一题一张切片（有 bbox 就裁，没 bbox 就留待人工切题，不凑数）；
-        # 题目配图另裁一张。docx 没有图：原图留空、不用人工切。
+        # 原始图：一题一张切片（有 bbox 就裁，裁不出来不建卡、不建空题行，
+        # 只计数，调用方留整张图给人工框选）；题目配图另裁一张。
+        # docx 没有图：原图留空、不用人工切。
         orig_rel = ""
         sliced = 0
         needs_crop = 0
         source_rel = ""
         figure_rels = list(fields_i.get("figure_images") or [])
         sub = UPLOAD_DIR / str(profile)
-        # 方向：视觉模型给了 image_rotation（顺时针转多少度文字才摆正），
-        # 切片先按 bbox 裁、再按这个角度转，状态变 'ok'；没给就保持调用方
-        # 传进来的 orientation_status（有 EXIF='ok'，没 EXIF='unknown'）。
-        rot = llm_mod._parse_image_rotation(fields_i.get("image_rotation"))
+        # 方向不自动摆正：只保留调用方传进来的 orientation_status
+        # （有 EXIF='ok'，没 EXIF='unknown'），歪了等审核页人工旋转。
         orient = orientation_status
+        skip_row = False
         if src_abs is not None and Path(src_abs).exists():
             crop_dst = sub / f"{uuid.uuid4().hex}-crop.jpg"
-            if _crop_region(Path(src_abs), fields_i.get("bbox"), crop_dst) is not None:
-                orig_rel = f"{profile}/{crop_dst.name}"
-                sliced = 1
-                if rot:
-                    _apply_rotation_to_file(crop_dst, rot)
-                if rot is not None:
-                    # 模型明确给了方向（含 0=本来就是正的）：方向已确认。
-                    orient = "ok"
+            if _crop_region(Path(src_abs), fields_i.get("bbox"), crop_dst) is not None \
+                    and crop_dst.stat().st_size > 0:
+                _h = _file_sha256(crop_dst)
+                if _h and _h in seen_hashes:
+                    # 同一张图重复上传：这道题已在库里，不重复建卡。
+                    crop_dst.unlink(missing_ok=True)
+                    dup_count += 1
+                    skip_row = True
+                else:
+                    if _h:
+                        seen_hashes.add(_h)
+                    orig_rel = f"{profile}/{crop_dst.name}"
+                    sliced = 1
             else:
-                needs_crop = 1
-                source_rel = rel
-            fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
-            if _crop_region(Path(src_abs), fields_i.get("figure_bbox"), fig_dst) is not None:
-                figure_rels = [f"{profile}/{fig_dst.name}"]
-                if rot:
-                    _apply_rotation_to_file(fig_dst, rot)
+                # 区域无效/裁出来是空图：不建卡片、不建空题行，只计数；
+                # 整张图留给人工框选（keep_sources），框选切好后走 crop-new 出卡片。
+                failed_count += 1
+                if rel and rel not in failed_sources:
+                    failed_sources.append(rel)
+                skip_row = True
+            if not skip_row:
+                fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
+                if _crop_region(Path(src_abs), fields_i.get("figure_bbox"), fig_dst) is not None:
+                    figure_rels = [f"{profile}/{fig_dst.name}"]
         if rel and rel not in whole_rels:
             whole_rels.append(rel)
+        if skip_row:
+            continue
+        # 答案/区域状态（2026-12-03 ChatGPT 方案）：第一阶段给的答案状态
+        # 和区域状态直接落库；模型没给就按切图结果推导（切出来 ok、待切
+        # failed、没图 uncertain）。uncertain 的区域照常裁剪，提示家长检查。
+        _ans = fields_i.get("answer_status")
+        ans_status = _ans if _ans in ("confident", "uncertain", "not_applicable") else "uncertain"
+        _bs = fields_i.get("bbox_status")
+        if _bs not in ("ok", "uncertain", "failed"):
+            bb_status = "ok" if sliced else ("failed" if needs_crop else "uncertain")
+        elif not sliced and _bs == "ok":
+            bb_status = "failed" if needs_crop else "uncertain"
+        else:
+            bb_status = _bs
         cur = c.execute(
             """INSERT INTO questions (profile_id, subject, question_type, question_text,
                  student_answer, correct_answer, observed_error, error_reason,
@@ -1846,8 +1999,9 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
                  confidence, needs_review, is_wrong, ai_raw_json,
                  collection_status, analysis_status, options, figure_images,
                  muse_reviewed, parent_reviewed, original_sliced, needs_manual_crop,
-                 source_image, orientation_status)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 source_image, orientation_status, answer_status, bbox_status,
+                 confirmed_answer)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (profile, llm_subject, fields_i.get("question_type") or "",
              qtext, sa,
              fields_i.get("correct_answer") or "", fields_i.get("observed_error") or "",
@@ -1858,8 +2012,11 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
              "pending_collected", "pending",
              json.dumps(options, ensure_ascii=False),
              json.dumps(figure_rels, ensure_ascii=False),
-             0, 0, sliced, needs_crop, source_rel, orient))
+             0, 0, sliced, needs_crop, source_rel, orient,
+             ans_status, bb_status, ""))
         qid = cur.lastrowid
+        if sliced:
+            sliced_count += 1
         if orig_rel:
             c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
                       (qid, orig_rel))
@@ -1869,12 +2026,18 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
         d["recognition_warnings"] = top_warnings if i == 0 else []
         ds.append(d)
-    # 整张临时图收尾：没有题再拿它当切题源的，删掉（临时输入不留存）
+    # 整张临时图收尾：没有题再拿它当切题源的，删掉（临时输入不留存）；
+    # keep_sources 里的是留给人工框选的（有题没切出来），不删；
+    # 裁剪失败的源图同样留给人工框选。
+    keep_whole = set(keep_sources or ()) | set(failed_sources)
     for rel in whole_rels:
+        if rel in keep_whole:
+            continue
         still = c.execute("SELECT COUNT(*) FROM questions WHERE source_image=?", (rel,)).fetchone()[0]
         if not still:
             (UPLOAD_DIR / rel).unlink(missing_ok=True)
-    return ds
+    return ds, {"sliced": sliced_count, "failed": failed_count, "duplicates": dup_count,
+                "failed_sources": failed_sources}
 
 
 _DOCX_Q_RE = re.compile(r"^\s*(\d+)\s*[.．、）)]\s*(.*)$")
@@ -1956,13 +2119,40 @@ def _split_docx_questions_with_images(doc):
     return chunks[:30]
 
 
+def _slice_entry_fields(region):
+    """切题区域转草稿字段：两步录入第一步只切题、不识别文字——题目文本/
+    孩子答案/正确答案都留空，第二步单题识别再填；is_wrong 默认 true
+    （还没判对错，确认勾选默认勾上，等第二步再定）。"""
+    return {"question_text": "", "student_answer": "", "correct_answer": "",
+            "is_wrong": True, "confidence": "medium", "needs_review": False,
+            "bbox": (region or {}).get("bbox"),
+            "bbox_status": (region or {}).get("bbox_status") or "uncertain",
+            "answer_status": "uncertain", "options": [], "figure_images": []}
+
+
+def _slice_regions_to_entries(regions, rel, ai_raw, src_abs):
+    """切题结果转草稿条目：有 bbox 的区域一条 entry；没 bbox 的不建条目、
+    只计数（不建空卡片、不建空题行，调用方留整张图给人工框选）。
+    返回 (entries, failed_count)。"""
+    entries = []
+    failed = 0
+    for r in _dedup_regions(regions or []):
+        if not (r or {}).get("bbox"):
+            failed += 1
+            continue
+        entries.append((_slice_entry_fields(r), rel, ai_raw, src_abs))
+    return entries, failed
+
+
 @app.post("/api/questions/upload")
 async def upload_question(profile: int = Form(...), subject: str = Form("数学"),
                           file: UploadFile = File(...)):
-    """拍照 / PDF / Word 上传（三路同一识别管线）：
-    图片走视觉识别；PDF 按页转图、每页走视觉识别（最多 10 页）；
-    Word 按题号切题、直接成草稿。识别只录题目和孩子答案；
-    未确认不分析（确认后 Worker 才建分析任务）。"""
+    """拍照 / PDF / Word 上传（三路同一管线）：
+    两步录入第一步（2026-12-03 Tristan 定）：图片/PDF 只切题、不识别文字——
+    调切题视觉（只框区域，55 秒预算），按 bbox 裁出每题切片、一题一张卡片；
+    没切出来的不建空卡，只在结果里写清有几道没切出来、留整张图给人工框选
+    （框选切好后走 crop-new 出卡片）。Word 按题号切题、直接成草稿。
+    上传前用户自己把图转正（入口有提示），这里不自动摆正。"""
     with conn() as c:
         prof = get_profile(c, profile)
     allowed = profile_subjects(prof)
@@ -1990,6 +2180,8 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     top_warnings = []
     page_files = []    # PDF 渲染的页图
     status = "draft"
+    slice_failed = 0   # 切题没框出来的道数（bbox 为 null 的区域）
+    manual_sources = []  # 留给人工框选的整张图/页图（相对路径），框选切好后出卡片
     # 方向初始状态：PDF/Word 默认 ok（渲染页没有相机旋转）；图片看 EXIF，
     # 有 EXIF='ok'，没 EXIF='unknown'（方向待确认），下面图片分支里再定。
     orient_status = "ok"
@@ -2030,101 +2222,117 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
             rel = f"{profile}/{name}"
             page_files.append(sub / name)
             try:
-                fields = await llm_mod.vision_extract(str(sub / name), grade=prof["grade"],
-                                                      subject_hint=subject, config=cfg,
-                                                      upload_mode=True)
-                ai_raw = fields.pop("ai_raw_json", "")
+                sliced = await llm_mod.vision_slice_regions(str(sub / name), config=cfg)
+                ai_raw = sliced.pop("ai_raw_json", "")
             except Exception as e:
-                top_warnings.append(f"第 {i+1} 页识别失败：{e}，可点“重试识别”")
+                top_warnings.append(f"第 {i+1} 页切题失败：{e}，可点“重试识别”")
                 continue
-            items = fields.get("questions")
-            if isinstance(items, list):
-                items = [it for it in items if _has_content(it)]
-            else:
-                items = [fields] if _has_content(fields) else []
-            # PDF 页是渲染出来的，没有相机 EXIF 旋转这回事，方向默认 ok；
-            # 模型给了 image_rotation 就把每道切片按它转正（见 _save_draft_rows）。
-            _rot = llm_mod._parse_image_rotation(fields.get("image_rotation"))
-            for it in items[:10]:
-                it["image_rotation"] = _rot
-                entries.append((it, rel, ai_raw, sub / name))
-            if fields.get("recognition_warnings"):
-                top_warnings.extend(fields["recognition_warnings"])
+            # PDF 页是渲染出来的，没有相机 EXIF 旋转这回事，方向默认 ok。
+            page_entries, page_failed = _slice_regions_to_entries(
+                sliced.get("regions"), rel, ai_raw, sub / name)
+            entries.extend(page_entries)
+            slice_failed += page_failed
+            if page_failed:
+                manual_sources.append(rel)
+            if sliced.get("recognition_warnings"):
+                top_warnings.extend(sliced["recognition_warnings"])
         if len(entries) > 30:
             top_warnings.append("PDF 认出的题超过 30 道，只取前 30 道")
             entries = entries[:30]
     else:
-        # 图片：原有流程（落盘→压缩→视觉识别）
+        # 图片：落盘→压缩（只按 EXIF 转一次）→切题（只框区域、不识别文字）
         name = f"{uuid.uuid4().hex}.jpg"
         tmp = sub / f"tmp-{name}"
         tmp.write_bytes(raw)
         # 压缩时按 EXIF 转正；返回值=原图有没有 EXIF 方向信息——没有的
-        # 标 'unknown'（方向待确认），靠模型 image_rotation 或人工旋转摆正。
+        # 标 'unknown'（方向待确认），歪了等审核页人工旋转（不自动摆正）。
         orient_status = "ok" if _compress_image(tmp, sub / name) else "unknown"
         tmp.unlink(missing_ok=True)
         rel = f"{profile}/{name}"
-        fields, status, ai_raw = {}, "failed", ""
         try:
-            fields = await llm_mod.vision_extract(str(sub / name), grade=prof["grade"],
-                                                  subject_hint=subject, config=cfg,
-                                                  upload_mode=True)
-            ai_raw = fields.pop("ai_raw_json", "")
-            status = "draft"
+            sliced = await llm_mod.vision_slice_regions(str(sub / name), config=cfg)
+            ai_raw = sliced.pop("ai_raw_json", "")
+            top_warnings = sliced.get("recognition_warnings") or []
+            page_entries, page_failed = _slice_regions_to_entries(
+                sliced.get("regions"), rel, ai_raw, sub / name)
+            entries.extend(page_entries)
+            slice_failed += page_failed
+            if page_failed:
+                manual_sources.append(rel)
         except Exception as e:
+            # 切题调用失败（超时/限流/解析失败）：不建空题，压缩图删掉；
+            # 前端只显示失败卡写清原因，用户点“重试识别”或手动录入。
             msg = str(e)
             if "超时" in msg:
-                warning = "识别超时，请点“重试识别”，不要重新拍（55 秒内没认完）"
+                warning = "切题超时，请点“重试识别”，不要重新拍（55 秒内没切完）"
             elif "限流 429" in msg:
                 warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
             else:
-                warning = f"AI 识别失败：{msg}，请手动填写"
-            fields = {"recognition_warnings": [warning]}
-            ai_raw = fields["recognition_warnings"][0]
-            status = "failed"
-        # 一张图可认出多道题：fields["questions"] 是规范化后的数组，每道一行，
-        # 共用同一张原图；旧单题格式（没有 questions 数组）按一道处理。
-        # 题干允许为空：印的题干认不准只写空，不拿手写字凑；只要孩子答案还在
-        # 就建草稿、等人工补题干。题干和答案双空的才是真空题，这里滤掉；
-        # 超过 10 道只取前 10 道。
-        raw_items = fields.get("questions")
-        if isinstance(raw_items, list):
-            items = [it for it in raw_items if _has_content(it)]
-        else:
-            items = [fields]
-        items = [it for it in items if _has_content(it)]
-        truncated = len(items) > 10
-        items = items[:10]
-        top_warnings = fields.get("recognition_warnings") or []
-        if truncated:
-            top_warnings = list(top_warnings) + ["图上共认出多道题，只取前 10 道"]
-        # 模型给的方向（顶层 image_rotation）挂到每道题上，切片时按它转正。
-        _rot = llm_mod._parse_image_rotation(fields.get("image_rotation"))
-        for it in items:
-            it["image_rotation"] = _rot
-            entries.append((it, rel, ai_raw, sub / name))
-        if not entries:
-            # 识别失败/超时/一道题都没认出来：不建空题，已落盘的压缩图随之删掉，
-            # 不留孤儿文件；前端只显示失败卡写清原因，用户点“重试识别”或手动录入。
+                warning = f"AI 切题失败：{msg}，请手动填写"
             (sub / name).unlink(missing_ok=True)
-            warning = (top_warnings or ["没有识别出题目，请手动填写"])[0]
+            return {"questions": [], "recognition_status": "failed",
+                    "recognition_warnings": [warning], "message": warning,
+                    "original_image": "", "sliced_count": 0, "sliced_failed": 0,
+                    "duplicates": 0, "manual_crop_sources": []}
+        if not entries:
+            # 切题成功但一道都没切出来：不建空题；整张图留下来给人工框选，
+            # 前端显示失败卡 + 人工切题入口，框选切好后走 crop-new 出卡片。
+            if slice_failed:
+                warning = f"有 {slice_failed} 道没切出来，可在下图人工框选切题"
+            else:
+                warning = (top_warnings or ["没有框出题目，可人工框选切题"])[0]
             return {"questions": [], "recognition_status": "failed",
                     "recognition_warnings": top_warnings or [warning],
-                    "message": warning, "original_image": ""}
+                    "message": warning, "original_image": "",
+                    "sliced_count": 0, "sliced_failed": slice_failed,
+                    "duplicates": 0, "manual_crop_sources": [rel]}
     if not entries:
         for f in page_files:
-            f.unlink(missing_ok=True)
+            if f"{profile}/{f.name}" not in manual_sources:
+                f.unlink(missing_ok=True)
         warning = (top_warnings or ["没有识别出题目，请手动填写"])[0]
+        if slice_failed:
+            warning = f"有 {slice_failed} 道没切出来，" + warning
         return {"questions": [], "recognition_status": "failed",
                 "recognition_warnings": top_warnings or [warning],
-                "message": warning, "original_image": ""}
+                "message": warning, "original_image": "",
+                "sliced_count": 0, "sliced_failed": slice_failed,
+                "duplicates": 0, "manual_crop_sources": manual_sources}
+    keep = set(manual_sources)
     with conn() as c:
-        ds = _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings,
-                              orientation_status=orient_status)
+        ds, stats = _save_draft_rows(c, profile, subject, allowed, entries, status,
+                                     top_warnings, orientation_status=orient_status,
+                                     keep_sources=keep)
+    # 裁剪环节失败的源图（_save_draft_rows 里裁不出来）也留给人工框选。
+    for rel in stats.get("failed_sources") or []:
+        if rel not in manual_sources:
+            manual_sources.append(rel)
+    total_failed = slice_failed + stats["failed"]
+    if not ds:
+        # 一张都没新建：要么全是重复切片（同一张图重复上传），要么裁剪
+        # 全失败。不建卡、也不 500，给前端一句明白话。
+        if stats["duplicates"]:
+            warning = f"这张图已经切过卡片了（{stats['duplicates']} 道重复，不重复建卡）"
+        elif total_failed:
+            warning = f"有 {total_failed} 道没切出来，可在下图人工框选切题"
+        else:
+            warning = (top_warnings or ["没有切出题目，请手动填写"])[0]
+        return {"questions": [], "recognition_status": "failed",
+                "recognition_warnings": top_warnings or [warning],
+                "message": warning, "original_image": "",
+                "sliced_count": 0, "sliced_failed": total_failed,
+                "duplicates": stats["duplicates"],
+                "manual_crop_sources": manual_sources}
     # 顶层保留第一道题的字段（旧调用方直接读 id/recognition_status 不变），
-    # 再加 questions 数组给前端一次渲染多张草稿卡。
-    # 未确认不分析：第二阶段分析任务只在收录确认（confirm）后才建，
-    # 这里不直接触发；确认后 Worker 会异步逐题分析。
-    return {"questions": ds, **ds[0]}
+    # 再加 questions 数组给前端一次渲染多张草稿卡；另加切题统计给前端提示。
+    # 第一步只切题、不建分析任务（第二步单题识别完再建）。
+    out = {"questions": ds, **ds[0],
+           "sliced_count": stats["sliced"], "sliced_failed": total_failed,
+           "duplicates": stats["duplicates"],
+           "manual_crop_sources": manual_sources}
+    if total_failed:
+        out["message"] = f"有 {total_failed} 道没切出来，可在下图人工框选切题"
+    return out
 
 
 
@@ -2165,6 +2373,8 @@ def manual_question(body: ManualBody, _user=Depends(current_user)):
              json.dumps(body.knowledge_points or [], ensure_ascii=False),
              json.dumps(body.solution_steps or [], ensure_ascii=False),
              "", "draft", "low", 0, "", "pending_collected", "pending"))
+        # 手动录入只建草稿、不建分析任务（分析任务在收录确认时建，
+        # 第二步单题识别完再建也不晚；第一步不提前建）。
         return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
@@ -2178,6 +2388,16 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     with conn() as c:
         q = get_question(c, qid, profile)
         prof = get_profile(c, profile)
+    # 老行兜底（切图功能上线前上传的）：original_image 里是整张图、不是
+    # 切片（original_sliced=0 且不是 *-crop.jpg），按待切题处理——拿它
+    # 当切题源重认，不要原样保留当切片。
+    if (not q["needs_manual_crop"]) and q["original_image"] \
+            and not q["original_sliced"] \
+            and not q["original_image"].endswith("-crop.jpg"):
+        q = dict(q)
+        q["needs_manual_crop"] = 1
+        q["source_image"] = q["original_image"]
+        q["original_image"] = ""
     src_rel = q["source_image"] or q["original_image"]
     if not src_rel:
         raise HTTPException(400, "这道题没有原图，请重新上传")
@@ -2185,13 +2405,11 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     if not path.exists():
         raise HTTPException(400, "原图找不到了，请重新上传")
     cfg = settings.get_llm_config()
-    rot = None  # 模型给的方向（顺时针转多少度文字才摆正），没给就是 None
     try:
         fields = await llm_mod.vision_extract(str(path), grade=prof["grade"],
                                               subject_hint=q["subject"], config=cfg,
                                               upload_mode=True)
         ai_raw = fields.pop("ai_raw_json", "")
-        rot = llm_mod._parse_image_rotation(fields.get("image_rotation"))
         status = "draft"
         warnings = fields.get("recognition_warnings") or []
         # 多题返回只取第一道重识本行；一道有效题都没有时 fields 置 None，
@@ -2229,9 +2447,8 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     is_wrong = 1 if fields.get("is_wrong", True) else 0
     # 重识回来的题干是空的（印的题干认不准、只留手写答案）：不拿空题干覆盖
     # 原来已有的题干，只更新答案等其他字段；原来题干也是空的才保持空。
-    # 第一阶段只录题目 + 孩子答案：正确答案、知识点、步骤新值是空的，不拿空
-    # 值覆盖原来已填好的（确认时人工补的答案、第二阶段补的步骤），只在新值
-    # 非空时才更新。
+    # 重识回来的新值是空的不拿空值覆盖原来已填好的（确认时人工补的答案、
+    # 第二阶段补的步骤），只在新值非空时才更新；题干空时也不覆盖。
     _stem = (fields.get("question_text") or "").strip() or q["question_text"]
     _ca = (fields.get("correct_answer") or "").strip() or q["correct_answer"]
     _kp = fields.get("knowledge_points") or json.loads(q["knowledge_points"] or "[]")
@@ -2255,22 +2472,19 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
         if _crop_region(path, fields.get("bbox"), crop_dst) is not None:
             _orig = f"{q['profile_id']}/{crop_dst.name}"
             _sliced, _need_crop, _src = 1, 0, ""
-            if rot:
-                _apply_rotation_to_file(crop_dst, rot)
-            if rot is not None:
-                _orient = "ok"  # 模型明确给了方向（含 0=本来就是正的）
-    elif rot and _orig:
-        # 已切过的题：重识用的就是这张切片，模型说它歪了就原地转正切片；
-        # 只动图片文件，文本、审核状态都不动。
-        _apply_rotation_to_file(UPLOAD_DIR / _orig, rot)
-        _orient = "ok"
-    elif rot == 0:
-        _orient = "ok"  # 模型明确说本来就是正的，方向确认
     fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
     if _crop_region(path, fields.get("figure_bbox"), fig_dst) is not None:
         _figs = [f"{q['profile_id']}/{fig_dst.name}"]
-        if rot:
-            _apply_rotation_to_file(fig_dst, rot)
+    # 答案/区域状态跟着这次重识走：模型给了有效值就用它的，没给留库里的；
+    # 刚切出切片、模型却说 ok 的才算 ok，没切出来的 ok 降级（待切 failed）。
+    _ans_status = fields.get("answer_status") \
+        if fields.get("answer_status") in ("confident", "uncertain", "not_applicable") \
+        else (q["answer_status"] or "uncertain")
+    _bb_status = fields.get("bbox_status") \
+        if fields.get("bbox_status") in ("ok", "uncertain", "failed") \
+        else (q["bbox_status"] or "uncertain")
+    if not _sliced and _bb_status == "ok":
+        _bb_status = "failed" if _need_crop else (q["bbox_status"] or "uncertain")
     with conn() as c:
         c.execute(
             """UPDATE questions SET question_type=?, question_text=?, student_answer=?,
@@ -2278,7 +2492,7 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
                  solution_steps=?, recognition_status=?, confidence=?, needs_review=?,
                  is_wrong=?, ai_raw_json=?, options=?, figure_images=?,
                  original_image=?, original_sliced=?, needs_manual_crop=?, source_image=?,
-                 orientation_status=?,
+                 orientation_status=?, answer_status=?, bbox_status=?,
                  updated_at=datetime('now','localtime') WHERE id=?""",
             (fields.get("question_type") or "", _stem,
              _sa, _ca,
@@ -2288,19 +2502,20 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
              status, fields.get("confidence") or "medium", needs_review, is_wrong, ai_raw,
              json.dumps(_opts, ensure_ascii=False),
              json.dumps(_figs, ensure_ascii=False),
-             _orig, _sliced, _need_crop, _src, _orient, qid))
+             _orig, _sliced, _need_crop, _src, _orient, _ans_status, _bb_status, qid))
         if _orig and _orig != q["original_image"]:
             c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
                       (qid, _orig))
-        # 切完的暂存整张图没人再用就删掉（临时输入不留存）
+        # 切完的暂存整张图没人再用就删掉（临时输入不留存；同一张整图可能
+        # 还被别的老行拿 original_image 指着，一起算）
         if _src == "" and q["source_image"]:
-            still = c.execute("SELECT COUNT(*) FROM questions WHERE source_image=?",
-                              (q["source_image"],)).fetchone()[0]
+            still = c.execute("SELECT COUNT(*) FROM questions WHERE source_image=? OR original_image=?",
+                              (q["source_image"], q["source_image"])).fetchone()[0]
             if not still:
                 (UPLOAD_DIR / q["source_image"]).unlink(missing_ok=True)
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
         d["recognition_warnings"] = warnings
-        # 重识也不直接触发分析：等确认收录后再建任务。
+        # 重识不新建分析任务：任务上传时已建（去重），这里只改文本和切图。
         return d
 
 
@@ -2334,7 +2549,7 @@ def manual_crop(qid: int, body: CropBody, _user=Depends(current_user)):
     rel = f"{q['profile_id']}/{dst.name}"
     with conn() as c:
         c.execute("""UPDATE questions SET original_image=?, original_sliced=1,
-                     needs_manual_crop=0, source_image='',
+                     needs_manual_crop=0, source_image='', bbox_status='ok',
                      updated_at=datetime('now','localtime') WHERE id=?""", (rel, qid))
         c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
                   (qid, rel))
@@ -2342,6 +2557,55 @@ def manual_crop(qid: int, body: CropBody, _user=Depends(current_user)):
     if not still:
         (UPLOAD_DIR / src).unlink(missing_ok=True)
     with conn() as c:
+        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+class CropNewBody(BaseModel):
+    profile: int
+    subject: str = "数学"
+    source_image: str  # 上传时留下的整张图/页图相对路径，如 "1/xxx.jpg"
+    bbox: list[float]  # [x, y, w, h]，0-1000 相对坐标
+
+
+@app.post("/api/questions/crop-new")
+def crop_new_card(body: CropNewBody, _user=Depends(current_user)):
+    """源图人工切题出卡片（两步录入第一步）：切题没切出来的题不建空卡，
+    整张图留在上传结果里给人工框选；框选切好后调这个接口，按框选区域裁出
+    切片、新建一张卡片（空文本，第二步单题识别再填）。
+    source_image 必须是该档案下的上传文件；框选不合法/裁剪失败 400。"""
+    with conn() as c:
+        prof = get_profile(c, body.profile)
+    if body.subject not in profile_subjects(prof):
+        raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
+    rel = (body.source_image or "").strip()
+    if not rel.startswith(f"{body.profile}/") or ".." in rel:
+        raise HTTPException(400, "待切原图路径不合法")
+    path = UPLOAD_DIR / rel
+    if not path.exists():
+        raise HTTPException(400, "待切原图找不到了，请重新上传")
+    bbox = llm_mod._parse_bbox(body.bbox)
+    if not bbox:
+        raise HTTPException(400, "框选区域不合法")
+    dst = UPLOAD_DIR / str(body.profile) / f"{uuid.uuid4().hex}-crop.jpg"
+    if _crop_region(path, bbox, dst) is None or dst.stat().st_size == 0:
+        raise HTTPException(400, "裁剪失败，请重新框选")
+    crop_rel = f"{body.profile}/{dst.name}"
+    with conn() as c:
+        cur = c.execute(
+            """INSERT INTO questions (profile_id, subject, question_text,
+                 student_answer, correct_answer, original_image, recognition_status,
+                 confidence, needs_review, is_wrong, ai_raw_json,
+                 collection_status, analysis_status, options, figure_images,
+                 muse_reviewed, parent_reviewed, original_sliced, needs_manual_crop,
+                 source_image, orientation_status, answer_status, bbox_status,
+                 confirmed_answer)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (body.profile, body.subject, "", "", "", crop_rel, "draft", "medium", 0, 1, "",
+             "pending_collected", "pending", "[]", "[]", 0, 0, 1, 0, "", "ok",
+             "uncertain", "ok", ""))
+        qid = cur.lastrowid
+        c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
+                  (qid, crop_rel))
         return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
 
 
@@ -2395,7 +2659,10 @@ class ConfirmBody(BaseModel):
 @app.post("/api/questions/{qid}/confirm")
 async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...)):
     """收录确认：识别确认（内容改好）+ 收录确认（勾选进题库）两步在前端分开，
-    这里是收录确认：题目+正确答案必填；确认后才建 analysis 任务（未确认不分析）。
+    这里是收录确认：题目+正确答案必填（第一阶段已给初步答案，家长核对后
+    确认，记 confirmed_answer、答案状态变 confident，第二阶段优先用它判题）；
+    分析任务上传时已建，这里只补建（去重）。确认时空提交的错因/知识点/
+    步骤不覆盖 Worker 已补好的值。
     判重只提示、不自动删、不自动合并；知识点按标准库匹配建关联。"""
     if not body.question_text.strip() or not body.correct_answer.strip():
         raise HTTPException(400, "题目、正确答案必须确认后才能进复习计划")
@@ -2414,6 +2681,12 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
             "SELECT 1 FROM ai_tasks WHERE question_id=? AND task_type='analysis' AND status='success'",
             (qid,)).fetchone()
         dup = _find_duplicate(c, profile, body.question_text, exclude_id=qid)
+        # 分析补的字段（错因/知识点/步骤）是 Worker 在上传后异步填的：确认表单
+        # 可能是 Worker 填完之前渲染的，空值提交不能把刚补好的覆盖掉——空值
+        # 一律按“没填”处理，留库里的值；想清掉改完再走编辑接口。
+        err_eff = body.error_reason if (body.error_reason or "").strip() else None
+        kp_eff = body.knowledge_points if body.knowledge_points else None
+        steps_eff = body.solution_steps if body.solution_steps else None
         c.execute(
             """UPDATE questions SET question_text=?, student_answer=?, correct_answer=?,
                  subject=COALESCE(?,subject), question_type=COALESCE(?,question_type),
@@ -2426,17 +2699,19 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
                  kp_manual=CASE WHEN ? THEN 1 ELSE kp_manual END,
                  recognition_status='confirmed', interval_stage=0,
                  next_review_date=?, needs_review=0,
-                 parent_reviewed=1, analysis_status=?,
+                 parent_reviewed=1, confirmed_answer=?, answer_status='confident',
+                 analysis_status=?,
                  updated_at=datetime('now','localtime') WHERE id=?""",
             (body.question_text, body.student_answer, body.correct_answer,
-             body.subject, body.question_type, body.observed_error, body.error_reason,
-             json.dumps(body.knowledge_points, ensure_ascii=False) if body.knowledge_points is not None else None,
-             json.dumps(body.solution_steps, ensure_ascii=False) if body.solution_steps is not None else None,
+             body.subject, body.question_type, body.observed_error, err_eff,
+             json.dumps(kp_eff, ensure_ascii=False) if kp_eff is not None else None,
+             json.dumps(steps_eff, ensure_ascii=False) if steps_eff is not None else None,
              body.difficulty, body.error_type,
              et2 if body.error_type_secondary is not None else None,
              1 if (body.error_type or "").strip() else 0,
              1 if body.knowledge_points else 0,
              (date.today() + timedelta(days=1)).isoformat(),
+             body.correct_answer,
              "success" if had_success else "pending", qid))
         # 家长审核是第二道关：确认时可改选项、判题；两道都过才正式收录
         if body.options is not None:
@@ -2448,6 +2723,13 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
         if body.is_wrong is not None:
             c.execute("UPDATE questions SET is_wrong=? WHERE id=?",
                       (1 if body.is_wrong else 0, qid))
+        else:
+            # 家长没显式改判题：按确认的答案重算（孩子答案和确认答案一致=答对，
+            # 没写答案=没做，都不算做错）；模型初判到此为止，家长审核是最终确认。
+            _sa = (body.student_answer or "").strip()
+            _ca = (body.correct_answer or "").strip()
+            c.execute("UPDATE questions SET is_wrong=? WHERE id=?",
+                      (1 if (_sa and _sa != _ca) else 0, qid))
         _maybe_admit(c, qid)
         if dup:
             _link_duplicate(c, qid, dup["id"])
@@ -2882,7 +3164,7 @@ def admin_review(qid: int, body: AdminReviewBody, _user=Depends(current_user)):
         # 两道都过才收录（家长那道可能早就过了）；变式题本身是 collected，
         # 这里不影响它
         _maybe_admit(c, qid)
-        # 通过进复习：和 confirm 一样，分析任务只在这时建
+        # 通过进复习：分析任务上传时已建，这里只补建（去重）
         _updated = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
         if _updated["recognition_status"] == "confirmed":
             _create_analysis_task(c, qid)
@@ -3304,7 +3586,9 @@ def list_analysis_tasks(profile: int | None = None, status: str | None = None,
 
 @app.post("/api/analysis/{task_id}/retry")
 def retry_analysis_task(task_id: int, _user=Depends(current_user)):
-    """手动重试：只有失败的任务才能重试（重试次数清零，重新排队）。"""
+    """手动重试：只有失败的任务才能重试（重试次数清零，重新排队）。
+    重试后题目状态回 pending，Worker 轮询（5 秒）内接着跑；这里不立刻
+    唤醒 Worker——限流还没恢复时立刻重跑只会瞬间又烧掉 3 次重试。"""
     with conn() as c:
         t = c.execute("SELECT * FROM ai_tasks WHERE id=?", (task_id,)).fetchone()
         if not t:
@@ -3508,9 +3792,11 @@ async def dry_run_prompt(key: str, body: PromptDryRunBody | None = None, _user=D
                 _dry_cands = [name for _, name in _kp_candidates(c, "数学", "初三")]
             out = await llm_mod.analyze_question(
                 "2(x+3)=14，x=？", "2x+3=14", subject="数学", grade="初三",
-                config=cfg, task_instruction=task, candidate_kps=_dry_cands)
-            required = ["correct_answer", "error_reason", "knowledge_points", "solution_steps"]
-            usable = bool((out.get("correct_answer") or "").strip())
+                config=cfg, task_instruction=task, candidate_kps=_dry_cands,
+                correct_answer="x=4")
+            required = ["error_reason", "knowledge_points", "solution_steps"]
+            usable = bool((out.get("error_reason") or "").strip()
+                          or out.get("knowledge_points") or out.get("solution_steps"))
         elif key == "variant":
             out = await llm_mod.generate_variant(
                 {"question_text": "2(x+3)=14，x=？", "question_type": "",

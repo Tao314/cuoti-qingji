@@ -153,23 +153,34 @@ def test_frontend_throttle_and_retry_button():
 
 def _img():
     b = io.BytesIO()
-    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    # 随机噪声 1000x1000：切片 sha 不撞共享测试库里的旧卡。
+    Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     return b.getvalue()
 
 
 def _upload_failed(client, monkeypatch):
-    """先用 mock 视觉建一道有题干的 failed 草稿（带原图，可重识）——
-    无 Key 上传失败本身不再建空题，不能再拿它当重识的起点。"""
-    async def fake_ok(*a, **k):
-        return _good_fields()
+    """先切 1 张卡（带切片原图，可重识），再 re_recognize 填文本，
+    最后标成 failed，模拟识别失败后重识的起点。"""
+    async def fake_slice(*a, **k):
+        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
+                "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_ok)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_slice)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     assert r.status_code == 200, r.text
     q = r.json()["questions"][0]
     assert q["recognition_status"] == "draft"
     assert q["original_image"]
+
+    async def fake_ok(*a, **k):
+        return _good_fields()
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_ok)
+    r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=1")
+    assert r.status_code == 200, r.text
+    q = r.json()
+    assert q["question_text"] == "选出读音正确的一项"
     # 再把这道题标成 failed，模拟识别失败后重识的起点
     with appmod.conn() as c:
         c.execute("UPDATE questions SET recognition_status='failed', needs_review=1 WHERE id=?",

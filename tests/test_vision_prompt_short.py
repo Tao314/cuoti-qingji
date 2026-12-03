@@ -1,8 +1,8 @@
-"""第一阶段只录题目 + 孩子答案（2026-12-02 Tristan 定）：视觉提示词只录两样，
-每道题 3 个字段（question_text、student_answer、is_wrong）；正确答案、知识点、
-解题步骤、错因第一阶段不输出，后端补空；第二阶段每道题单独做 AI 分析
-（analyze_question，文本模型，不传图），分析出正确答案、错因、知识点、步骤，
-失败字段留空后补、不丢题。错解必须原样录下来（含手写拼音）。
+"""第一阶段一次调用做完识别题目 + 孩子答案 + 简洁正确答案 + 定位区域
+（2026-12-03 ChatGPT 方案）：视觉提示词录题目、孩子答案、简洁答案、区域；
+错因、知识点、解题步骤由第二阶段每道题单独做 AI 分析
+（analyze_question，文本模型，不传图），失败字段留空后补、不丢题。
+错解必须原样录下来（含手写拼音）。
 识别范围：图上所有题目都认，全对/做错/没做都进结果，is_wrong 标明是否做错，
 用户自己勾选哪些进题库。
 _llm 层全部 mock，不联网、不用真 Key；上传那条走 mock 的 vision_extract。"""
@@ -31,7 +31,8 @@ ensure_login(client)
 
 def _img_bytes():
     b = io.BytesIO()
-    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    # 随机噪声 1000x1000：切片 sha 不撞共享测试库里的旧卡。
+    Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     return b.getvalue()
 
 
@@ -50,36 +51,44 @@ def _run_extract(monkeypatch, tmp_path, raw, subject_hint="语文"):
 
 def test_prompt_is_tristans_sentence_and_under_400_chars():
     p = llm_mod.VISION_SYSTEM_PROMPT
-    # 第一阶段只录题目 + 孩子答案（2026-12-02 Tristan 定）：题干只认印的字
-    # （含印的拼音），手写不进题干；孩子答案原样录（含手写拼音）
+    # 第一阶段一次调用做完识别题目 + 孩子答案 + 简洁正确答案 + 定位区域
+    # （2026-12-03 ChatGPT 方案）：题干只认印的字（含印的拼音），手写不进题干；
+    # 孩子答案原样录（含手写拼音）；正确答案只给简洁答案、不写步骤，不确定留空。
     # 提示词两段式（任务说明 + 固定输出格式）：任务在前、格式在后；
     # 2026-12-03 加两轨要求（原图按题切分、一题一张保留、判对错、
-    # 干净文本只认印的字、选项和配图要录），仍保持 400 字以内。
+    # 干净文本只认印的字、选项和配图要录），再加 bbox 区域状态和答案状态说明，
+    # 400 字放不下，改到 800 字以内防膨胀。
     expected = (
-        "把图片里的每一道题识别出来，只录题目和孩子答案。\n"
+        "把图片里的每一道题识别出来，只录题目、孩子答案和简洁正确答案。\n"
         "题干只认印的字（含印的拼音），手写不进题干；孩子答案原样录（含手写拼音），认不准写空。\n"
-        "每道题给 bbox（原图按题切分、一题一张），判对错：做错 true，否则 false，没答案算没做。\n"
+        "每道题给 bbox（原图按题切分、一题一张）：区域 [x1,y1,x2,y2]，0-1000 左上原点，必须完整覆盖题干、选项、图表、孩子手写答案和演算，不得含其他题；框不准标 uncertain，框不出来标 failed。\n"
+        "正确答案只给简洁答案、不写步骤；不确定就留空、不编造，用 answer_status 标 confident / uncertain / not_applicable。\n"
         "干净文本只认印的字：手写答案、批注、涂改不进题干和选项；有配图（图/表/公式图）时给 figure_bbox，和手写分开。\n"
+        "判对错只是初判：is_wrong 按初步判断给，家长审核才是最终确认。\n"
         "以下输出格式为固定约束，优先级高于上面的任务说明。\n"
         "只输出合法 JSON，不输出其他内容：{\"questions\": [...]}。\n"
-        "每道题 3 个必填字段：question_text、student_answer、is_wrong。\n"
-        "可选：options（印刷选项，无就 []，手写不进）、bbox（区域 [x,y,w,h]，0-1000，不准 null）、figure_bbox（配图区域，同上，无 null）。"
+        "每道题字段：question_text、student_answer、correct_answer、is_wrong、answer_status、bbox、bbox_status。\n"
+        "answer_status：confident / uncertain / not_applicable；bbox：[x1,y1,x2,y2]，0-1000 整数，failed 时 null；bbox_status：ok / uncertain / failed。\n"
+        "可选（原有干净文本字段，保留）：options（印刷选项，无就 []，手写不进）、figure_bbox（配图区域 [x,y,w,h]，无 null）。"
     )
     assert p == expected, p
-    assert len(p) < 400
-    # 3 个字段：题目/孩子答案/is_wrong；正确答案、知识点、步骤不在第一阶段生成
-    for field in ("question_text", "student_answer", "is_wrong"):
+    assert len(p) < 800
+    # 7 个字段：题目/孩子答案/简洁答案/is_wrong/答案状态/区域/区域状态；
+    # 知识点、步骤不在第一阶段生成
+    for field in ("question_text", "student_answer", "correct_answer", "is_wrong",
+                  "answer_status", "bbox", "bbox_status"):
         assert field in p, field
     assert "solution_steps" not in p
-    for dropped in ("correct_answer", "knowledge_points", "subject",
+    for dropped in ("knowledge_points", "subject",
                     "question_type", "observed_error", "error_reason",
                     "confidence", "needs_review"):
         assert dropped not in p, dropped
 
 
 def test_four_field_only_response_gets_backend_defaults(monkeypatch, tmp_path):
-    """模型就算回了正确答案/知识点：第一阶段也丢掉，后端补空（第二阶段分析再补）；
-    只保留题目 + 孩子答案；没回 is_wrong 默认 true（没正确答案推断不了）。"""
+    """模型回了正确答案：第一阶段保留（简洁答案）；知识点仍丢掉，后端补空
+    （第二阶段分析再补）；只保留题目 + 孩子答案 + 答案；没回 is_wrong
+    默认 true（没正确答案推断不了）。"""
     raw = json.dumps({"questions": [{
         "question_text": "选出读音正确的一项",
         "student_answer": "D", "correct_answer": "B",
@@ -90,7 +99,7 @@ def test_four_field_only_response_gets_backend_defaults(monkeypatch, tmp_path):
     q = out["questions"][0]
     assert q["question_text"] == "选出读音正确的一项"
     assert q["student_answer"] == "D"
-    assert q["correct_answer"] == "" and q["knowledge_points"] == []
+    assert q["correct_answer"] == "B" and q["knowledge_points"] == []
     assert q["solution_steps"] == []  # 第一阶段不生成步骤
     assert q["subject"] == "语文"  # 上传时选的科目
     assert q["question_type"] == "" and q["observed_error"] == "" and q["error_reason"] == ""
@@ -110,13 +119,13 @@ def test_long_steps_and_knowledge_points_truncated(monkeypatch, tmp_path):
     q = out["questions"][0]
     assert q["knowledge_points"] == []
     assert q["solution_steps"] == []
-    assert q["correct_answer"] == ""
+    assert q["correct_answer"] == "B"  # 简洁正确答案第一阶段保留
 
 
 def test_legacy_full_field_response_still_works(monkeypatch, tmp_path):
-    """旧格式（11 个字段全回）仍兼容：题目 + 孩子答案保留，显式 is_wrong 保留；
-    第一阶段不输出的字段（答案/知识点/步骤/错因）一律丢掉、后端补空；
-    科目/置信度/needs_review 显式给的值保留。"""
+    """旧格式（11 个字段全回）仍兼容：题目 + 孩子答案 + 简洁正确答案保留，
+    显式 is_wrong 保留；第一阶段不输出的字段（知识点/步骤/错因）一律丢掉、
+    后端补空；科目/置信度/needs_review 显式给的值保留。"""
     raw = json.dumps({"questions": [{
         "subject": "数学", "question_text": "1+1=?", "question_type": "计算题",
         "student_answer": "3", "correct_answer": "2",
@@ -127,17 +136,17 @@ def test_legacy_full_field_response_still_works(monkeypatch, tmp_path):
     q = out["questions"][0]
     assert q["subject"] == "数学"
     assert q["question_text"] == "1+1=?" and q["student_answer"] == "3"
-    assert q["correct_answer"] == "" and q["knowledge_points"] == []
+    assert q["correct_answer"] == "2" and q["knowledge_points"] == []
     assert q["solution_steps"] == [] and q["observed_error"] == "" and q["error_reason"] == ""
     assert q["confidence"] == "high" and q["needs_review"] is False
     assert q["is_wrong"] is True
 
 
 def test_upload_four_field_item_uses_uploaded_subject_and_defaults(monkeypatch):
-    """上传端到端：第一阶段只录题目 + 孩子答案建库，科目=上传时选的科目，
-    置信度 medium，needs_review=1（进待审校），题型空；第一阶段返回时答案/
-    步骤是空的；收录确认后才建分析任务，Worker 跑完把答案、错因、知识点、
-    步骤补进库里（失败字段留空、不丢题）。"""
+    """上传端到端：第一步只切题（科目=上传时选的科目）；第二步 re_recognize
+    做完识别题目 + 孩子答案 + 简洁正确答案，置信度 medium，needs_review=1
+    （进待审校），题型空，步骤是空的；确认时建分析任务，Worker 跑完把
+    错因、知识点、步骤补进库里（失败字段留空、不丢题）。"""
     async def fake(*a, **k):
         return {"questions": [{
             "question_text": "选出读音正确的一项", "student_answer": "D",
@@ -146,11 +155,16 @@ def test_upload_four_field_item_uses_uploaded_subject_and_defaults(monkeypatch):
             "recognition_warnings": [], "ai_raw_json": "{}",
             "vision_model_used": "deepseek-flash"}
 
+    async def fake_slice(*a, **k):
+        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
+                "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+
     async def fake_analyze(*a, **k):
         return {"correct_answer": "B", "error_reason": "拼音认错",
                 "knowledge_points": ["拼音"],
                 "solution_steps": ["先看拼音", "再辨字形", "选 B"]}
 
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_slice)
     monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", fake_analyze)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
@@ -159,12 +173,16 @@ def test_upload_four_field_item_uses_uploaded_subject_and_defaults(monkeypatch):
     d = r.json()
     assert len(d["questions"]) == 1
     q = d["questions"][0]
+    assert q["question_text"] == ""  # 第一步只切题，文本全空
+    r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=1")
+    assert r.status_code == 200, r.text
+    q = r.json()
     assert q["subject"] == "语文" and q["question_type"] == ""
     assert q["confidence"] == "medium" and q["needs_review"] == 1
     assert q["is_wrong"] is True  # 没回 is_wrong 默认 true，默认勾选
     assert q["question_text"] == "选出读音正确的一项"
-    assert q["correct_answer"] == "" and q["solution_steps"] == []  # 第一阶段不阻塞：先回空展示草稿
-    # 收录确认后才建分析任务，Worker 跑完补分析：轮询等它写库（最多 5 秒）
+    assert q["correct_answer"] == "" and q["solution_steps"] == []  # 识别先回空展示草稿
+    # 确认时建分析任务，Worker 跑完补分析：轮询等它写库（最多 5 秒）
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=1", json={
         "question_text": "选出读音正确的一项", "student_answer": "D",
         "correct_answer": "B", "knowledge_points": [], "solution_steps": []})

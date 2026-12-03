@@ -27,7 +27,8 @@ FAKE_KEY = "sk-test-fake-key-1234"
 
 def _img():
     b = io.BytesIO()
-    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    # 随机噪声 1000x1000：切片 sha 不撞共享测试库里的旧卡。
+    Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     return b.getvalue()
 
 
@@ -157,10 +158,20 @@ def test_review_queue_lists_failed_and_clears_after_confirm(monkeypatch):
                 "recognition_warnings": [], "ai_raw_json": "{}",
                 "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_low)
+    async def fake_slice(*a, **k):
+        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
+                "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_slice)
     r = client.post("/api/questions/upload", data={"profile": 2, "subject": "数学"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     q = r.json()["questions"][0]
+    # 第一步卡片文本是空的，进不了待审校队列；先 re_recognize 填文本
+    # （低置信度 → needs_review=1），再走队列/确认/Muse 审核
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_low)
+    r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=2")
+    assert r.status_code == 200, r.text
+    q = r.json()
     assert q["recognition_status"] == "draft" and q["needs_review"] == 1
     queue = client.get("/api/admin/review-queue?profile=2").json()
     assert any(x["id"] == q["id"] for x in queue)

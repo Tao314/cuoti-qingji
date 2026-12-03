@@ -48,7 +48,9 @@ def _clean(profile):
 
 def _img_bytes():
     b = io.BytesIO()
-    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    # 随机噪声：切片 sha256 不撞共享测试库里的旧卡（去重会跳过重复切片），
+    # 全框裁出来 1000x1000，过 _crop_region 像素边校验。
+    Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     return b.getvalue()
 
 
@@ -88,13 +90,9 @@ def _wait_for(qid, pred, timeout=5, profile=1):
     return got
 
 
-async def _page_vision(path, *a, **k):
-    """PDF/拍照 mock：按页码回一道题（路径里带 -pN.png）。"""
-    m = re.search(r"-p(\d+)\.png$", str(path))
-    pg = m.group(1) if m else "1"
-    return {"questions": [{"question_text": f"第{pg}页的题：2(x+3)=14，x=?",
-                           "student_answer": "2x+3=14", "is_wrong": True,
-                           "bbox": [0, 0, 1000, 1000]}],
+async def _page_slice(path, *a, **k):
+    """PDF/拍照切题 mock：每页/每张图框出 1 道（整页框），只回区域、不回文字。"""
+    return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
             "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
 
@@ -124,18 +122,16 @@ def _muse_approve(qid, profile=1, **fields):
 
 # ---------- 收集：拍照 ----------
 def test_photo_upload_two_questions_enter_drafts(monkeypatch):
-    """拍照上传：1 张图认出 2 道 → 2 张草稿，未确认不分析、不建任务。"""
+    """拍照上传：1 张图切出 2 道 → 2 张卡片（一题一张切片、文本全空）；
+    第一步只切题、不建分析任务（确认时才建）。"""
     _clean(1)
 
-    async def _vision2(*a, **k):
-        return {"questions": [
-            {"question_text": "拍照题1：2(x+3)=14，x=?", "student_answer": "2x+3=14", "is_wrong": True,
-             "bbox": [0, 0, 1000, 500]},
-            {"question_text": "拍照题2：3(x+1)=12，x=?", "student_answer": "3x+1=12", "is_wrong": True,
-             "bbox": [0, 500, 1000, 500]}],
-            "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+    async def _slice2(*a, **k):
+        return {"regions": [{"bbox": [0, 0, 1000, 500], "bbox_status": "ok"},
+                            {"bbox": [0, 500, 1000, 500], "bbox_status": "ok"}],
+                "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _vision2)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice2)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
@@ -145,21 +141,24 @@ def test_photo_upload_two_questions_enter_drafts(monkeypatch):
     assert ds[0]["collection_status"] == "pending_collected"
     assert ds[0]["analysis_status"] == "pending"
     assert ds[0]["original_image"].endswith(".jpg")
+    assert ds[0]["question_text"] == "" and ds[1]["question_text"] == ""
+    assert ds[0]["original_image"] != ds[1]["original_image"]  # 一题一张切片
     assert client.get(f"/api/analysis/tasks?question_id={ds[0]['id']}").json() == []
+    assert client.get(f"/api/analysis/tasks?question_id={ds[1]['id']}").json() == []
 
 
 # ---------- 收集：PDF ----------
 def test_pdf_upload_two_pages_two_drafts(monkeypatch):
-    """PDF 上传：2 页各认 1 道 → 2 张草稿，每道切自己那页的图（一题一张切片）。"""
+    """PDF 上传：2 页各切 1 道 → 2 张卡片，每道切自己那页的图（一题一张切片），
+    文本全空（第二步才识别）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.pdf", _pdf_bytes(2), "application/pdf")})
     assert r.status_code == 200, r.text
     ds = r.json()["questions"]
     assert len(ds) == 2
-    assert ds[0]["question_text"].startswith("第1页的题")
-    assert ds[1]["question_text"].startswith("第2页的题")
+    assert all(d["question_text"] == "" for d in ds)
     assert ds[0]["original_image"] != ds[1]["original_image"]
     assert all(d["original_image"].endswith("-crop.jpg") for d in ds)
     assert all(d["recognition_status"] == "draft" for d in ds)
@@ -168,7 +167,7 @@ def test_pdf_upload_two_pages_two_drafts(monkeypatch):
 def test_pdf_upload_caps_at_10_pages(monkeypatch):
     """PDF 超过 10 页只识别前 10 页，并提示截断。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.pdf", _pdf_bytes(11), "application/pdf")})
     assert r.status_code == 200, r.text
@@ -181,10 +180,10 @@ def test_pdf_upload_no_questions_returns_failed(monkeypatch):
     _clean(1)
 
     async def _empty(*a, **k):
-        return {"questions": [], "recognition_warnings": ["空白页"],
+        return {"regions": [], "recognition_warnings": ["空白页"],
                 "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _empty)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _empty)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.pdf", _pdf_bytes(1), "application/pdf")})
     assert r.status_code == 200, r.text
@@ -220,7 +219,7 @@ def test_docx_upload_splits_by_question_number(monkeypatch):
 def test_docx_upload_no_numbers_is_one_question(monkeypatch):
     """Word 没题号：整篇算一道；超过 30 块只取前 30 块（切分函数单测）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.docx", _docx_bytes(["选出读音正确的一项", "A. 拼音 B. 字形"]),
                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document")})
@@ -247,7 +246,7 @@ def test_confirm_then_analysis_enters_bank(monkeypatch):
     """确认后进错题库：recognition_status=confirmed，建分析任务；
     Worker 跑完分析成功，答案/错因/知识点/步骤补齐。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
@@ -268,7 +267,7 @@ def test_analysis_receives_grade_subject_candidates(monkeypatch):
     """知识点接入：Worker 调分析时传候选（年级+学科筛过）；
     初三候选里没有小学四年级才有的“小数运算”。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
     seen = {}
 
     async def _cap(*a, **k):
@@ -314,7 +313,7 @@ def test_kp_matched_and_unmatched_states(monkeypatch):
     """匹配状态：标准名 → matched（链上标准库，主 1 辅 ≤2）；
     编不出来的名 → unmatched（自由文字保留，允许自定义），进待归类列表。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
@@ -350,7 +349,7 @@ def test_error_classification_fixed_7_and_manual_wins(monkeypatch):
     assert appmod._classify_error_type("完全看不出哪里错") == "待判断"
     assert appmod._classify_error_type("概念没弄懂") == "概念不清"
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
@@ -383,7 +382,7 @@ def test_manual_link_grade_check(monkeypatch):
     """手动归类校验：ID 要存在、科目要对、年级要适用；
     小学四年级才有的“小数运算”不能链到初三题上。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
@@ -469,7 +468,7 @@ def test_bank_and_daily_review_run(monkeypatch):
     """最小可用复习：进库的题出现在 /api/today；旧 /api/reviews 答对推进一档，
     15 分钟封顶是 daily_limit（复习页用今天剩余时间算）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _page_vision)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})

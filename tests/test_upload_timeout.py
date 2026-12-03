@@ -90,7 +90,7 @@ def _fake_sleep(monkeypatch):
 def _img(tmp_path):
     img = tmp_path / "t.jpg"
     b = io.BytesIO()
-    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     img.write_bytes(b.getvalue())
     return str(img)
 
@@ -143,7 +143,7 @@ def test_upload_429_retries_only_once_and_waits_5s(tmp_path, monkeypatch):
                                   FakeResp(200, GOOD_JSON)])
     out = _run(llm_mod.vision_extract(_img(tmp_path), subject_hint="语文",
                                       config=CFG, upload_mode=True))
-    assert out["correct_answer"] == ""  # 第一阶段只录题目+孩子答案，不输出正确答案
+    assert out["correct_answer"] == "B"  # 简洁正确答案第一阶段保留
     assert out["vision_model_used"] == "glm-4.6v-flash"
     assert len(client.calls) == 3  # 主模型 2 发 + 备用模型 1 发
     assert [c["model"] for c in client.calls] == [
@@ -159,7 +159,7 @@ def test_upload_429_retry_after_capped_at_5s(tmp_path, monkeypatch):
                                   FakeResp(200, GOOD_JSON)])
     out = _run(llm_mod.vision_extract(_img(tmp_path), subject_hint="语文",
                                       config=CFG, upload_mode=True))
-    assert out["correct_answer"] == ""  # 第一阶段只录题目+孩子答案，不输出正确答案
+    assert out["correct_answer"] == "B"  # 简洁正确答案第一阶段保留
     assert out["vision_model_used"] == "glm-5.3-flash"
     assert len(client.calls) == 2
     assert sleeps == [5.0]
@@ -193,12 +193,13 @@ def test_upload_frontend_504_message():
     body = html[i:i + 4000]
     assert "/504/.test(m)" in body
     j = html.index("function renderDrafts(")
-    assert "is504" in html[j:j + 800]
+    assert "is504" in html[j:j + 3000]
 
 
 def _img_bytes():
     b = io.BytesIO()
-    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    # 随机噪声 1000x1000：切片 sha 不撞共享测试库里的旧卡。
+    Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     return b.getvalue()
 
 
@@ -212,22 +213,27 @@ def _good_fields():
 
 
 def test_upload_passes_upload_mode(monkeypatch):
-    """上传接口调 vision_extract 时传 upload_mode=True（接线测试：55 秒封顶
-    / 2 模型 / 429 只重试 1 次只在上传路径生效）。"""
+    """上传切题走上传预算（接线测试：55 秒封顶 / 2 模型 / 429 只重试 1 次
+    只在上传路径生效，切题调用经 _vision_with_fallback 传这些参数）。"""
+    import json as _json
     client = TestClient(appmod.app)
     ensure_login(client)
     seen = {}
 
-    async def fake_extract(*a, **k):
-        seen.update(k)
-        return _good_fields()
+    async def fake_fallback(messages, config, total_timeout, **kw):
+        seen.update({"total_timeout": total_timeout, **kw})
+        raw = _json.dumps({"questions": [{"bbox": [0, 0, 1000, 1000],
+                                          "bbox_status": "ok"}]}, ensure_ascii=False)
+        return raw, "deepseek-flash"
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_extract)
+    monkeypatch.setattr(appmod.llm_mod, "_vision_with_fallback", fake_fallback)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
     assert r.json()["recognition_status"] == "draft"
-    assert seen.get("upload_mode") is True
+    assert seen.get("total_timeout") == llm_mod.UPLOAD_VISION_TIMEOUT == 55
+    assert seen.get("max_models") == 2
+    assert seen.get("rate_limit_max_retries") == 1
 
 
 def test_re_recognize_passes_upload_mode_and_timeout_warning(monkeypatch):
@@ -235,15 +241,16 @@ def test_re_recognize_passes_upload_mode_and_timeout_warning(monkeypatch):
     client = TestClient(appmod.app)
     ensure_login(client)
 
-    async def fake_ok(*a, **k):
-        return _good_fields()
+    async def fake_slice(*a, **k):
+        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
+                "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_ok)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_slice)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
     q = r.json()["questions"][0]
-    assert q["recognition_status"] == "draft"  # mock 视觉成功，先建一道有题干的草稿
+    assert q["recognition_status"] == "draft"  # mock 切题成功，先建一张卡
     seen = {}
 
     async def fake_extract(*a, **k):

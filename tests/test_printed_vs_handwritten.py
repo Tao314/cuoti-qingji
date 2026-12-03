@@ -6,12 +6,12 @@
 允许为空（题干和答案双空才是真空题），空题干但答案在的草稿保留、等人工
 补题干，确认进题库时才要求题干必填；重识回来的空题干不覆盖原有题干。
 
-另一条（Tristan 同日澄清）：识别完成后页面上不再显示原图（试卷照片），
-草稿卡、错题列表、解析卡、复习页只显示已识别的题目文本；原图只留作附件
-存库（重识、清理时服务端还要用）。第二阶段（补步骤、变式、问答）本来就
-只用已识别的文本、不传图，这里加回归测试锁住：全站只有第一阶段识别和
-测试连接探针能发图。
-_llm 层全部 mock，不联网、不用真 Key；上传那条走 mock 的 vision_extract。"""
+另一条（Tristan 2026-12-03 15:30 改）：切题卡片里的切片图默认直接显示
+（打开页面就能看到，不用点开）；识别完成后列表/复习页只显示已识别的
+题目文本。第二阶段（补步骤、变式、问答）本来就只用已识别的文本、不传图，
+这里加回归测试锁住：全站只有第一阶段识别/切题和测试连接探针能发图。
+_llm 层全部 mock，不联网、不用真 Key；上传那条走 mock 的切题接口，
+文本走 re_recognize（第二步识别）填。"""
 import asyncio
 import io
 import json
@@ -38,8 +38,15 @@ ROOT = os.path.dirname(os.path.dirname(__file__))
 
 def _img():
     b = io.BytesIO()
-    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    # 随机噪声 1000x1000：切片 sha 不撞共享测试库里的旧卡。
+    Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     return b.getvalue()
+
+
+async def _slice_one(*a, **k):
+    """切题 mock：框出 1 道（整张图框），只回区域、不回文字。"""
+    return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
+            "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
 
 def _fields(items):
@@ -51,11 +58,18 @@ def _fields(items):
 
 
 def _upload_with_fake(monkeypatch, fake):
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake)
+    """上传只切题（mock 切题接口出 1 张空文本卡），再 re_recognize（mock
+    vision_extract）填文本；返回填完文本后的卡片。"""
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_one)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     assert r.status_code == 200, r.text
-    return r.json()
+    assert len(r.json()["questions"]) == 1, r.json()
+    qid = r.json()["questions"][0]["id"]
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake)
+    r = client.post(f"/api/questions/{qid}/re-recognize?profile=1")
+    assert r.status_code == 200, r.text
+    return {"questions": [r.json()]}
 
 
 # ---------- 1. 提示词区分印字/手写 ----------
@@ -79,7 +93,7 @@ def test_normalize_keeps_empty_stem_with_answer():
          "correct_answer": "灵敏", "knowledge_points": ["近义词"]}, "语文")
     assert kept is not None
     assert kept["question_text"] == "" and kept["student_answer"] == "敏锐"
-    assert kept["correct_answer"] == ""  # 第一阶段不输出正确答案，后端补空
+    assert kept["correct_answer"] == "灵敏"  # 简洁正确答案第一阶段保留
     assert llm_mod._normalize_vision_item(
         {"question_text": "", "student_answer": "  ",
          "correct_answer": ""}, "语文") is None
@@ -255,27 +269,32 @@ def test_ask_and_variant_use_text_only(monkeypatch):
 
 
 def test_image_url_only_in_vision_extract_and_test_ping():
-    """静态锁：全站只有第一阶段识别（vision_extract）和测试连接探针
-    （test_ping，64x64 纯色小图）能发图，其他地方一律不许出现 image_url。"""
+    """静态锁：全站只有第一阶段识别（vision_extract）、第一步切题
+    （vision_slice_regions）和测试连接探针（test_ping，64x64 纯色小图）
+    能发图，其他地方一律不许出现 image_url。"""
     src = Path(llm_mod.__file__).read_text()
-    # "image_url" 出现在 2 行里（每行 type + key 各一次，共 4 次子串），
-    # 一行在第一阶段识别，一行在测试连接探针
+    # "image_url" 出现在 3 行里（每行 type + key 各一次），
+    # 一行在第一阶段识别，一行在切题，一行在测试连接探针
     lines = [ln for ln in src.splitlines() if "image_url" in ln]
-    assert len(lines) == 2, lines
+    assert len(lines) == 3, lines
     assert "data:image/png;base64,{PROBE_PNG_B64}" in src  # 探针图
     ve = src[src.index("async def vision_extract"):src.index("async def generate_solution_steps")]
     assert "image_url" in ve
+    sl = src[src.index("async def vision_slice_regions"):src.index("async def generate_solution_steps")]
+    assert "image_url" in sl
 
 
 # ---------- 4. 识别完成后页面不再显示原图 ----------
 
 def test_no_original_image_displayed_in_frontend():
-    """前端静态检查（2026-12-03 两轨规则改了 2026-12-02 的“不显示原图”）：
-    原图默认不展开，只在家长核对、AI 复核时点“看原图”才显示；列表/复习页
-    只显示干净文本（题目/错解/答案/知识点/步骤）+ 选项 + 题目配图。
-    原图用相对路径 /uploads/ 引用，不写死域名。"""
+    """前端静态检查（2026-12-03 15:30 Tristan 定：切题卡片里的切片图默认
+    直接显示，不用点开；“看原图”折叠已删）：切片图用 sliceImgHtml 直接渲染
+    <img>，加载失败显示“图加载失败，可重试”；原图用相对路径 /uploads/
+    引用，不写死域名。"""
     html = Path(ROOT, "static/index.html").read_text()
-    assert "看原图" in html and "toggleOrig" in html  # 原图只在点“看原图”时展开核对
+    assert "sliceImgHtml" in html and "toggleOrig" not in html  # 切片图直接显示，不折叠
+    assert "看原图" not in html
+    assert "图加载失败" in html and "imgFail" in html
     assert "original_image" in html and "/uploads/" in html  # 相对路径，不写死域名
     for field in ("d-q-", "d-s-", "d-a-", "d-k-", "d-steps-"):
         assert field in html, field

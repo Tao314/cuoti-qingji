@@ -56,7 +56,8 @@ def _fn(name):
 
 def _img():
     b = io.BytesIO()
-    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    # 随机噪声 1000x1000：切片 sha 不撞共享测试库里的旧卡。
+    Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     return b.getvalue()
 
 
@@ -97,26 +98,21 @@ def test_retry_same_file_after_timeout(monkeypatch):
     before = _count()
 
     async def fake_timeout(*a, **k):
-        raise Exception("识别超时：视觉 45 秒没返回")
+        raise Exception("切题超时：视觉 55 秒没返回")
 
     async def fake_ok(*a, **k):
-        return {"questions": [{"subject": "语文", "question_text": "第 1 题：选词填空",
-                              "question_type": "选择题", "student_answer": "敏锐",
-                              "correct_answer": "灵敏", "observed_error": "选错",
-                              "error_reason": "", "knowledge_points": ["词语搭配"],
-                              "solution_steps": ["看课文原句"], "confidence": "high",
-                              "needs_review": False}],
+        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
                 "recognition_warnings": [], "ai_raw_json": "{}",
                 "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_timeout)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_timeout)
     r1 = client.post("/api/questions/upload", data={"profile": 2, "subject": "语文"},
                      files={"file": ("wechat.jpg", _img(), "image/jpeg")})
     assert r1.status_code == 200, r1.text
     assert r1.json()["questions"] == [], "超时一道都没认出来，不建空题"
     assert _count() == before, "失败上传不能在库里留空题"
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_ok)
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_ok)
     r2 = client.post("/api/questions/upload", data={"profile": 2, "subject": "语文"},
                      files={"file": ("wechat.jpg", _img(), "image/jpeg")})
     assert r2.status_code == 200, r2.text

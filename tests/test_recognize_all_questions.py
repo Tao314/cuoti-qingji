@@ -4,7 +4,8 @@
 is_wrong（做错了 true，全对/没做 false），草稿卡上做错的默认勾选、全对/没做
 的默认不勾选，底部“确认勾选的题”只确认勾选的，未勾选的留在草稿里。
 is_wrong 存 questions.is_wrong 列（老库自动加列，默认值 1：老题都是错题）。
-_llm 层全部 mock，不联网、不用真 Key；上传那条走 mock 的 vision_extract。
+_llm 层全部 mock，不联网、不用真 Key；上传那条走 mock 的切题接口
+（第一步只切题、is_wrong 默认 true），判对错走 re_recognize（第二步识别）。
 """
 import asyncio
 import io
@@ -32,8 +33,42 @@ ROOT = os.path.dirname(os.path.dirname(__file__))
 
 def _img():
     b = io.BytesIO()
-    Image.new("RGB", (100, 100), "white").save(b, "JPEG")
+    # 随机噪声 1000x1000：切片 sha 不撞共享测试库里的旧卡。
+    Image.frombytes("RGB", (1000, 1000), os.urandom(1000 * 1000 * 3)).save(b, "JPEG")
     return b.getvalue()
+
+
+def _slice_n(n):
+    """切题 mock：竖切 n 条，每条 1000 宽、约 1000/n 高。"""
+    async def fake(*a, **k):
+        regions = []
+        for i in range(n):
+            y = i * (1000 // n)
+            h = 1000 // n if i < n - 1 else 1000 - y
+            regions.append({"bbox": [0, y, 1000, h], "bbox_status": "ok"})
+        return {"regions": regions, "recognition_warnings": [],
+                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+    return fake
+
+
+def _upload_sliced(monkeypatch, n):
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_n(n))
+    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
+                    files={"file": ("t.jpg", _img(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    return r.json()["questions"]
+
+
+def _recognize(monkeypatch, qid, item):
+    """第二步识别：re_recognize 填文本 + is_wrong。"""
+    async def fake(*a, **k):
+        return {"questions": [item], "recognition_warnings": [],
+                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake)
+    r = client.post(f"/api/questions/{qid}/re-recognize?profile=1")
+    assert r.status_code == 200, r.text
+    return r.json()
 
 
 def _run_extract(monkeypatch, tmp_path, raw, subject_hint="语文"):
@@ -89,40 +124,29 @@ def test_vision_extract_infers_is_wrong_when_missing(monkeypatch, tmp_path):
 
 
 def test_upload_all_questions_created_with_is_wrong(monkeypatch):
-    """上传端到端：3 道题（2 道做错、1 道全对）建 3 行，is_wrong 存下来带回前端。"""
-    async def fake(*a, **k):
-        return {"questions": [_item(1, True), _item(2, True), _item(3, False)],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "deepseek-flash"}
-
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake)
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
-    assert r.status_code == 200, r.text
-    d = r.json()
-    assert len(d["questions"]) == 3
-    assert [q["is_wrong"] for q in d["questions"]] == [True, True, False]
+    """上传端到端：切 3 张卡（is_wrong 默认 true）；第二步逐题识别后，
+    2 道做错、1 道全对，is_wrong 存下来带回前端。"""
+    qs = _upload_sliced(monkeypatch, 3)
+    assert len(qs) == 3
+    assert all(q["is_wrong"] is True for q in qs)  # 第一步还没判对错，默认 true
+    got = [_recognize(monkeypatch, qs[0]["id"], _item(1, True)),
+           _recognize(monkeypatch, qs[1]["id"], _item(2, True)),
+           _recognize(monkeypatch, qs[2]["id"], _item(3, False))]
+    assert [q["is_wrong"] for q in got] == [True, True, False]
     # 库里读出来也是布尔值（row2dict 把 0/1 转成 bool）
-    for q in d["questions"]:
-        got = client.get(f"/api/questions/{q['id']}?profile=1").json()
-        assert got["is_wrong"] is q["is_wrong"]
+    for q in got:
+        out = client.get(f"/api/questions/{q['id']}?profile=1").json()
+        assert out["is_wrong"] is q["is_wrong"]
 
 
 def test_confirm_only_checked_questions_enter_bank(monkeypatch):
     """只确认勾选的才进题库：前端 confirmSelected 只调勾选的 id；这里直接验接口——
     确认做错的那道后它变 confirmed，全对那道不确认仍是 draft。"""
-    async def fake(*a, **k):
-        return {"questions": [_item(1, True), _item(2, False)],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "deepseek-flash"}
-
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake)
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
-    qs = r.json()["questions"]
+    qs = _upload_sliced(monkeypatch, 2)
     wrong_q, right_q = qs[0], qs[1]
+    _recognize(monkeypatch, wrong_q["id"], _item(1, True))
     r = client.post(f"/api/questions/{wrong_q['id']}/confirm?profile=1",
-                    json={"question_text": wrong_q["question_text"],
+                    json={"question_text": "第 1 题：选出读音正确的一项",
                           "correct_answer": "B"})
     assert r.status_code == 200, r.text
     assert r.json()["recognition_status"] == "confirmed"
@@ -132,24 +156,11 @@ def test_confirm_only_checked_questions_enter_bank(monkeypatch):
 
 def test_re_recognize_updates_is_wrong(monkeypatch):
     """重识更新 is_wrong：原题是做错的，重识后模型说全对，库里跟着变 false。"""
-    async def fake_wrong(*a, **k):
-        return {"questions": [_item(1, True)], "recognition_warnings": [],
-                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
-
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_wrong)
-    d = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")}).json()
-    qid = d["questions"][0]["id"]
-    assert d["questions"][0]["is_wrong"] is True
-
-    async def fake_right(*a, **k):
-        return {"questions": [_item(1, False)], "recognition_warnings": [],
-                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
-
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_right)
-    r = client.post(f"/api/questions/{qid}/re-recognize?profile=1")
-    assert r.status_code == 200, r.text
-    assert r.json()["is_wrong"] is False
+    qs = _upload_sliced(monkeypatch, 1)
+    qid = qs[0]["id"]
+    assert qs[0]["is_wrong"] is True
+    assert _recognize(monkeypatch, qid, _item(1, True))["is_wrong"] is True
+    assert _recognize(monkeypatch, qid, _item(1, False))["is_wrong"] is False
 
 
 def test_old_rows_default_is_wrong_true():

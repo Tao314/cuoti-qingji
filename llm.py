@@ -73,36 +73,56 @@ VISION_FIELDS = [
     "correct_answer", "observed_error", "error_reason",
     "knowledge_points", "solution_steps", "recognition_warnings",
     "confidence", "needs_review", "is_wrong",
-    "options", "bbox", "figure_bbox",
+    "options", "bbox", "figure_bbox", "answer_status", "bbox_status",
 ]
 # 删掉的 6 个字段（subject / question_type / observed_error / error_reason /
 # confidence / needs_review）模型不再返回，后端在 _normalize_vision_item 里
 # 用默认值补：题型空、科目用上传时选的科目、置信度 medium、needs_review true，
 # 错因类字段空——提示词不为这些字段啰嗦。
 
-# 视觉提示词（2026-12-02，Tristan 定：第一阶段只录题目 + 孩子答案；
-# 2026-12-03 补两轨要求：原始图按题切分保留、判孩子答案对错、
-# 干净文本只认印的字、去手写痕迹、选项和题目配图要录）：
-# 只录两样：题目（印刷题干，含印的拼音，手写不进题干）+ 孩子答案
-# （手写答案原样录，含手写拼音）。正确答案、知识点、步骤第一阶段不输出，
-# 后端补空；确认进题库时再补答案。
+# 视觉提示词（2026-12-02，Tristan 定；2026-12-03 ChatGPT 方案：第一阶段一次调用
+# 做完识别题目 + 孩子答案 + 简洁正确答案 + 定位区域，第二阶段只做错因 +
+# 知识点 + 步骤）：
+# 只录三样：题目（印刷题干，含印的拼音，手写不进题干）+ 孩子答案
+# （手写答案原样录，含手写拼音）+ 简洁正确答案（不写步骤，不确定留空、
+# 不编造）。错因、知识点、步骤由第二阶段 analyze_question 用文本模型
+# 异步分析补（见 app.py 后台任务），失败字段空、不丢题。
 # 两轨：每道题都要给出它在图里的区域（bbox），原始图按题切分、一题一张保留；
 # 干净文本只认印的字——题干和选项只录印刷内容，孩子的手写答案、批注、涂改
 # 一律不进题干和选项；题目本身有配图（图、表、公式图）时给出配图区域
-# （figure_bbox），配图和手写痕迹分开；判断孩子答案对错（is_wrong：
-# 做错 true，全对/没做 false，没写答案就是没做）。
-VISION_TASK_PROMPT = """把图片里的每一道题识别出来，只录题目和孩子答案。
+# （figure_bbox），配图和手写痕迹分开；判断孩子答案对错只是初判
+# （is_wrong：做错 true，全对/没做 false，没写答案就是没做），家长审核
+# 才是最终确认。
+VISION_TASK_PROMPT = """把图片里的每一道题识别出来，只录题目、孩子答案和简洁正确答案。
 题干只认印的字（含印的拼音），手写不进题干；孩子答案原样录（含手写拼音），认不准写空。
-每道题给 bbox（原图按题切分、一题一张），判对错：做错 true，否则 false，没答案算没做。
-干净文本只认印的字：手写答案、批注、涂改不进题干和选项；有配图（图/表/公式图）时给 figure_bbox，和手写分开。"""
+每道题给 bbox（原图按题切分、一题一张）：区域 [x1,y1,x2,y2]，0-1000 左上原点，必须完整覆盖题干、选项、图表、孩子手写答案和演算，不得含其他题；框不准标 uncertain，框不出来标 failed。
+正确答案只给简洁答案、不写步骤；不确定就留空、不编造，用 answer_status 标 confident / uncertain / not_applicable。
+干净文本只认印的字：手写答案、批注、涂改不进题干和选项；有配图（图/表/公式图）时给 figure_bbox，和手写分开。
+判对错只是初判：is_wrong 按初步判断给，家长审核才是最终确认。"""
 
 VISION_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
 只输出合法 JSON，不输出其他内容：{"questions": [...]}。
-每道题 3 个必填字段：question_text、student_answer、is_wrong。
-可选：options（印刷选项，无就 []，手写不进）、bbox（区域 [x,y,w,h]，0-1000，不准 null）、figure_bbox（配图区域，同上，无 null）。"""
+每道题字段：question_text、student_answer、correct_answer、is_wrong、answer_status、bbox、bbox_status。
+answer_status：confident / uncertain / not_applicable；bbox：[x1,y1,x2,y2]，0-1000 整数，failed 时 null；bbox_status：ok / uncertain / failed。
+可选（原有干净文本字段，保留）：options（印刷选项，无就 []，手写不进）、figure_bbox（配图区域 [x,y,w,h]，无 null）。"""
 
 # 组合常量保留：task 在前、format 拼在后面，与拆分前同一组句子（只换了顺序）。
 VISION_SYSTEM_PROMPT = VISION_TASK_PROMPT + "\n" + VISION_FORMAT_PROMPT
+
+# 切题提示词（2026-12-03 Tristan 定，两步录入第一步：上传只切题、不识别文字）：
+# 第一段任务说明家长可在设置页改；第二段输出格式固定只读，仅含切题字段。
+# 要求：按题切、bbox 0～1000 [x1,y1,x2,y2]、失败不兜底整张图、识别几道切几张、
+# 同一道题不重复框、没切出来的题不出空卡（bbox 写 null）。
+SLICE_TASK_PROMPT = """把图片里的每一道题框出来，只定位区域、不识别文字、不给答案、不判对错。
+每道题一个区域：[x1,y1,x2,y2]，0-1000 左上原点，必须完整覆盖题干、选项、图表、手写答案和演算，不得含其他题；同一道题只框一次，不要重复框。
+框不准的标 uncertain，框不出来的题也要列出来、bbox 写 null、标 failed；图上没有题目就返回空数组。"""
+
+SLICE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
+只输出合法 JSON，不输出其他内容：{"questions": [...]}。
+每道题只有 2 个字段：bbox、bbox_status。
+bbox：[x1,y1,x2,y2]，0-1000 整数，框不出来时 null；bbox_status：ok / uncertain / failed。"""
+
+SLICE_SYSTEM_PROMPT = SLICE_TASK_PROMPT + "\n" + SLICE_FORMAT_PROMPT
 
 QA_TASK_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。"""
 
@@ -400,24 +420,11 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
 
 
-def _parse_image_rotation(v):
-    """视觉回的顶层 image_rotation：把图顺时针转多少度文字才摆正
-    （0/90/180/270）。只认这四个值，其他/缺失一律 None——None 表示
-    模型没给方向，后端不按它转，只按 EXIF 或等人工旋转确认。"""
-    try:
-        d = int(v)
-    except (TypeError, ValueError):
-        try:
-            d = int(float(v))
-        except (TypeError, ValueError):
-            return None
-    return d if d in (0, 90, 180, 270) else None
-
-
 def _parse_bbox(v):
-    """视觉回的区域坐标 [x, y, w, h]（0-1000 相对坐标）：四项都是数、
+    """内部区域坐标 [x, y, w, h]（0-1000 相对坐标）：四项都是数、
     在图内、宽高至少 20（千分之二十，太小裁出来没法看）才认，否则 None
-    （调用方按整张原图保留，不拿坏坐标裁图）。"""
+    （调用方按待人工切题处理，不拿坏坐标裁图）。人工框选、重识别都走
+    这个内部格式；模型对外回的是 [x1,y1,x2,y2]，见 _parse_bbox_xyxy。"""
     if not isinstance(v, (list, tuple)) or len(v) != 4:
         return None
     try:
@@ -430,17 +437,61 @@ def _parse_bbox(v):
     return [x, y, w, h]
 
 
+def _parse_bbox_xyxy(v):
+    """模型回的区域坐标 [x1, y1, x2, y2]（0-1000 整数，左上原点）：
+    x1<x2、y1<y2、坐标在 0～1000、宽高至少 20 才认，认了就转成内部
+    [x, y, w, h]；不合法返回 None（调用方按 bbox_status failed 处理，
+    不生成单题图片、不拿整张图兜底）。"""
+    if not isinstance(v, (list, tuple)) or len(v) != 4:
+        return None
+    try:
+        x1, y1, x2, y2 = (float(t) for t in v)
+    except (TypeError, ValueError):
+        return None
+    if not (0 <= x1 < x2 <= 1000 and 0 <= y1 < y2 <= 1000
+            and x2 - x1 >= 20 and y2 - y1 >= 20):
+        return None
+    return [x1, y1, x2 - x1, y2 - y1]
+
+
+def _parse_answer_status(v, correct_answer):
+    """答案状态：confident / uncertain / not_applicable。
+    模型没给默认 uncertain；confident 却没给答案的降成 uncertain
+    （不确定的答案不标 confident）。"""
+    if v in ("confident", "uncertain", "not_applicable"):
+        if v == "confident" and not (correct_answer or "").strip():
+            return "uncertain"
+        return v
+    return "uncertain"
+
+
+def _parse_bbox_status(v, bbox):
+    """区域状态：ok / uncertain / failed。模型没给时按 bbox 推导：
+    有合法 bbox 就是 ok，没有就是 failed；模型说 uncertain 就保持
+    uncertain（裁剪照做，提示家长检查）。"""
+    if v in ("ok", "uncertain", "failed"):
+        if v == "ok" and bbox is None:
+            return "failed"
+        return v
+    return "ok" if bbox is not None else "failed"
+
+
 def _normalize_vision_item(item, subject_fallback=""):
     """把视觉返回的一道题规范化：题干和孩子答案都空的丢掉（调用方过滤），
-    字段缺失给默认值。第一阶段只录题目 + 孩子答案（2026-12-02 Tristan 定）：
-    正确答案、知识点、解题步骤、错因类字段第一阶段不输出——模型就算回了
-    也丢掉，后端补空；确认进题库时人工/第二阶段再补答案。
+    字段缺失给默认值。第一阶段一次调用做完识别题目 + 孩子答案 + 简洁
+    正确答案 + 定位区域（2026-12-03 ChatGPT 方案）：正确答案只给简洁答案、
+    不写步骤，不确定留空、不编造；错因、知识点、解题步骤第一阶段不输出——
+    模型就算回了也丢掉，第二阶段再补。
     题干允许为空：印的题干认不准时模型只写空，不拿手写字凑；只要孩子答案
     还在，这道题就保留成草稿、等人工补题干。题干和答案双空的才是真空题，
     丢掉。删掉的字段由后端补默认值：题型空、科目用上传时选的科目、
     置信度 medium、needs_review true。
     is_wrong：模型显式回了就用它的；没回默认 true（第一阶段没有正确答案，
-    推断不了是否做错，默认当错题进待审校、用户勾选时再定）。"""
+    推断不了是否做错，默认当错题进待审校、用户勾选时再定）——只是初判，
+    家长审核才是最终确认。
+    bbox：模型对外回 [x1,y1,x2,y2]，这里校验后转内部 [x, y, w, h]；
+    不合法/模型标 failed 时 bbox=None、bbox_status='failed'，不生成
+    单题图片、不拿整张图兜底；uncertain 时照常裁剪、提示家长检查。"""
     if not isinstance(item, dict):
         return None
     qtext = str(item.get("question_text") or "").strip()
@@ -466,31 +517,38 @@ def _normalize_vision_item(item, subject_fallback=""):
         is_wrong = True
     # 可选字段：印刷选项（只认印的，手写不进选项）、本题区域、配图区域。
     # 选项最多 8 个（A-H 足够）；坐标不合法直接丢掉，不拿坏坐标裁图。
+    # 正确答案第一阶段就给（简洁答案，不写步骤）；答案/区域状态一并规范化。
     opts = item.get("options")
     options = [str(o).strip() for o in opts if str(o).strip()][:8] \
         if isinstance(opts, list) else []
+    bbox = _parse_bbox_xyxy(item.get("bbox"))
+    if item.get("bbox_status") == "failed":
+        bbox = None
     return {
         "subject": _s("subject") or subject_fallback, "question_text": qtext,
         "question_type": "", "student_answer": _s("student_answer"),
-        "correct_answer": "", "observed_error": "", "error_reason": "",
+        "correct_answer": _s("correct_answer"), "observed_error": "", "error_reason": "",
         "knowledge_points": [], "solution_steps": [],
         "confidence": conf if conf in ("high", "medium", "low") else "medium",
         "needs_review": bool(needs_review) if needs_review is not None else True,
         "is_wrong": is_wrong,
         "options": options,
-        "bbox": _parse_bbox(item.get("bbox")),
+        "bbox": bbox,
         "figure_bbox": _parse_bbox(item.get("figure_bbox")),
+        "answer_status": _parse_answer_status(item.get("answer_status"), _s("correct_answer")),
+        "bbox_status": _parse_bbox_status(item.get("bbox_status"), bbox),
     }
 
 
 async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None,
                        upload_mode=False, task_instruction=None):
-    """拍照 -> 结构化 JSON（第一阶段：只录题目 + 孩子答案）。
+    """拍照 -> 结构化 JSON（第一阶段：一次调用做完识别题目 + 孩子答案 +
+    简洁正确答案 + 定位区域，2026-12-03 ChatGPT 方案）。
     认图上所有题目（全对/做错/没做都认，每道带 is_wrong，用户自己勾选哪些
-    进题库），只提 3 个字段（question_text、student_answer、is_wrong），
-    不输出正确答案、知识点、解题步骤、不分析错因；正确答案、知识点第一阶段
-    不输出、后端补空，确认进题库时再补答案；
-    正确答案、错因、知识点、步骤由第二阶段 analyze_question 用文本模型异步
+    进题库），每道给 question_text、student_answer、correct_answer（简洁
+    答案，不写步骤，不确定留空）、is_wrong（初判）、answer_status、
+    bbox（[x1,y1,x2,y2]，框不出来标 failed）、bbox_status；错因、知识点、
+    解题步骤第一阶段不输出，由第二阶段 analyze_question 用文本模型异步
     分析补（见 app.py 后台任务 _backfill_analysis），失败字段空、不丢题。
     config：settings_store.get_llm_config() 的结果（仅内存），
     优先于环境变量。视觉走兜底链（见 _vision_with_fallback），成功时 out 带
@@ -509,9 +567,10 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
         data = f.read()
     b64 = base64.b64encode(data).decode()
     mime = _image_mime(data)  # 压缩后一般是 JPEG；按文件头核对，不写死
-    user_text = ("把图片里的每一道题识别出来。"
-                 "若文字是横着或倒着的，顶层再给 image_rotation：把图顺时针转"
-                 "多少度文字才摆正（0/90/180/270，默认 0）。")
+    # 不再让模型判断方向（2026-12-03 Tristan 定：不自动摆正、不做方向检测）：
+    # 上传前用户自己把图转正（文字朝上）再传，审核页手动旋转兜底。
+    # 用户消息只说识别什么，不提方向、不回 image_rotation。
+    user_text = "把图片里的每一道题识别出来。"
     system_prompt = build_system_prompt("vision", task_instruction)
     messages = [
         {"role": "system", "content": system_prompt},
@@ -577,15 +636,81 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     out["options"] = first.get("options") or []
     out["bbox"] = first.get("bbox")
     out["figure_bbox"] = first.get("figure_bbox")
-    # 顶层方向：模型说要顺时针转多少度文字才摆正（没给就是 None，后端
-    # 只按 EXIF 摆正，不猜）。每道题的 bbox 是模型在原图坐标系里给的，
-    # 后端先按 bbox 裁、再按这个角度转切片，坐标不用跟着转。
-    out["image_rotation"] = _parse_image_rotation(data.get("image_rotation"))
+    out["answer_status"] = first.get("answer_status") or "uncertain"
+    out["bbox_status"] = first.get("bbox_status") or (
+        "failed" if not first.get("bbox") else "uncertain")
     out["questions"] = items
     out["recognition_warnings"] = top_warnings
     out["ai_raw_json"] = raw
     out["vision_model_used"] = model_used
     return out
+
+
+async def vision_slice_regions(image_path, provider=None, config=None, task_instruction=None):
+    """两步录入第一步：切题。只让视觉模型框出每道题的区域，不识别文字、
+    不给答案、不判对错。返回 {"regions": [{"bbox": [x,y,w,h] | None,
+    "bbox_status": "ok/uncertain/failed"}], "recognition_warnings": [...],
+    "ai_raw_json": raw, "vision_model_used": model}。
+    bbox 是模型回的 [x1,y1,x2,y2] 转成的内部 [x,y,w,h]；框不出来的题
+    bbox 为 None、bbox_status 为 failed，调用方不建卡、只计数。
+    超时/限流/解析失败抛 LLMError，调用方按上传失败处理（不建空题）。
+    预算走上传那套：55 秒、最多 2 个模型、429 只重试 1 次等 5 秒。"""
+    provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
+    if config:
+        base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
+    else:
+        base_url, api_key, vision_model, _ = _provider_cfg(provider)
+    with open(image_path, "rb") as f:
+        data = f.read()
+    b64 = base64.b64encode(data).decode()
+    mime = _image_mime(data)
+    system_prompt = build_system_prompt("slice", task_instruction)
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": [
+            {"type": "text", "text": "把图片里的每一道题框出来，只给区域。"},
+            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
+        ]},
+    ]
+    cfg = config or {"provider": provider, "base_url": base_url, "api_key": api_key,
+                     "vision_model": vision_model}
+    started = time.monotonic()
+    try:
+        raw, model_used = await _vision_with_fallback(
+            messages, cfg, UPLOAD_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
+            rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
+            rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
+            rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
+            max_tokens=VISION_MAX_TOKENS)
+    except Exception:
+        _log_prompt_call("slice", cfg.get("vision_model", ""), False)
+        raise
+    _log_prompt_call("slice", model_used, True)
+    logger.info("视觉切题耗时 %.1fs（模型 %s）", time.monotonic() - started, model_used)
+    data = _parse_json(raw)
+    top_warnings = data.get("recognition_warnings")
+    top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
+    raw_items = data.get("questions")
+    if not isinstance(raw_items, list):
+        raw_items = []
+    total = len(raw_items)
+    regions = []
+    for it in raw_items:
+        if not isinstance(it, dict):
+            continue
+        bbox = _parse_bbox_xyxy(it.get("bbox"))
+        status = it.get("bbox_status")
+        if status not in ("ok", "uncertain", "failed"):
+            status = "ok" if bbox else "failed"
+        elif bbox is None:
+            status = "failed"
+        regions.append({"bbox": bbox, "bbox_status": status})
+    if total > MAX_QUESTIONS_PER_IMAGE:
+        top_warnings = top_warnings + [
+            f"图上共认出 {total} 道题，只取前 {MAX_QUESTIONS_PER_IMAGE} 道"]
+    regions = regions[:MAX_QUESTIONS_PER_IMAGE]
+    return {"regions": regions, "recognition_warnings": top_warnings,
+            "ai_raw_json": raw, "vision_model_used": model_used}
 
 
 STEP_TASK_PROMPT = """你是一名中小学作业辅导助手，只给一道已经识别出的错题补解题步骤。
@@ -635,15 +760,17 @@ async def generate_solution_steps(question_text, student_answer="", correct_answ
 
 async def analyze_question(question_text, student_answer="", subject="",
                            grade="", provider=None, config=None, task_instruction=None,
-                           candidate_kps=None):
+                           candidate_kps=None, correct_answer=""):
     """第二阶段：每道题单独做 AI 分析（文本模型，不传图），用另一套提示词
-    ANALYZE_SYSTEM_PROMPT。分析出正确答案、错因、知识点、正确步骤（最多 3 步），
+    ANALYZE_SYSTEM_PROMPT。只补错因、知识点、正确步骤（最多 3 步）——
+    正确答案第一阶段已给（家长确认的优先，没有就用第一阶段的初判），
+    这里不再算答案，只拿它当判题/分析的依据。
     返回 dict；分析失败（超时、限流、返回不合法）返回全空字段，不丢题、
-    字段留空可后补。永不抛异常。只传已识别的文本（题目、孩子答案），不发图。
+    字段留空可后补。永不抛异常。只传已识别的文本（题目、孩子答案、正确
+    答案），不发图。
     candidate_kps：后端按年级+学科筛出的标准知识点候选名（只从中选，AI 不能
     编新词；选不到就留空）。只进 user 消息，不动 system 提示词。"""
-    empty = {"correct_answer": "", "error_reason": "",
-             "knowledge_points": [], "solution_steps": []}
+    empty = {"error_reason": "", "knowledge_points": [], "solution_steps": []}
     try:
         provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
         if config:
@@ -654,6 +781,8 @@ async def analyze_question(question_text, student_answer="", subject="",
         if grade:
             ctx += f"年级：{grade}\n"
         ctx += f"题目：{question_text}\n孩子答案：{student_answer or '（没写）'}"
+        if (correct_answer or "").strip():
+            ctx += f"\n正确答案（已确认或第一阶段初判，你不用再算）：{correct_answer.strip()}"
         if candidate_kps:
             names = [str(x).strip() for x in candidate_kps if str(x).strip()]
             if names:
@@ -673,7 +802,6 @@ async def analyze_question(question_text, student_answer="", subject="",
         steps = [str(s).strip() for s in steps if str(s).strip()][:3] if isinstance(steps, list) else []
         _log_prompt_call("analyze", text_model, True)
         return {
-            "correct_answer": str(data.get("correct_answer") or "").strip(),
             "error_reason": str(data.get("error_reason") or "").strip(),
             "knowledge_points": kps,
             "solution_steps": steps,
@@ -685,11 +813,12 @@ async def analyze_question(question_text, student_answer="", subject="",
 
 
 ANALYZE_TASK_PROMPT = """你是中小学作业辅导助手，只分析下面这道已经录入的题目。
-要求：正确答案要能由题目推出；错因只说孩子答案错在哪一步，推不出来写空；知识点最多 2 个；步骤最多 3 步，每步一句话；只看文字推不出来时，对应字段写空或空数组，不要猜。
-判题：对照正确答案判断孩子答案对错——和正确答案一致是答对，不一致是答错，孩子答案为空是没做（不算做错）；只按干净题目文本分析，不看原图。"""
+正确答案已给出（家长确认的优先，没有就用第一阶段的初判），你不用再算答案，只补错因、知识点和步骤。
+要求：错因只说孩子答案错在哪一步，推不出来写空；知识点最多 2 个；步骤最多 3 步，每步一句话；只看文字推不出来时，对应字段写空或空数组，不要猜。
+判题：对照给出的正确答案判断孩子答案对错——和正确答案一致是答对，不一致是答错，孩子答案为空是没做（不算做错）；只按干净题目文本分析，不看原图。"""
 
 ANALYZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
-只输出合法 JSON，不输出其他内容：{"correct_answer": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...]}。"""
+只输出合法 JSON，不输出其他内容：{"error_reason": "...", "knowledge_points": [...], "solution_steps": [...]}。"""
 
 ANALYZE_SYSTEM_PROMPT = ANALYZE_TASK_PROMPT + "\n" + ANALYZE_FORMAT_PROMPT
 
@@ -715,6 +844,7 @@ KP_SUMMARY_SYSTEM_PROMPT = KP_SUMMARY_TASK_PROMPT + "\n" + KP_SUMMARY_FORMAT_PRO
 # 默认任务+默认格式的拼合，供旧测试直接用；运行时以 build_system_prompt 为准。
 PROMPT_STAGES = {
     "vision": "识别",
+    "slice": "切题",
     "analyze": "分析",
     "variant": "变式（出题）",
     "variant_verify": "变式核验",
@@ -724,6 +854,7 @@ PROMPT_STAGES = {
 }
 TASK_PROMPTS = {
     "vision": VISION_TASK_PROMPT,
+    "slice": SLICE_TASK_PROMPT,
     "analyze": ANALYZE_TASK_PROMPT,
     "variant": VARIANT_TASK_PROMPT,
     "variant_verify": VARIANT_VERIFY_TASK_PROMPT,
@@ -734,6 +865,7 @@ TASK_PROMPTS = {
 OUTPUT_FORMAT_VERSION = 1
 OUTPUT_FORMATS = {
     "vision": VISION_FORMAT_PROMPT,
+    "slice": SLICE_FORMAT_PROMPT,
     "analyze": ANALYZE_FORMAT_PROMPT,
     "variant": VARIANT_FORMAT_PROMPT,
     "variant_verify": VARIANT_VERIFY_FORMAT_PROMPT,

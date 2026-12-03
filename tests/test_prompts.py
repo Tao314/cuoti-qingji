@@ -22,7 +22,7 @@ from auth_helper import ensure_login  # noqa: E402
 client = TestClient(appmod.app)
 ensure_login(client)
 
-STAGES = {"vision", "analyze", "variant", "variant_verify", "steps", "qa", "kp_summary"}
+STAGES = {"vision", "analyze", "variant", "variant_verify", "steps", "qa", "kp_summary", "slice"}
 FIXED_HEAD = "以下输出格式为固定约束，优先级高于上面的任务说明"
 
 
@@ -43,7 +43,7 @@ def _viewer_client():
 
 
 def test_prompt_seed_defaults():
-    """初始化：7 个环节都有记录，任务说明 = 代码默认，格式只读且带固定约束句，
+    """初始化：8 个环节都有记录，任务说明 = 代码默认，格式只读且带固定约束句，
     格式版本 1；VISION 任务说明是 Tristan 原句。"""
     stages = _get_prompts()
     assert set(stages) == STAGES
@@ -62,7 +62,8 @@ def test_build_system_prompt_requires_both_parts():
     with pytest.raises(ValueError):
         llm_mod.build_system_prompt("不存在的环节")
     p = llm_mod.build_system_prompt("analyze")
-    assert FIXED_HEAD in p and "correct_answer" in p
+    assert FIXED_HEAD in p and "error_reason" in p and "solution_steps" in p
+    assert "correct_answer" not in p  # 第二阶段不再算答案
 
 
 def test_update_task_bumps_version_and_history():
@@ -151,9 +152,10 @@ def test_dry_run_ok_and_bad_json(monkeypatch):
     monkeypatch.setattr(llm_mod, "_call", _empty)
     r = client.post("/api/prompts/analyze/dry-run", json={})
     assert r.status_code == 200, r.text
-    # analyze 永远返回 4 个键，空 JSON 时值全空 → usable 为假 → ok 为假
+    # analyze 永远返回 3 个键，空 JSON 时值全空 → usable 为假 → ok 为假
     assert r.json()["ok"] is False
-    assert r.json()["parsed"]["correct_answer"] == ""
+    assert r.json()["parsed"]["error_reason"] == ""
+    assert "correct_answer" not in r.json()["parsed"]
     # 试运行不保存：任务说明仍是默认
     stages = _get_prompts()
     assert stages["analyze"]["task_instruction"] == stages["analyze"]["default_instruction"]
@@ -177,6 +179,6 @@ def test_admin_prompts_readonly_and_viewer_forbidden():
     assert viewer.get("/api/admin/prompts/history").status_code == 403
     r = client.get("/api/admin/prompts")
     assert r.status_code == 200, r.text
-    assert len(r.json()) == 7
+    assert len(r.json()) == 8
     r = client.get("/api/admin/prompts/history", params={"limit": 5})
     assert r.status_code == 200 and len(r.json()) <= 5

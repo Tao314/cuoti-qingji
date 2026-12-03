@@ -133,7 +133,8 @@ def test_cross_profile_access_denied():
 
 # ---------- AI 后台任务 ----------
 def test_unconfirmed_not_analyzed(monkeypatch):
-    """未确认不分析：手动录入的草稿不建分析任务；未收录也不分析。"""
+    """没确认不分析（两步录入第一步：手动录入建草稿不建分析任务，
+    确认时才建；任务 pending，答案是家长填的，分析只补错因/知识点/步骤）。"""
     _clean(1)
     r = client.post("/api/questions/manual",
                     json={"profile": 1, "subject": "数学", "question_text": "草稿题不分析",
@@ -142,10 +143,19 @@ def test_unconfirmed_not_analyzed(monkeypatch):
     qid = r.json()["id"]
     assert client.get(f"/api/analysis/tasks?question_id={qid}").json() == []
     assert r.json()["analysis_status"] == "pending"
+    # 确认时才建分析任务
+    monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
+    r = client.post(f"/api/questions/{qid}/confirm?profile=1", json={
+        "question_text": "草稿题不分析", "student_answer": "错解",
+        "correct_answer": "正解"})
+    assert r.status_code == 200, r.text
+    tasks = client.get(f"/api/analysis/tasks?question_id={qid}").json()
+    assert len(tasks) == 1 and tasks[0]["status"] in ("pending", "processing", "success")
 
 
 def test_confirm_creates_analysis_task(monkeypatch):
-    """收录后建分析任务：确认返回里带 analysis_task，状态 pending。"""
+    """收录后有分析任务：确认返回里带 analysis_task，状态 pending
+    （任务上传/录入时已建，确认时只补建、去重，不重复建）。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     q = _mk(profile=1)
