@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import os
+import random
 import re
 import secrets
 import sqlite3
@@ -77,8 +78,8 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
     if (q["review_status"] or "pending") != "pending":
         raise HTTPException(400, "这道题已归档或在回收站，不能再复习")
     if strict:
-        if (q["analysis_status"] or "success") != "success":
-            raise HTTPException(400, "这道题还在等 AI 分析完成，分析成功后才能复习")
+        # 分析不卡复习（2026-12-03 Tristan 定）：确认收录即能练，分析中/失败
+        # 也放行，步骤补上后自动显示；strict 只留“持续困难暂停机械重复”这一道。
         if q["difficult"]:
             raise HTTPException(400, "这道题已标记持续困难，先暂停机械重复")
     today_d = date.today()
@@ -543,12 +544,14 @@ def _maybe_admit(c, qid):
 
 
 def _review_candidates(c, profile_id, today_s):
-    """每日复习候选池：已确认、学习中、待复习、分析成功、未标记困难、未删除、
-    已纳入巩固；按 P0/P1/P2/P3 动态优先级排（跨学科混排，默认不按学科分组）。
-    收录是硬门：collection_status 不是 collected 的不进复习（待家长确认）。"""
+    """每日复习候选池：已确认、学习中、待复习、未标记困难、未删除、已纳入巩固；
+    按 P0/P1/P2/P3 动态优先级排（跨学科混排，默认不按学科分组）。
+    收录是硬门：collection_status 不是 collected 的不进复习（待家长确认）。
+    分析不卡复习（2026-12-03 Tristan 定）：确认收录即进候选，分析中/失败也照常
+    练，步骤补上后自动显示；分析失败卡上有重试入口，不用等成功才开练。"""
     rows = c.execute("""SELECT * FROM questions WHERE profile_id=?
                         AND recognition_status='confirmed' AND mastery_status='learning'
-                        AND review_status='pending' AND analysis_status='success'
+                        AND review_status='pending'
                         AND collection_status='collected'
                         AND difficult=0 AND deleted_at IS NULL AND screen_status='include'""",
                      (profile_id,)).fetchall()
@@ -561,7 +564,7 @@ def _review_candidates(c, profile_id, today_s):
             prio, key2 = 0, f"{1000 - (q['consecutive_wrong'] or 0):04d}"
         elif q["next_review_date"] and q["next_review_date"] < today_s:
             prio, key2 = 1, q["next_review_date"]
-        elif (q["collection_status"] == "collected" and q["analysis_status"] == "success"
+        elif (q["collection_status"] == "collected"
               and q["interval_stage"] == 0 and (q["consecutive_wrong"] or 0) == 0
               and (q["created_at"] or "")[:10] >= two_days_ago):
             prio, key2 = 2, q["created_at"] or ""
@@ -2147,15 +2150,143 @@ def _slice_regions_to_entries(regions, rel, ai_raw, src_abs):
     return entries, failed
 
 
+def _find_same_image_draft(c, profile, path):
+    """同一张图重复上传：按文件内容找已在库里的单题原图行（original_sliced=1），
+    找到返回最新一行 dict，否则 None。识别失败的草稿不算：重传同一张图要
+    再认一次，而不是把失败卡原样顶回来。"""
+    h = _file_sha256(path)
+    if not h:
+        return None
+    for r in c.execute("SELECT * FROM questions WHERE profile_id=? AND original_sliced=1 "
+                       "AND recognition_status<>'failed' AND deleted_at IS NULL"
+                       " ORDER BY id DESC", (profile,)).fetchall():
+        if _file_sha256(UPLOAD_DIR / (r["original_image"] or "")) == h:
+            d = row2dict(r)
+            d["recognition_warnings"] = []
+            return d
+    return None
+
+
+def _insert_single_draft(c, profile, subject, rel, orientation_status="ok"):
+    """单题直传建卡（2026-12-03 去切题后）：一张图就是一道题，整张图直接当
+    单题原图存 original_image（original_sliced=1、不待人工切题），文本留空
+    等单题识别立刻填。返回新行 dict。"""
+    cur = c.execute(
+        """INSERT INTO questions (profile_id, subject, question_text,
+             student_answer, correct_answer, original_image, recognition_status,
+             confidence, needs_review, is_wrong, ai_raw_json,
+             collection_status, analysis_status, options, figure_images,
+             muse_reviewed, parent_reviewed, original_sliced, needs_manual_crop,
+             source_image, orientation_status, answer_status, bbox_status,
+             confirmed_answer)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+        (profile, subject, "", "", "", rel, "draft", "medium", 1, 1, "",
+         "pending_collected", "pending", "[]", "[]", 0, 0, 1, 0, "",
+         orientation_status, "uncertain", "ok", ""))
+    qid = cur.lastrowid
+    c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'original')",
+              (qid, rel))
+    return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+def _apply_recognize_result(c, q, res, ai_raw, prof):
+    """单题识别结果写回（/recognize 和上传直传共用）：题干（只认印的字）、
+    孩子答案、正确答案、判对错（有正确答案时按答案重算；没写答案=没做，
+    不算做错）、错因（固定 7 类 + 待判断）、知识点（只留能匹配上标准库的
+    名字，1 主最多 2 辅）。只改文本，不动原图文件。返回更新后的行 dict。"""
+    sa = str(res.get("student_answer") or "")
+    ca = str(res.get("correct_answer") or "")
+    qtext = _scrub_handwriting_leak(str(res.get("question_text") or ""), sa)
+    opts = [_scrub_handwriting_leak(str(o), sa)
+            for o in (res.get("options") or []) if str(o).strip()]
+    opts = [o for o in opts if o.strip()][:8]
+    if sa.strip() and ca.strip():
+        is_wrong = 1 if sa.strip() != ca.strip() else 0
+    elif not sa.strip():
+        is_wrong = 0
+    else:
+        is_wrong = 1 if res.get("is_wrong", True) else 0
+    et = str(res.get("error_type") or "待判断")
+    if et not in ERROR_TYPES:
+        et = "待判断"
+    err_reason = str(res.get("error_reason") or "").strip()
+    kp_names = []
+    for name in (res.get("knowledge_points") or []):
+        kid = _match_kp_id(c, q["subject"] or "", name, grade=prof["grade"])
+        if kid:
+            kname = c.execute(
+                "SELECT name FROM knowledge_points WHERE id=?", (kid,)).fetchone()["name"]
+            if kname not in kp_names:
+                kp_names.append(kname)
+        if len(kp_names) >= 3:
+            break
+    ans_status = res.get("answer_status") \
+        if res.get("answer_status") in ("confident", "uncertain", "not_applicable") \
+        else "uncertain"
+    needs_review = 0 if (qtext.strip() and ca.strip()) else 1
+    qid = q["id"]
+    c.execute(
+        """UPDATE questions SET question_text=?, student_answer=?, correct_answer=?,
+             options=?, error_reason=?, error_type=?, knowledge_points=?,
+             ai_error_type=?, ai_knowledge_points=?, is_wrong=?,
+             recognition_status='draft', needs_review=?, ai_raw_json=?,
+             answer_status=?, updated_at=datetime('now','localtime') WHERE id=?""",
+        (qtext, sa, ca, json.dumps(opts, ensure_ascii=False),
+         err_reason, et, json.dumps(kp_names, ensure_ascii=False),
+         et, json.dumps(kp_names, ensure_ascii=False), is_wrong,
+         needs_review, ai_raw, ans_status, qid))
+    _sync_question_kps(c, qid)
+    d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    d["recognition_warnings"] = []
+    return d
+
+
+def _mark_draft_failed(c, qid, warning):
+    """识别失败只标 failed 留卡（不删图、不建空题），卡上可重试识别或手动填。"""
+    c.execute(
+        """UPDATE questions SET recognition_status='failed', needs_review=1,
+             ai_raw_json=?, updated_at=datetime('now','localtime') WHERE id=?""",
+        (warning, qid))
+    d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    d["recognition_warnings"] = [warning]
+    return d
+
+
+async def _recognize_single_upload(path_str, qid, prof, cfg):
+    """上传直传的单题识别：调 recognize key 认这张单题图，成功写回、失败只标
+    failed 留卡。返回 (row_dict, warning_or_None)。"""
+    with conn() as c:
+        q = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        cands = [name for _, name in _kp_candidates(c, q["subject"] or "", prof["grade"])]
+    try:
+        res = await llm_mod.vision_recognize_card(
+            path_str, subject=q["subject"] or "", grade=prof["grade"],
+            config=cfg, candidate_kps=cands)
+        ai_raw = res.pop("ai_raw_json", "")
+    except Exception as e:
+        msg = str(e)
+        if "超时" in msg:
+            warning = "单题识别超时，请点“重试识别”，不要重新拍（55 秒内没认完）"
+        elif "限流 429" in msg:
+            warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
+        else:
+            warning = f"单题识别失败：{msg}，请手动填写"
+        with conn() as c:
+            return _mark_draft_failed(c, qid, warning), warning
+    with conn() as c:
+        return _apply_recognize_result(c, q, res, ai_raw, prof), None
+
+
 @app.post("/api/questions/upload")
 async def upload_question(profile: int = Form(...), subject: str = Form("数学"),
                           file: UploadFile = File(...)):
-    """拍照 / PDF / Word 上传（三路同一管线）：
-    两步录入第一步（2026-12-03 Tristan 定）：图片/PDF 只切题、不识别文字——
-    调切题视觉（只框区域，55 秒预算），按 bbox 裁出每题切片、一题一张卡片；
-    没切出来的不建空卡，只在结果里写清有几道没切出来、留整张图给人工框选
-    （框选切好后走 crop-new 出卡片）。Word 按题号切题、直接成草稿。
-    上传前用户自己把图转正（入口有提示），这里不自动摆正。"""
+    """拍照 / PDF / Word 上传：不用切图了（2026-12-03 Tristan 定），一张图就是一道题。
+    图片：落盘压缩后直接建一张草稿卡（整张图就是单题原图），立刻调单题识别
+    （recognize key）填题干/答案/正确答案/错因/知识点；识别失败也留卡
+    （recognition_status='failed'），卡上可重试识别或手动填。
+    PDF：每页渲染成一张图，按页直接识别，一页一道题（最多 10 页）。
+    Word：按题号切文本直接成草稿（本来就不走切题），卡上走文本识别。
+    上传前用户自己把图转正，这里不自动摆正。"""
     with conn() as c:
         prof = get_profile(c, profile)
     allowed = profile_subjects(prof)
@@ -2179,12 +2310,6 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     sub = UPLOAD_DIR / str(profile)
     sub.mkdir(exist_ok=True)
     cfg = settings.get_llm_config()
-    entries = []       # [(fields, rel, ai_raw)]
-    top_warnings = []
-    page_files = []    # PDF 渲染的页图
-    status = "draft"
-    slice_failed = 0   # 切题没框出来的道数（bbox 为 null 的区域）
-    manual_sources = []  # 留给人工框选的整张图/页图（相对路径），框选切好后出卡片
     # 方向初始状态：PDF/Word 默认 ok（渲染页没有相机旋转）；图片看 EXIF，
     # 有 EXIF='ok'，没 EXIF='unknown'（方向待确认），下面图片分支里再定。
     orient_status = "ok"
@@ -2195,6 +2320,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
             doc = _DocxDocument(io.BytesIO(raw))
         except Exception as e:
             raise HTTPException(400, f"Word 文件打不开：{e}")
+        entries = []
         for ch, imgs in _split_docx_questions_with_images(doc):
             fig_rels = []
             for ext, blob in imgs:
@@ -2204,7 +2330,25 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
             entries.append(({"question_text": ch, "student_answer": "",
                              "confidence": "medium", "needs_review": True,
                              "is_wrong": True, "figure_images": fig_rels}, "", "", None))
-    elif kind == "pdf":
+        if not entries:
+            return {"questions": [], "recognition_status": "failed",
+                    "recognition_warnings": ["Word 里没有识别出题目，请手动填写"],
+                    "message": "Word 里没有识别出题目，请手动填写",
+                    "original_image": "", "sliced_count": 0, "sliced_failed": 0,
+                    "duplicates": 0, "manual_crop_sources": []}
+        with conn() as c:
+            ds, stats = _save_draft_rows(c, profile, subject, allowed, entries, "draft",
+                                         [], orientation_status=orient_status)
+        return {"questions": ds, **(ds[0] if ds else {}),
+                "sliced_count": stats["sliced"], "sliced_failed": stats["failed"],
+                "duplicates": stats["duplicates"], "manual_crop_sources": [],
+                "recognition_status": "draft" if ds else "failed",
+                "recognition_warnings": [],
+                "message": "" if ds else "没有识别出题目，请手动填写"}
+    drafts = []
+    warnings = []
+    failed_count = 0
+    if kind == "pdf":
         if pymupdf is None:
             raise HTTPException(502, "服务器没装 PyMuPDF，PDF 上传暂不可用")
         try:
@@ -2215,7 +2359,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         if total_pages == 0:
             raise HTTPException(400, "PDF 里没有页面")
         if total_pages > 10:
-            top_warnings.append(f"PDF 共 {total_pages} 页，只识别前 10 页")
+            warnings.append(f"PDF 共 {total_pages} 页，只识别前 10 页")
         for i, page in enumerate(doc):
             if i >= 10:
                 break
@@ -2223,27 +2367,15 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
             name = f"{uuid.uuid4().hex}-p{i+1}.png"
             (sub / name).write_bytes(pix.tobytes("png"))
             rel = f"{profile}/{name}"
-            page_files.append(sub / name)
-            try:
-                sliced = await llm_mod.vision_slice_regions(str(sub / name), config=cfg)
-                ai_raw = sliced.pop("ai_raw_json", "")
-            except Exception as e:
-                top_warnings.append(f"第 {i+1} 页切题失败：{e}，可点“重试识别”")
-                continue
-            # PDF 页是渲染出来的，没有相机 EXIF 旋转这回事，方向默认 ok。
-            page_entries, page_failed = _slice_regions_to_entries(
-                sliced.get("regions"), rel, ai_raw, sub / name)
-            entries.extend(page_entries)
-            slice_failed += page_failed
-            if page_failed:
-                manual_sources.append(rel)
-            if sliced.get("recognition_warnings"):
-                top_warnings.extend(sliced["recognition_warnings"])
-        if len(entries) > 30:
-            top_warnings.append("PDF 认出的题超过 30 道，只取前 30 道")
-            entries = entries[:30]
+            with conn() as c:
+                q = _insert_single_draft(c, profile, subject, rel, orient_status)
+            d, w = await _recognize_single_upload(str(sub / name), q["id"], prof, cfg)
+            drafts.append(d)
+            if w:
+                failed_count += 1
+                warnings.append(f"第 {i+1} 页：{w}")
     else:
-        # 图片：落盘→压缩（只按 EXIF 转一次）→切题（只框区域、不识别文字）
+        # 图片：落盘→压缩（只按 EXIF 转一次）→直接建一张单题草稿卡→立刻单题识别。
         name = f"{uuid.uuid4().hex}.jpg"
         tmp = sub / f"tmp-{name}"
         tmp.write_bytes(raw)
@@ -2252,90 +2384,33 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         orient_status = "ok" if _compress_image(tmp, sub / name) else "unknown"
         tmp.unlink(missing_ok=True)
         rel = f"{profile}/{name}"
-        try:
-            sliced = await llm_mod.vision_slice_regions(str(sub / name), config=cfg)
-            ai_raw = sliced.pop("ai_raw_json", "")
-            top_warnings = sliced.get("recognition_warnings") or []
-            page_entries, page_failed = _slice_regions_to_entries(
-                sliced.get("regions"), rel, ai_raw, sub / name)
-            entries.extend(page_entries)
-            slice_failed += page_failed
-            if page_failed:
-                manual_sources.append(rel)
-        except Exception as e:
-            # 切题调用失败（超时/限流/解析失败）：不建空题，压缩图删掉；
-            # 前端只显示失败卡写清原因，用户点“重试识别”或手动录入。
-            msg = str(e)
-            if "超时" in msg:
-                warning = "切题超时，请点“重试识别”，不要重新拍（55 秒内没切完）"
-            elif "限流 429" in msg:
-                warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
-            else:
-                warning = f"AI 切题失败：{msg}，请手动填写"
+        # 同一张图重复上传：已在库里的直接回那张卡，不重复建卡。
+        with conn() as c:
+            dup = _find_same_image_draft(c, profile, sub / name)
+        if dup is not None:
             (sub / name).unlink(missing_ok=True)
-            return {"questions": [], "recognition_status": "failed",
-                    "recognition_warnings": [warning], "message": warning,
-                    "original_image": "", "sliced_count": 0, "sliced_failed": 0,
-                    "duplicates": 0, "manual_crop_sources": []}
-        if not entries:
-            # 切题成功但一道都没切出来：不建空题；整张图留下来给人工框选，
-            # 前端显示失败卡 + 人工切题入口，框选切好后走 crop-new 出卡片。
-            if slice_failed:
-                warning = f"有 {slice_failed} 道没切出来，可在下图人工框选切题"
-            else:
-                warning = (top_warnings or ["没有框出题目，可人工框选切题"])[0]
-            return {"questions": [], "recognition_status": "failed",
-                    "recognition_warnings": top_warnings or [warning],
-                    "message": warning, "original_image": "",
-                    "sliced_count": 0, "sliced_failed": slice_failed,
-                    "duplicates": 0, "manual_crop_sources": [rel]}
-    if not entries:
-        for f in page_files:
-            if f"{profile}/{f.name}" not in manual_sources:
-                f.unlink(missing_ok=True)
-        warning = (top_warnings or ["没有识别出题目，请手动填写"])[0]
-        if slice_failed:
-            warning = f"有 {slice_failed} 道没切出来，" + warning
-        return {"questions": [], "recognition_status": "failed",
-                "recognition_warnings": top_warnings or [warning],
-                "message": warning, "original_image": "",
-                "sliced_count": 0, "sliced_failed": slice_failed,
-                "duplicates": 0, "manual_crop_sources": manual_sources}
-    keep = set(manual_sources)
-    with conn() as c:
-        ds, stats = _save_draft_rows(c, profile, subject, allowed, entries, status,
-                                     top_warnings, orientation_status=orient_status,
-                                     keep_sources=keep)
-    # 裁剪环节失败的源图（_save_draft_rows 里裁不出来）也留给人工框选。
-    for rel in stats.get("failed_sources") or []:
-        if rel not in manual_sources:
-            manual_sources.append(rel)
-    total_failed = slice_failed + stats["failed"]
-    if not ds:
-        # 一张都没新建：要么全是重复切片（同一张图重复上传），要么裁剪
-        # 全失败。不建卡、也不 500，给前端一句明白话。
-        if stats["duplicates"]:
-            warning = f"这张图已经切过卡片了（{stats['duplicates']} 道重复，不重复建卡）"
-        elif total_failed:
-            warning = f"有 {total_failed} 道没切出来，可在下图人工框选切题"
-        else:
-            warning = (top_warnings or ["没有切出题目，请手动填写"])[0]
-        return {"questions": [], "recognition_status": "failed",
-                "recognition_warnings": top_warnings or [warning],
-                "message": warning, "original_image": "",
-                "sliced_count": 0, "sliced_failed": total_failed,
-                "duplicates": stats["duplicates"],
-                "manual_crop_sources": manual_sources}
+            return {"questions": [dup], **dup,
+                    "sliced_count": 0, "sliced_failed": 0,
+                    "duplicates": 1, "manual_crop_sources": [],
+                    "recognition_status": dup["recognition_status"],
+                    "recognition_warnings": [],
+                    "message": "这张图已经传过了，不重复建卡"}
+        with conn() as c:
+            q = _insert_single_draft(c, profile, subject, rel, orient_status)
+        d, w = await _recognize_single_upload(str(sub / name), q["id"], prof, cfg)
+        drafts.append(d)
+        if w:
+            failed_count += 1
+            warnings.append(w)
     # 顶层保留第一道题的字段（旧调用方直接读 id/recognition_status 不变），
-    # 再加 questions 数组给前端一次渲染多张草稿卡；另加切题统计给前端提示。
-    # 第一步只切题、不建分析任务（第二步单题识别完再建）。
-    out = {"questions": ds, **ds[0],
-           "sliced_count": stats["sliced"], "sliced_failed": total_failed,
-           "duplicates": stats["duplicates"],
-           "manual_crop_sources": manual_sources}
-    if total_failed:
-        out["message"] = f"有 {total_failed} 道没切出来，可在下图人工框选切题"
-    return out
+    # 再加 questions 数组；sliced_count 现在是建卡数（不再是切题数），
+    # manual_crop_sources 恒为空（不再走切题/人工框选，前端也不再渲染）。
+    return {"questions": drafts, **(drafts[0] if drafts else {}),
+            "sliced_count": len(drafts), "sliced_failed": failed_count,
+            "duplicates": 0, "manual_crop_sources": [],
+            "recognition_status": drafts[0]["recognition_status"] if drafts else "failed",
+            "recognition_warnings": warnings,
+            "message": warnings[0] if warnings else ""}
 
 
 
@@ -2402,6 +2477,10 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
         q["source_image"] = q["original_image"]
         q["original_image"] = ""
     src_rel = q["source_image"] or q["original_image"]
+    if not src_rel and (q["question_text"] or "").strip() \
+            and not (q["correct_answer"] or "").strip():
+        # Word 文本卡没图：失败卡上的“重试识别”也走纯文本识别，不 400。
+        return await _text_recognize_card(qid, q, prof)
     if not src_rel:
         raise HTTPException(400, "这道题没有原图，请重新上传")
     path = UPLOAD_DIR / src_rel
@@ -2522,16 +2601,58 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
         return d
 
 
+async def _text_recognize_card(qid, q, prof):
+    """纯文本草稿的识别（Word 按题号切出的文本卡，没图、original_image=''）：
+    不传图，只调文本分析补错因/知识点/步骤（复用 Worker 的 _apply_analysis_result，
+    只补空字段）；正确答案文本模型不算，留空等家长手填（卡上有提示）。
+    返回 (row_dict, warnings)：失败也返回 200 口径，只标 failed、不覆盖原题，
+    卡上可再点一次。"""
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        cands = [name for _, name in _kp_candidates(c, q["subject"] or "", prof["grade"])]
+    try:
+        res = await llm_mod.analyze_question(
+            q["question_text"] or "", q["student_answer"] or "",
+            subject=q["subject"] or "", grade=prof["grade"], config=cfg,
+            candidate_kps=cands, correct_answer=(q["correct_answer"] or ""))
+    except Exception as e:
+        msg = str(e)
+        if "限流 429" in msg:
+            warnings = [f"GLM 限流了（429），等一两分钟再点“识别错题”，不要连点（{msg}）"]
+        else:
+            warnings = [f"文本识别失败：{msg}，请手动填写"]
+        with conn() as c:
+            c.execute(
+                """UPDATE questions SET recognition_status='failed', needs_review=1,
+                     ai_raw_json=?, updated_at=datetime('now','localtime') WHERE id=?""",
+                (warnings[0], qid))
+            d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        d["recognition_warnings"] = warnings
+        return d
+    with conn() as c:
+        _apply_analysis_result(c, qid, res)
+        _sync_question_kps(c, qid)
+        # 正确答案空着：needs_review=1，卡上提示家长手填（answerHintHtml）。
+        c.execute(
+            """UPDATE questions SET recognition_status='draft', needs_review=?,
+                 updated_at=datetime('now','localtime') WHERE id=?""",
+            (1 if not (q["correct_answer"] or "").strip() else 0, qid))
+        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    d["recognition_warnings"] = []
+    return d
+
+
 @app.post("/api/questions/{qid}/recognize")
 async def recognize_card(qid: int, profile: int = Query(...), _user=Depends(current_user)):
     """第二步单题识别（2026-12-03 Tristan 定）：卡片上“识别错题”，拿这张卡的
-    单题切片图（original_image）再让视觉模型处理一次，只认这一道题。
-    能点：已切出切片的草稿卡（original_sliced=1、有切片图、没待人工切题，
-    还没确认）；已确认/已掌握的题、没切片的题（手动录入/待切题）点不了，
-    直接 400。做完写回：题干（只认印的字，选项也转文字）、孩子答案、
-    正确答案、判对错、错因（固定 7 类 + 待判断，不猜）、知识点（只从标准库
-    候选里选，1 主最多 2 辅，匹配不上标准库的名字直接丢掉、不编新词）、
-    单题切片图路径不动（原图底线：只改文本，不动原图文件）。
+    单题原图（original_image，一张图就是一道题）再让视觉模型处理一次，只认这一道题。
+    Word 文本卡没图：走纯文本识别（_text_recognize_card），不传图，只补错因/
+    知识点/步骤，正确答案留空等家长手填，不再必 400。
+    能点：有单题原图的草稿卡（original_sliced=1、没待人工切题，还没确认）；
+    已确认/已掌握的题、没原图的题点不了，直接 400。做完写回：题干（只认印的字，
+    选项也转文字）、孩子答案、正确答案、判对错、错因（固定 7 类 + 待判断，
+    不猜）、知识点（只从标准库候选里选，1 主最多 2 辅，匹配不上标准库的名字
+    直接丢掉、不编新词）、单题原图路径不动（原图底线：只改文本，不动原图文件）。
     识别失败（超时/限流/没返回可用内容）也返回 200 + recognition_status=
     'failed' + 原因（和上传/重识同一口径），不拿空字段覆盖原题，卡上可再点
     一次重试。识别本身不建分析任务：确认时才建（补步骤，见 confirm）。"""
@@ -2540,11 +2661,14 @@ async def recognize_card(qid: int, profile: int = Query(...), _user=Depends(curr
         prof = get_profile(c, profile)
     if q["recognition_status"] in ("confirmed", "mastered"):
         raise HTTPException(400, "已确认/已掌握的题不用再识别")
+    if not q["original_image"] and (q["question_text"] or "").strip() \
+            and not (q["correct_answer"] or "").strip():
+        return await _text_recognize_card(qid, q, prof)
     if q["needs_manual_crop"] or not q["original_image"] or not q["original_sliced"]:
-        raise HTTPException(400, "这张卡片还没有单题切片，先切题（或人工框选切题）再识别")
+        raise HTTPException(400, "这张卡片还没有单题原图，先重新上传再识别")
     path = UPLOAD_DIR / q["original_image"]
     if not path.exists():
-        raise HTTPException(400, "单题切片图找不到了，请重新上传")
+        raise HTTPException(400, "单题原图找不到了，请重新上传")
     orig_rel = q["original_image"]
     cfg = settings.get_llm_config()
     with conn() as c:
@@ -2570,56 +2694,9 @@ async def recognize_card(qid: int, profile: int = Query(...), _user=Depends(curr
             d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
         d["recognition_warnings"] = warnings
         return d
-    sa = str(res.get("student_answer") or "")
-    ca = str(res.get("correct_answer") or "")
-    qtext = _scrub_handwriting_leak(str(res.get("question_text") or ""), sa)
-    opts = [_scrub_handwriting_leak(str(o), sa)
-            for o in (res.get("options") or []) if str(o).strip()]
-    opts = [o for o in opts if o.strip()][:8]
-    # 判对错以答案为准重算：有正确答案时孩子答案一致=答对、不一致=答错；
-    # 没写答案=没做，不算做错；正确答案空着才沿用模型初判。
-    if sa.strip() and ca.strip():
-        is_wrong = 1 if sa.strip() != ca.strip() else 0
-    elif not sa.strip():
-        is_wrong = 0
-    else:
-        is_wrong = 1 if res.get("is_wrong", True) else 0
-    et = str(res.get("error_type") or "待判断")
-    if et not in ERROR_TYPES:
-        et = "待判断"
-    err_reason = str(res.get("error_reason") or "").strip()
-    # 知识点：只留能匹配上标准库的名字（按年级校验），第 1 个是主知识点，
-    # 最多再带 2 个辅助；匹配不上的名字直接丢掉，不建新词、不留自由文字。
-    kp_names = []
     with conn() as c:
-        for name in (res.get("knowledge_points") or []):
-            kid = _match_kp_id(c, q["subject"] or "", name, grade=prof["grade"])
-            if kid:
-                kname = c.execute(
-                    "SELECT name FROM knowledge_points WHERE id=?", (kid,)).fetchone()["name"]
-                if kname not in kp_names:
-                    kp_names.append(kname)
-            if len(kp_names) >= 3:
-                break
-    ans_status = res.get("answer_status") \
-        if res.get("answer_status") in ("confident", "uncertain", "not_applicable") \
-        else "uncertain"
-    needs_review = 0 if (qtext.strip() and ca.strip()) else 1
-    with conn() as c:
-        c.execute(
-            """UPDATE questions SET question_text=?, student_answer=?, correct_answer=?,
-                 options=?, error_reason=?, error_type=?, knowledge_points=?,
-                 ai_error_type=?, ai_knowledge_points=?, is_wrong=?,
-                 recognition_status='draft', needs_review=?, ai_raw_json=?,
-                 answer_status=?, updated_at=datetime('now','localtime') WHERE id=?""",
-            (qtext, sa, ca, json.dumps(opts, ensure_ascii=False),
-             err_reason, et, json.dumps(kp_names, ensure_ascii=False),
-             et, json.dumps(kp_names, ensure_ascii=False), is_wrong,
-             needs_review, ai_raw, ans_status, qid))
-        _sync_question_kps(c, qid)
-        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        d = _apply_recognize_result(c, q, res, ai_raw, prof)
     assert d["original_image"] == orig_rel  # 原图路径不动
-    d["recognition_warnings"] = []
     return d
 
 
@@ -2763,13 +2840,15 @@ class ConfirmBody(BaseModel):
 @app.post("/api/questions/{qid}/confirm")
 async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...)):
     """收录确认：识别确认（内容改好）+ 收录确认（勾选进题库）两步在前端分开，
-    这里是收录确认：题目+正确答案必填（第一阶段已给初步答案，家长核对后
-    确认，记 confirmed_answer、答案状态变 confident，第二阶段优先用它判题）；
+    这里是收录确认：题目必填；正确答案空着也能确认进库进复习（Word 文本卡/
+    文本识别算不出答案时，家长先确认、之后在错题列表里补，确认响应里带
+    confirm_hint 提示手填，不要静默 400）；答案空着时答案状态记 uncertain，
+    不谎称 confident，等家长补上答案后再变 confident。
     分析任务上传时已建，这里只补建（去重）。确认时空提交的错因/知识点/
     步骤不覆盖 Worker 已补好的值。
     判重只提示、不自动删、不自动合并；知识点按标准库匹配建关联。"""
-    if not body.question_text.strip() or not body.correct_answer.strip():
-        raise HTTPException(400, "题目、正确答案必须确认后才能进复习计划")
+    if not body.question_text.strip():
+        raise HTTPException(400, "题目必须确认后才能进复习计划")
     et = _check_error_type(body.error_type) if body.error_type is not None else ""
     et2 = _check_error_type_secondary(body.error_type_secondary, et) if body.error_type_secondary is not None else ""
     with conn() as c:
@@ -2780,7 +2859,7 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
         if q["recognition_status"] == "mastered":
             raise HTTPException(400, "已掌握的题不用再确认")
         if q["needs_manual_crop"]:
-            raise HTTPException(400, "先人工切题：这道题还没切出单题原图，过不了审")
+            raise HTTPException(400, "这道题还没有单题原图，请重新上传")
         had_success = c.execute(
             "SELECT 1 FROM ai_tasks WHERE question_id=? AND task_type='analysis' AND status='success'",
             (qid,)).fetchone()
@@ -2803,7 +2882,7 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
                  kp_manual=CASE WHEN ? THEN 1 ELSE kp_manual END,
                  recognition_status='confirmed', interval_stage=0,
                  next_review_date=?, needs_review=0,
-                 parent_reviewed=1, confirmed_answer=?, answer_status='confident',
+                 parent_reviewed=1, confirmed_answer=?, answer_status=?,
                  analysis_status=?,
                  updated_at=datetime('now','localtime') WHERE id=?""",
             (body.question_text, body.student_answer, body.correct_answer,
@@ -2816,6 +2895,7 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
              1 if body.knowledge_points else 0,
              (date.today() + timedelta(days=1)).isoformat(),
              body.correct_answer,
+             "confident" if body.correct_answer.strip() else "uncertain",
              "success" if had_success else "pending", qid))
         # 家长确认即正式收录（2026-12-03 Tristan 定：只认家长这一道确认，
         # Muse 审核不再是关卡）：确认时可改选项、判题；_maybe_admit 只看家长确认
@@ -2844,6 +2924,8 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
     out["duplicate_of"] = dup["id"] if dup else None
     out["duplicate_warning"] = (f"发现相似错题（第 {dup['id']} 题，题干相同或前 30 字相同），"
                                 f"已关联到已有错题；不想收录可以取消。" if dup else "")
+    if not (body.correct_answer or "").strip():
+        out["confirm_hint"] = "正确答案还没填：已先进复习，记得在错题列表里编辑补上。"
     out["analysis_task"] = task
     if task:
         asyncio.create_task(_ai_worker_kick())
@@ -2904,11 +2986,12 @@ def list_questions(profile: int = Query(...), subject: str | None = None,
                    knowledge_point: str | None = None, error_type: str | None = None,
                    kp_match_status: str | None = None):
     """错题库：按学科/阶段/分析状态/筛选状态/知识点/错因类型/匹配状态筛选；已删除的不出现。
-    分类是收录/查看时的分类：题一录进来就带学科，知识点等分析补齐后也参与筛选。"""
+    分类是收录/查看时的分类：题一录进来就带学科，知识点等分析补齐后也参与筛选。
+    空文本切片卡也返回（切题只切图、还没识别文字的卡，题干答案都空；刷新/切页后
+    要找得回来，只在上传响应里渲染不够）；真空题清理走一键清理空题接口。"""
     with conn() as c:
         get_profile(c, profile)
-        sql = ("SELECT * FROM questions WHERE profile_id=? AND deleted_at IS NULL "
-               "AND (TRIM(question_text)<>'' OR TRIM(student_answer)<>'')"); args = [profile]
+        sql = ("SELECT * FROM questions WHERE profile_id=? AND deleted_at IS NULL "); args = [profile]
         if subject:
             sql += " AND subject=?"; args.append(subject)
         if status:
@@ -3188,14 +3271,12 @@ def review_queue(profile: int | None = None, subject: str | None = None,
     低置信度在上传时已置 needs_review=1，不再单列 confidence 条件，
     否则家长手动确认过的题永远出不了队列。
     不传 profile 时返回两娃的（家长总览），每条带所属档案。
-    subject 传了只返回该科；空题（题干为空的失败草稿）不在队列里显示，
-    走设置页“一键清理空题”删掉。"""
+    subject 传了只返回该科；空文本切片卡也进队列（只切了图、还没识别文字，
+    等第二步识别或人工补题干，刷新后找得回来）；真空题清理走一键清理空题。"""
     with conn() as c:
         # OR 组必须加括号，否则 AND profile_id 只绑在最后一项上（两娃隔离失效）
-        # 题干空但答案在的草稿也进待审校（等人工补题干）；题干答案双空的真空题不进。
-        sql = """SELECT * FROM questions WHERE (TRIM(question_text)<>''
-                 OR TRIM(student_answer)<>'')
-                 AND (needs_review=1 OR recognition_status='failed'
+        sql = """SELECT * FROM questions WHERE
+                 (needs_review=1 OR recognition_status='failed'
                   OR (error_reason<>'' AND recognition_status='draft')
                   OR collection_status='pending_collected')
                  AND deleted_at IS NULL"""
@@ -3239,7 +3320,7 @@ def admin_review(qid: int, body: AdminReviewBody, _user=Depends(current_user)):
     with conn() as c:
         q = get_question(c, qid, body.profile)
         if body.action == "approve" and q["needs_manual_crop"]:
-            raise HTTPException(400, "先人工切题：这道题还没切出单题原图，过不了审")
+            raise HTTPException(400, "这道题还没有单题原图，请重新上传")
         sets, args = [], []
         for f in ("question_text", "student_answer", "correct_answer",
                   "observed_error", "error_reason"):
@@ -3312,7 +3393,7 @@ def muse_review(qid: int, body: MuseReviewBody, _user=Depends(current_user)):
     with conn() as c:
         q = get_question(c, qid, body.profile)
         if body.action in ("approve", "fix") and q["needs_manual_crop"]:
-            raise HTTPException(400, "先人工切题：这道题还没切出单题原图，过不了审")
+            raise HTTPException(400, "这道题还没有单题原图，请重新上传")
         if body.error_type is not None:
             _check_error_type(body.error_type)
         if body.error_type_secondary is not None:
@@ -3515,10 +3596,16 @@ def review_finish(body: ReviewFinishBody):
 
 @app.get("/api/review/next")
 def review_next(profile: int = Query(...), session_id: int | None = None,
-                subject: str | None = None):
+                subject: str | None = None, order: str | None = None):
     """取下一题：每次调用重新算优先级，不开场固定列表；先校验场次 deadline
     （超时返回 status=expired，不给题）；默认跨学科混排（P0＞P1＞P2＞P3），
-    subject 传了只练这一科（可选项）。返回题时只给题干，不给答案/错因/步骤。"""
+    subject 传了只练这一科（可选项）。返回题时只给题干，不给答案/错因/步骤。
+    order 只改场次内出题顺序、不改取题池：priority=默认优先级序，
+    created=按录入顺序，random=按场次 id 定种子洗牌（同一场次刷新不乱序）。"""
+    if order is None:
+        order = "priority"
+    if order not in ("priority", "created", "random"):
+        raise HTTPException(400, "order 只能是 priority/created/random")
     with conn() as c:
         get_profile(c, profile)
         if session_id is not None:
@@ -3542,6 +3629,10 @@ def review_next(profile: int = Query(...), session_id: int | None = None,
         cands = _review_candidates(c, profile, _today_s())
         if subject:
             cands = [q for q in cands if q["subject"] == subject]
+        if order == "created":
+            cands.sort(key=lambda q: (q.get("created_at") or "", q["id"]))
+        elif order == "random":
+            random.Random(sess["id"]).shuffle(cands)
         done = c.execute("""SELECT question_id, result, COUNT(*) n FROM reviews
                             WHERE session_id=? GROUP BY question_id, result""", (sess["id"],)).fetchall()
         wrong_n, correct_ids = {}, set()

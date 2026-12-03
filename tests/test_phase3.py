@@ -158,15 +158,14 @@ def test_review_queue_lists_failed_and_clears_after_confirm(monkeypatch):
                 "recognition_warnings": [], "ai_raw_json": "{}",
                 "vision_model_used": "deepseek-flash"}
 
-    async def fake_slice(*a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+    async def fake_fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fake_fail)
     r = client.post("/api/questions/upload", data={"profile": 2, "subject": "数学"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     q = r.json()["questions"][0]
-    # 第一步卡片文本是空的，进不了待审校队列；先 re_recognize 填文本
+    # 上传识别失败留空文本卡；先 re_recognize 填文本
     # （低置信度 → needs_review=1），再走队列/确认（家长确认即收录）
     monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_low)
     r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=2")

@@ -1,15 +1,15 @@
 """第二步单题识别验收（2026-12-03 Tristan 定）：
-- 卡片上“识别错题”：拿单题切片图再识别一次，填题干（只认印的字，选项也转
+- 卡片上“识别错题”：拿单题原图再识别一次，填题干（只认印的字，选项也转
   文字）、孩子答案、正确答案、判对错、错因（固定 7 类 + 待判断，不猜）、
   知识点（只从标准库候选里选，1 主最多 2 辅，匹配不上的名字丢掉）；
-  单题切片图路径不动，只改文本；
-- 能点：已切出切片、还没确认的草稿卡；已确认的题、没切片的题点不了（400）；
+  单题原图路径不动，只改文本；
+- 能点：有单题原图、还没确认的草稿卡；已确认的题、没原图的题点不了（400）；
 - 识别失败不覆盖原题、只标 failed，卡上可再点一次；
 - 家长在卡片上确认（没问题就确认，有问题直接改），确认后直接正式收录
   （collection_status=collected），不经过 Muse 审核、不留“待 Muse 审核”状态；
   分析补完步骤后进今日复习。
 _llm 层全部 mock，不联网、不用真 Key。
-验收样本：tests/fixtures/yuwen-unit1-local.jpg（4 道题）和
+验收样本：tests/fixtures/yuwen-unit1-local.jpg 和
 tests/fixtures/yuwen-unit1-test.jpg（昨天那张）。
 """
 import asyncio
@@ -57,18 +57,13 @@ def _img_bytes():
     return b.getvalue()
 
 
-def _slice_fake(n=2):
-    regions = [{"bbox": [0, i * 1000 // n, 1000, 1000 // n], "bbox_status": "ok"}
-               for i in range(n)]
+def _upload(monkeypatch, data, subject="语文", profile=1):
+    """上传时识别先失败，留 1 张空文本卡（单题原图在），再由本文件各测试
+    单独调 /recognize 填文本。"""
+    async def fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
-    async def fake(*a, **k):
-        return {"regions": regions, "recognition_warnings": [],
-                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
-    return fake
-
-
-def _upload(monkeypatch, data, subject="语文", profile=1, n=2):
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fake(n))
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fail)
     r = client.post("/api/questions/upload", data={"profile": profile, "subject": subject},
                     files={"file": ("t.jpg", data, "image/jpeg")})
     assert r.status_code == 200, r.text
@@ -183,17 +178,17 @@ def test_vision_recognize_card_uses_recognize_key(monkeypatch, tmp_path):
 
 
 # ---------- 卡片识别：写库 ----------
-def test_upload_slice_then_recognize_card_fills_fields(monkeypatch):
-    """新发 4 道题试卷：切出 4 张卡 → 点其中一张“识别错题” → 题干/选项/
+def test_upload_then_recognize_card_fills_fields(monkeypatch):
+    """新发一张单题图：上传先留 1 张空文本卡 → 点“识别错题” → 题干/选项/
     孩子答案/正确答案/判对错/错因/知识点全写库；匹配不上标准库的知识点名
-    丢掉；单题切片图路径和文件字节都不动；调的是这张卡的切片图。"""
+    丢掉；单题原图路径和文件字节都不动；调的是这张卡的单题原图。"""
     assert LOCAL_FIXTURE.exists()
     _clean(1)
     captured = {}
-    d = _upload(monkeypatch, LOCAL_FIXTURE.read_bytes(), n=4)
-    assert len(d["questions"]) == 4
+    d = _upload(monkeypatch, LOCAL_FIXTURE.read_bytes())
+    assert len(d["questions"]) == 1
     q = d["questions"][0]
-    assert q["question_text"] == "" and q["original_image"].endswith("-crop.jpg")
+    assert q["question_text"] == "" and q["original_image"].endswith(".jpg")
     before = (appmod.UPLOAD_DIR / q["original_image"]).read_bytes()
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake(captured))
     r = client.post(f"/api/questions/{q['id']}/recognize?profile=1")
@@ -225,7 +220,7 @@ def test_recognize_on_old_fixture_and_empty_answer_not_wrong(monkeypatch):
     is_wrong=true 也要按答案重算）。"""
     assert OLD_FIXTURE.exists()
     _clean(1)
-    d = _upload(monkeypatch, OLD_FIXTURE.read_bytes(), n=2)
+    d = _upload(monkeypatch, OLD_FIXTURE.read_bytes())
     q = d["questions"][0]
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card",
                         _recognize_fake(student_answer="", correct_answer="5",
@@ -241,9 +236,9 @@ def test_recognize_on_old_fixture_and_empty_answer_not_wrong(monkeypatch):
 
 
 # ---------- 能点 / 不能点 ----------
-def test_recognize_requires_slice_card(monkeypatch):
-    """没切片的题点不了：手动录入的草稿（没图）400；已确认的题 400；
-    待人工切题的卡 400。"""
+def test_recognize_requires_single_image_card(monkeypatch):
+    """没单题原图的题点不了：手动录入的草稿（没图）400；已确认的题 400；
+    待人工切题的老行（needs_manual_crop=1）400。"""
     _clean(1)
     r = client.post("/api/questions/manual",
                     json={"profile": 1, "subject": "数学", "question_text": "2+3=?",
@@ -258,12 +253,26 @@ def test_recognize_requires_slice_card(monkeypatch):
     assert r.status_code == 200, r.text
     r = client.post(f"/api/questions/{qid}/recognize?profile=1")
     assert r.status_code == 400
+    # 待人工切题的老行也不能点（题干空着，不走文本识别分支，直达切题守卫）
+    sub = appmod.UPLOAD_DIR / "1"
+    sub.mkdir(exist_ok=True)
+    (sub / "src.jpg").write_bytes(_img_bytes())
+    with appmod.conn() as c:
+        cur = c.execute(
+            """INSERT INTO questions (profile_id, subject, question_text,
+                 original_image, original_sliced, needs_manual_crop, source_image,
+                 recognition_status, collection_status)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
+            (1, "数学", "", "", 0, 1, "1/src.jpg", "draft", "pending_collected"))
+        old_id = cur.lastrowid
+    r = client.post(f"/api/questions/{old_id}/recognize?profile=1")
+    assert r.status_code == 400
 
 
 def test_recognize_failure_keeps_text_and_marks_failed(monkeypatch):
     """识别失败（限流）：不覆盖原题、只标 failed + 原因，卡上可再点一次。"""
     _clean(1)
-    d = _upload(monkeypatch, _img_bytes(), n=2)
+    d = _upload(monkeypatch, _img_bytes())
     q = d["questions"][0]
 
     async def _fail(*a, **k):
@@ -285,7 +294,7 @@ def test_recognize_then_parent_confirm_admits_without_muse(monkeypatch):
     不调 Muse 接口、不留“待 Muse 审核”；分析补完步骤后进今日复习。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
-    d = _upload(monkeypatch, LOCAL_FIXTURE.read_bytes(), subject="语文", n=4)
+    d = _upload(monkeypatch, LOCAL_FIXTURE.read_bytes(), subject="语文")
     q = d["questions"][0]
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
     r = client.post(f"/api/questions/{q['id']}/recognize?profile=1")

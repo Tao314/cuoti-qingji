@@ -57,18 +57,14 @@ def _img_exif_bytes(w=100, h=50, orientation=6):
     return b.getvalue()
 
 
-def _slice(region=None):
-    async def fake(path, *a, **k):
-        regions = [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}] \
-            if region is None else region
-        return {"regions": regions, "recognition_warnings": [],
-                "ai_raw_json": "{}", "vision_model_used": "x"}
-    return fake
-
-
-def _upload(data, monkeypatch, vision):
+def _upload(data, monkeypatch, vision=None):
+    """上传直接识别：识别先失败，留 1 张空文本卡（单题原图在）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", vision)
+
+    async def _fail(*a, **k):
+        raise Exception("单题识别失败：模型没返回可用内容")
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", data, "image/jpeg")})
     assert r.status_code == 200, r.text
@@ -114,22 +110,18 @@ def test_rotate_image_file_left_right(tmp_path):
 
 # ---------- 上传：EXIF / 不转图 / 待确认 ----------
 def test_upload_with_exif_is_ok(monkeypatch):
-    q = _upload(_img_exif_bytes(100, 50, 6), monkeypatch, _slice())
+    q = _upload(_img_exif_bytes(100, 50, 6), monkeypatch)
     assert q["orientation_status"] == "ok"
-    assert q["original_image"].endswith("-crop.jpg")
-    # EXIF 6：100x50 横拍图转正成 50x100 再裁，切片也是 50x100
+    assert q["original_image"].endswith(".jpg")
+    # EXIF 6：100x50 横拍图转正成 50x100，单题原图也是 50x100
     assert Image.open(appmod.UPLOAD_DIR / q["original_image"]).size == (50, 100)
-    assert q["question_text"] == ""  # 第一步只切题、不识别文字
+    assert q["question_text"] == ""  # 识别失败留卡、文本全空
 
 
 def test_upload_ignores_model_direction(monkeypatch):
-    # 没 EXIF 的 200x100 图：即使切题结果里带了 image_rotation 也不转，
-    # 切片保持 200x100、左半红还是左半红；方向标 unknown，等人工旋转。
-    async def _slice_with_rotation(path, *a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "x", "image_rotation": 90}
-    q = _upload(_half_img_bytes(200, 100), monkeypatch, _slice_with_rotation)
+    # 没 EXIF 的 200x100 图：不转图，原图保持 200x100、左半红还是左半红；
+    # 方向标 unknown，等人工旋转。
+    q = _upload(_half_img_bytes(200, 100), monkeypatch)
     assert q["orientation_status"] == "unknown"
     im = Image.open(appmod.UPLOAD_DIR / q["original_image"])
     assert im.size == (200, 100)
@@ -139,14 +131,14 @@ def test_upload_ignores_model_direction(monkeypatch):
 
 def test_upload_no_exif_no_rotation_is_unknown(monkeypatch):
     # 没 EXIF：摆不正，标“方向待确认”，不猜。
-    q = _upload(_half_img_bytes(200, 100), monkeypatch, _slice())
+    q = _upload(_half_img_bytes(200, 100), monkeypatch)
     assert q["orientation_status"] == "unknown"
     assert Image.open(appmod.UPLOAD_DIR / q["original_image"]).size == (200, 100)
 
 
 # ---------- 审核页手动旋转 ----------
 def test_rotate_endpoint_turns_slice_and_keeps_text(monkeypatch):
-    q = _upload(_half_img_bytes(200, 100), monkeypatch, _slice())
+    q = _upload(_half_img_bytes(200, 100), monkeypatch)
     assert q["orientation_status"] == "unknown"
     path = appmod.UPLOAD_DIR / q["original_image"]
     r = client.post(f"/api/questions/{q['id']}/rotate",

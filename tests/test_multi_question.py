@@ -1,9 +1,11 @@
-"""一张试卷认多道题 + 空题不建库 + 一键清理 + 待审校计数/筛选。
+"""一张图一道题 + 空题不建库 + 一键清理 + 待审校计数/筛选。
 
 DeepSeek 真机现场（2026-12-02 22:15-22:19，灿灿语文）：一页试卷只认出 1 道，
 其余 9 条全是“(无题干)”空草稿；待审校页头计数与卡片数对不上、切档案/科目
-筛选不起作用。本文件覆盖：多题建库、空题过滤、失败不建库、重识不清空、
-清理空题、review-queue 科目/档案筛选、weekly 新增不算空题、前端静态检查。
+筛选不起作用。2026-12-03 去切题后：一张图就是一道题，上传直接识别；
+识别失败留 failed 卡（不建空题行之外的东西），空题仍可一键清理。
+本文件覆盖：单题建库、识别失败留卡、重识不清空、清理空题、review-queue
+科目/档案筛选、weekly 新增不算空题、前端静态检查。
 """
 import asyncio
 import io
@@ -50,24 +52,25 @@ def _fields(items):
             "ai_raw_json": '{"questions": []}', "vision_model_used": "deepseek-flash"}
 
 
-def _slice_fake(n, failed=0):
-    """mock 切题：回 n 个区域，其中 failed 个没框出来（bbox=None）。"""
+def _recognize_fake(item=None):
+    """单题识别 mock：一张图认出一道题（规范化后的单题字段）。"""
+    out = {"question_text": "第 1 题：选出读音正确的一项",
+           "student_answer": "D", "correct_answer": "B", "is_wrong": True,
+           "options": [], "error_type": "待判断", "error_reason": "",
+           "knowledge_points": [], "answer_status": "confident",
+           "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+    if item:
+        out.update(item)
+
     async def fake(*a, **k):
-        regions = []
-        for i in range(n):
-            if i < failed:
-                regions.append({"bbox": None, "bbox_status": "failed"})
-            else:
-                regions.append({"bbox": [0, i * 80, 1000, 80], "bbox_status": "ok"})
-        return {"regions": regions, "recognition_warnings": [],
-                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+        return dict(out)
     return fake
 
 
 def _upload_with_fake(monkeypatch, fake):
-    # 两步录入第一步只切题：上传 mock 切题接口，卡片只有切片图、文本全空；
+    # 一张图一道题：上传直接调单题识别建 1 张卡；fake  raising 时留 failed 卡。
     # _item/_fields 仍留给 re_recognize（第二步识别）用。
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fake)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     assert r.status_code == 200, r.text
@@ -122,89 +125,97 @@ def test_vision_extract_returns_questions_array(monkeypatch, tmp_path):
     assert out["vision_model_used"] == "deepseek-flash"
 
 
-def test_upload_one_image_creates_three_questions(monkeypatch):
-    """一张图切出 3 道题：建 3 张卡片，一题一张切片图、文本全空（第二步才识别）。"""
+def test_upload_one_image_creates_one_recognized_question(monkeypatch):
+    """一张图就是一道题：建 1 张卡，上传直接识别填文本、判对错；
+    原图就是整张上传图（original_sliced=1），顶层保留这道题，旧调用方不变。"""
     before = _count()
-    d = _upload_with_fake(monkeypatch, _slice_fake(3))
-    assert len(d["questions"]) == 3
-    assert _count() == before + 3
-    # 还没判对错，is_wrong 默认 true（确认勾选默认勾上，等第二步再定）
-    assert all(x["is_wrong"] is True for x in d["questions"])
-    assert all(x["question_text"] == "" for x in d["questions"])
-    assert len({x["original_image"] for x in d["questions"]}) == 3  # 一题一张切片
-    assert all(x["recognition_status"] == "draft" for x in d["questions"])
-    assert d["id"] == d["questions"][0]["id"]  # 顶层保留第一道，旧调用方不变
+    d = _upload_with_fake(monkeypatch, _recognize_fake())
+    assert len(d["questions"]) == 1
+    assert _count() == before + 1
+    q = d["questions"][0]
+    assert q["is_wrong"] is True
+    assert q["question_text"] == "第 1 题：选出读音正确的一项"
+    assert q["student_answer"] == "D" and q["correct_answer"] == "B"
+    assert q["original_sliced"] == 1
+    assert q["recognition_status"] == "draft"
+    assert d["id"] == q["id"]  # 顶层保留这道题，旧调用方不变
 
 
-def test_upload_empty_items_filtered_no_empty_row(monkeypatch):
-    """区域里夹着没框出来的 1 道：只建切出来的 2 张卡，没切出来的不建空卡。"""
+def test_upload_recognize_failed_keeps_failed_card(monkeypatch):
+    """识别失败：留 1 张 failed 卡（文本空、可重试识别或手动填），
+    不建空题行之外的东西，sliced_failed=1。"""
     before = _count()
-    d = _upload_with_fake(monkeypatch, _slice_fake(3, failed=1))
-    assert len(d["questions"]) == 2
-    assert _count() == before + 2
+
+    async def fake_fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
+
+    d = _upload_with_fake(monkeypatch, fake_fail)
+    assert len(d["questions"]) == 1
+    assert _count() == before + 1
     assert d["sliced_failed"] == 1
+    q = d["questions"][0]
+    assert q["recognition_status"] == "failed"
+    assert q["question_text"] == "" and q["correct_answer"] == ""
+    assert q["original_image"] and (appmod.UPLOAD_DIR / q["original_image"]).exists()
+    assert d["manual_crop_sources"] == []
 
 
-def test_upload_legacy_single_format_still_one_row(monkeypatch):
-    """只切出 1 道：仍建 1 张卡。"""
+def test_upload_single_format_still_one_row(monkeypatch):
+    """只传 1 道：仍建 1 张卡。"""
     before = _count()
-    d = _upload_with_fake(monkeypatch, _slice_fake(1))
+    d = _upload_with_fake(monkeypatch, _recognize_fake())
     assert len(d["questions"]) == 1
     assert _count() == before + 1
 
 
-def test_upload_more_than_ten_capped(monkeypatch):
-    """一张图切出 12 道：只取前 10 道，警告里说明。
-    （mock _vision_with_fallback 走真的 vision_slice_regions，cap 在那层。）"""
-    import json as _json
-    regions = [{"bbox": [0, i * 80, 1000, (i + 1) * 80], "bbox_status": "ok"}
-               for i in range(12)]
-    raw = _json.dumps({"questions": regions}, ensure_ascii=False)
-
-    async def fake_fallback(messages, config, total_timeout, **kw):
-        return raw, "deepseek-flash"
-
-    monkeypatch.setattr(appmod.llm_mod, "_vision_with_fallback", fake_fallback)
+def test_upload_recognize_empty_content_keeps_failed_card(monkeypatch):
+    """识别回双空内容（题干答案都空）：按失败处理，留 1 张 failed 卡，
+    不拿空字段建真空题。"""
     before = _count()
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
-                    files={"file": ("t.jpg", _img(), "image/jpeg")})
-    assert r.status_code == 200, r.text
-    d = r.json()
-    assert len(d["questions"]) == 10
-    assert _count() == before + 10
-    assert "10" in (d["recognition_warnings"] or [""])[0]
+
+    async def fake_empty(*a, **k):
+        raise llm_mod.LLMError("单题识别没有返回可用内容（题干和孩子答案都空）")
+
+    d = _upload_with_fake(monkeypatch, fake_empty)
+    assert len(d["questions"]) == 1
+    assert _count() == before + 1
+    assert d["questions"][0]["recognition_status"] == "failed"
+    assert d["questions"][0]["question_text"] == ""
 
 
-def test_upload_failure_creates_no_row(monkeypatch):
-    """切题失败/超时：不建空题，只回 questions=[] + 失败原因，库里不多一行。"""
+def test_upload_failure_keeps_failed_card_not_empty_row(monkeypatch):
+    """识别超时：留 1 张 failed 卡 + 超时原因，库里只多这一行。"""
     async def fake(*a, **k):
         raise llm_mod.LLMError("视觉调用超时（55 秒内未完成），请点重试识别，不要重新拍")
 
     before = _count()
     d = _upload_with_fake(monkeypatch, fake)
-    assert d["questions"] == []
+    assert len(d["questions"]) == 1
     assert d["recognition_status"] == "failed"
     assert d["recognition_warnings"] and "超时" in d["recognition_warnings"][0]
-    assert _count() == before
+    assert _count() == before + 1
 
 
-def test_upload_no_wrong_question_creates_no_row(monkeypatch):
-    """切题返回 regions=[]（图上一道题都没框出来）：同样不建库，
-    整张图留下来给人工框选。"""
+def test_upload_recognize_failed_no_manual_crop_sources(monkeypatch):
+    """识别失败：不再走切题/人工框选，manual_crop_sources 为空。"""
     before = _count()
-    d = _upload_with_fake(monkeypatch, _slice_fake(0))
-    assert d["questions"] == []
-    assert d["manual_crop_sources"]
-    assert _count() == before
+
+    async def fake_fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败")
+
+    d = _upload_with_fake(monkeypatch, fake_fail)
+    assert len(d["questions"]) == 1
+    assert d["manual_crop_sources"] == []
+    assert _count() == before + 1
 
 
 def test_re_recognize_empty_keeps_original_text(monkeypatch):
     """重识一道有效题都没认出来：不动原题文本，只标 failed。
-    （先切 1 张卡、再重识填文本，第二步识别走 re-recognize。）"""
+    （先上传直接识别填文本，再重识走 re-recognize。）"""
     async def fake_ok(*a, **k):
         return _fields([_item(1)])
 
-    d = _upload_with_fake(monkeypatch, _slice_fake(1))
+    d = _upload_with_fake(monkeypatch, _recognize_fake())
     qid = d["questions"][0]["id"]
     monkeypatch.setattr(appmod.llm_mod, "vision_extract", fake_ok)
     r = client.post(f"/api/questions/{qid}/re-recognize?profile=1")
@@ -225,7 +236,7 @@ def test_re_recognize_empty_keeps_original_text(monkeypatch):
 def test_cleanup_empty_drafts_deletes_only_empty(monkeypatch):
     """一键清理：删掉空题草稿/失败题，已确认的题不动。"""
     # 一道有内容的已确认题（清理后必须还在）
-    d = _upload_with_fake(monkeypatch, _slice_fake(1))
+    d = _upload_with_fake(monkeypatch, _recognize_fake())
     qid = d["questions"][0]["id"]
     client.post(f"/api/questions/{qid}/confirm?profile=1",
                 json={"question_text": "第 1 题：选出读音正确的一项",
@@ -259,12 +270,11 @@ def test_manual_entry_requires_question_text():
 
 def test_review_queue_subject_filter_and_profile_isolation(monkeypatch):
     """待审校：subject 参数真过滤（数学/语文切了卡片就变），profile 也隔离。"""
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_fake(1))
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     math_q = r.json()["questions"][0]
-    # 切题卡片文本是空的，进不了待审校队列；这里直接补题干 + 标 needs_review
-    # （只测队列的科目/档案筛选，文本来源是第二步识别，不在这测）。
+    # 上传直接识别已填文本；这里直接标 needs_review，只测队列的科目/档案筛选。
     with appmod.conn() as c:
         c.execute("UPDATE questions SET needs_review=1, question_text='数学题' WHERE id=?",
                   (math_q["id"],))
@@ -290,11 +300,15 @@ def test_review_queue_subject_filter_and_profile_isolation(monkeypatch):
     assert math_q["id"] not in {x["id"] for x in other}
 
 
-def test_review_queue_hides_empty_drafts():
-    """空题不进待审校队列：列表里不再出现“(无题干)”的空卡。"""
-    _seed_empty(profile=1, n=1)
+def test_review_queue_shows_empty_failed_cards():
+    """空文本失败卡进待审校队列（2026-12-03 缺口 1：卡还在库里，刷新/切页后
+    要找得回来，不要只在上传响应里出现）；真空题清理仍走一键清理空题。"""
+    ids = _seed_empty(profile=1, n=1)
     q = client.get("/api/admin/review-queue?profile=1").json()
-    assert all((x["question_text"] or "").strip() for x in q)
+    got = [x for x in q if x["id"] in ids]
+    assert got and got[0]["review_reason"] == "识别失败"
+    r = client.post("/api/questions/cleanup-empty-drafts?profile=1")
+    assert set(ids) <= set(r.json()["ids"])
 
 
 def test_weekly_new_count_excludes_empty():
@@ -306,11 +320,12 @@ def test_weekly_new_count_excludes_empty():
     client.post("/api/questions/cleanup-empty-drafts?profile=1")
 
 
-def test_frontend_multi_question_and_reviewq_markup():
+def test_frontend_single_question_upload_and_reviewq_markup():
     html = open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8").read()
-    # 上传进度写清“切出 y 道题”
-    assert "切出 ${items.length} 道题" in html
-    assert "一张图切出多道题" in html
+    # 上传提示：一张图一道题（按钮旁、空列表引导、上传进行中卡片三处统一）
+    assert "每次只传一道题，一张图一道题" in html
+    assert "一张图切出多道题" not in html
+    assert "切出 ${items.length} 道题" not in html
     # 每道草稿卡都有“录入这道题”勾选，序号按道不按张图
     assert "录入这道题（第 ${idx+1} 道）" in html
     # 失败卡可手动录入；normalizeDrafts 对 questions=[] 返回空数组（不建假卡）

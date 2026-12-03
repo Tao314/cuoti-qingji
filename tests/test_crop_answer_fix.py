@@ -1,8 +1,8 @@
 """三批回归测试（2026-12-03 Tristan 定）：
-1. 切图正确性：老行整张图回填待人工切题、前端单题原图只认已切片、
-   重识别老行按待切题处理；
-2. 正确答案：第一阶段一次调用给简洁答案 + 区域 + 状态，第二阶段只补
-   错因/知识点/步骤；分析任务在收录确认时建（第一步不提前建）；
+1. 单题原图：老行整张图回填待人工切题、前端单题原图只认已切片、
+   重识别老行按待切题处理；上传不再切图，一张图就是一道题；
+2. 正确答案：上传直接识别给简洁答案，第二阶段只补
+   错因/知识点/步骤；分析任务在收录确认时建（上传不提前建）；
    分析失败可见、可重试；
 3. 不自动摆正（2026-12-03 Tristan 定）：上传不按模型方向转图、不做
    方向检测，上传前用户自己把图转正，审核页手动旋转兜底。
@@ -155,19 +155,16 @@ def test_vision_prompt_has_new_fields_and_no_direction(monkeypatch, tmp_path):
 # ---------- 不自动摆正：上传不转图，方向检测已删 ----------
 
 
-def test_upload_ignores_model_direction_and_slices(monkeypatch):
-    """上传：切题只框区域、不转图。即使模型回了 image_rotation 也忽略，
-    切片保持原方向（左半红还是左半红）；没 EXIF 的标方向待确认，
-    歪了等审核页手动旋转。卡片只有图、还没识别文字，不建分析任务。"""
+def test_upload_ignores_model_direction_keeps_image(monkeypatch):
+    """上传：不转图。没 EXIF 的图方向标 unknown，歪了等审核页手动旋转。
+    上传直接识别失败时留空文本卡片，不建分析任务。"""
     _clean(1)
 
-    async def _slice(path, *a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "x", "image_rotation": 90}
+    async def _fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice)
-    # 左半红右半蓝 200x100：不转图，切片还是 200x100、左半红
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
+    # 左半红右半蓝 200x100：不转图，原图还是 200x100、左半红
     im = Image.new("RGB", (200, 100), "blue")
     im.paste(Image.new("RGB", (100, 100), "red"), (0, 0))
     b = io.BytesIO()
@@ -175,12 +172,12 @@ def test_upload_ignores_model_direction_and_slices(monkeypatch):
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", b.getvalue(), "image/jpeg")})
     assert r.status_code == 200, r.text
-    assert r.json()["sliced_count"] == 1 and r.json()["sliced_failed"] == 0
+    assert r.json()["sliced_count"] == 1 and r.json()["sliced_failed"] == 1
     q = r.json()["questions"][0]
     assert q["orientation_status"] == "unknown"
     assert q["original_sliced"] == 1 and q["needs_manual_crop"] == 0
     assert q["question_text"] == "" and q["correct_answer"] == ""
-    assert q["bbox_status"] == "ok"
+    assert q["recognition_status"] == "failed"
     assert client.get(f"/api/analysis/tasks?question_id={q['id']}").json() == []
     got = Image.open(appmod.UPLOAD_DIR / q["original_image"])
     assert got.size == (200, 100)
@@ -266,15 +263,15 @@ def test_legacy_analysis_status_no_longer_lies_success():
 
 def test_frontend_single_image_only_when_sliced():
     """前端：单题原图只在 original_sliced=1 且 original_image 非空时显示；
-    裁剪区明确标“待切原图”；旋转只换对应的图，不拿整张图冒充单题图。"""
+    分析失败/重试入口还在；切题/人工框选入口已去掉。"""
     html = (appmod.BASE / "static" / "index.html").read_text(encoding="utf-8")
     assert "if(!q.original_image||!q.original_sliced) return ''" in html
     assert "q.original_image||q.source_image" not in html
-    assert "待切原图（整张上传图，不是单题原图）" in html
     assert "function analysisHtml" in html and "function retryAnalysis" in html
     assert "重试分析" in html and "分析失败" in html
     assert "function answerHintHtml" in html and "初步答案不确定" in html
-    assert "切图区域不确定" in html
+    assert "function cropHtml" not in html
+    assert "待切原图" not in html and "切图区域不确定" not in html
 
 
 def test_re_recognize_legacy_whole_image_as_manual_crop(monkeypatch):
@@ -318,27 +315,25 @@ def test_re_recognize_legacy_whole_image_as_manual_crop(monkeypatch):
     assert got["source_image"] == "1/legacy3.jpg"
 
 
-# ---------- 第一步只切题：上传出空文本卡片、不建任务；确认时建任务 ----------
-def test_slice_upload_has_empty_text_and_no_task_confirm_creates_task(monkeypatch):
-    """上传只切题：卡片只有切片图、文本全空，不建分析任务；家长确认时
+# ---------- 上传直接识别：识别失败留空文本卡片、不建任务；确认时建任务 ----------
+def test_upload_failed_recognize_has_empty_text_and_no_task_confirm_creates_task(monkeypatch):
+    """上传识别失败：卡片只有图、文本全空，不建分析任务；家长确认时
     （题目+答案在确认表单里给）才建任务，Worker 跑完补错因/知识点/步骤，
     确认记 confirmed_answer、答案 confident，不重复建任务。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
 
-    async def _slice(path, *a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "x"}
+    async def _fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
     assert r.json()["sliced_count"] == 1
     q = r.json()["questions"][0]
     assert q["question_text"] == "" and q["correct_answer"] == ""
-    assert q["bbox_status"] == "ok" and q["original_sliced"] == 1
+    assert q["recognition_status"] == "failed" and q["original_sliced"] == 1
     assert client.get(f"/api/analysis/tasks?question_id={q['id']}").json() == []
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=1", json={
         "question_text": "选出读音正确的一项", "student_answer": "D",
@@ -354,30 +349,28 @@ def test_slice_upload_has_empty_text_and_no_task_confirm_creates_task(monkeypatc
     assert got["solution_steps"] == ["2x+6=14", "2x=8", "x=4"]
 
 
-def test_upload_without_bbox_marks_failed_status(monkeypatch):
-    """没给区域：不建卡片、不建空题行；sliced_failed=1，整张图留下来
-    给人工框选（manual_crop_sources），框选切好后走 crop-new 出卡片。"""
+def test_upload_recognize_failed_keeps_failed_card(monkeypatch):
+    """识别失败：留 1 张 failed 卡（文本空），不建空题行之外的东西；
+    crop-new 后端接口还在，可拿这张卡的原图框选出卡片。"""
     _clean(1)
     before = client.get("/api/questions?profile=1").json()
 
-    async def _slice(path, *a, **k):
-        return {"regions": [{"bbox": None, "bbox_status": "failed"}],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "x"}
+    async def _fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
-    assert r.json()["questions"] == []
-    assert r.json()["sliced_count"] == 0 and r.json()["sliced_failed"] == 1
-    assert r.json()["manual_crop_sources"]
-    assert (appmod.UPLOAD_DIR / r.json()["manual_crop_sources"][0]).exists()
-    assert client.get("/api/questions?profile=1").json() == before  # 没建空题行
-    # 人工框选切好后出卡片
+    assert len(r.json()["questions"]) == 1
+    assert r.json()["sliced_count"] == 1 and r.json()["sliced_failed"] == 1
+    assert r.json()["manual_crop_sources"] == []
+    assert r.json()["questions"][0]["recognition_status"] == "failed"
+    assert len(client.get("/api/questions?profile=1").json()) == len(before) + 1  # 只多失败卡
+    # 人工框选切好后出卡片（后端接口留着）
+    src = r.json()["questions"][0]["original_image"]
     r = client.post("/api/questions/crop-new", json={
-        "profile": 1, "subject": "数学",
-        "source_image": r.json()["manual_crop_sources"][0],
+        "profile": 1, "subject": "数学", "source_image": src,
         "bbox": [0, 0, 1000, 1000]})
     assert r.status_code == 200, r.text
     assert r.json()["original_image"].endswith("-crop.jpg")
@@ -392,12 +385,10 @@ def test_analysis_failure_visible_and_retryable(monkeypatch):
     async def _fail(*a, **k):
         raise llm_mod.LLMError("限流 429")
 
-    async def _slice(path, *a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "x"}
+    async def _recognize_fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fail)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
@@ -447,12 +438,10 @@ def test_empty_analysis_result_counts_as_failure(monkeypatch):
     async def _empty(*a, **k):
         return {"error_reason": "", "knowledge_points": [], "solution_steps": []}
 
-    async def _slice(path, *a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "x"}
+    async def _recognize_fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fail)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _empty)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})

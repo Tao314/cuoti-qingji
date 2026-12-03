@@ -56,14 +56,19 @@ def test_profiles_seeded():
     assert len(ps) == 2 and ps[0]["grade"] == "初三" and ps[1]["grade"] == "小学四年级"
 
 
-def test_upload_without_key_creates_no_empty_draft():
-    # 无真 Key：LLM 失败，不建空题，只回 questions=[] + 失败原因，不丢图路径也不留空行
+def test_upload_without_key_creates_failed_draft_for_retry():
+    # 无真 Key：LLM 失败，留 1 张 failed 卡（文本空、图在），卡上可重试识别
+    # 或手动填；不建空题行之外的东西
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     assert r.status_code == 200, r.text
     q = r.json()
-    assert q["questions"] == [] and q["recognition_status"] == "failed"
+    assert len(q["questions"]) == 1 and q["recognition_status"] == "failed"
+    assert q["questions"][0]["question_text"] == ""
+    assert q["questions"][0]["original_image"]
     assert q["recognition_warnings"]
+    got = client.get(f"/api/questions/{q['questions'][0]['id']}?profile=1").json()
+    assert got["recognition_status"] == "failed"
 
 
 def test_confirm_requires_question_and_answer():

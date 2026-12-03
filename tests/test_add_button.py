@@ -55,3 +55,18 @@ def test_set_add_btn_toggles_display():
     body = _fn("setAddBtn")
     assert "btn-add" in body and "style.display" in body, \
         "setAddBtn 必须按开关改按钮的 display"
+
+
+def test_single_question_upload_hint():
+    # Tristan（2026-12-03 18:22）定：不用切图了，直接识别。提示改成
+    # “每次只传一道题，一张图一道题”，按钮旁、空列表引导、上传进行中
+    # 卡片三处统一；提示只引导、不拒收，多文件仍逐个上传。
+    assert "每次只传一道题，一张图一道题" in HTML
+    assert "多道题分多张传" not in HTML and "每次只放一道题" not in HTML
+    m = re.search(r'<span[^>]*id="btn-add-hint"[^>]*>(.*?)</span>', HTML)
+    assert m and "每次只传一道题，一张图一道题" in m.group(1), \
+        "学科页添加按钮旁的提示必须写每次只传一道题，一张图一道题"
+    body = _fn("upload")
+    assert "每次只传一道题，一张图一道题" in body, "上传进行中的提示也要写单题上传"
+    assert "for(let i=0;i<files.length;i++)" in body, \
+        "多文件仍逐个上传、不拒收；提示只是引导"

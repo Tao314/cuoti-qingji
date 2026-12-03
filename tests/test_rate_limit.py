@@ -159,13 +159,16 @@ def _img():
 
 
 def _upload_failed(client, monkeypatch):
-    """先切 1 张卡（带切片原图，可重识），再 re_recognize 填文本，
+    """先上传直接识别建 1 张卡（带单题原图，可重识），再 re_recognize 填文本，
     最后标成 failed，模拟识别失败后重识的起点。"""
-    async def fake_slice(*a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+    async def fake_recognize(*a, **k):
+        return {"question_text": "选出读音正确的一项", "student_answer": "D",
+                "correct_answer": "B", "is_wrong": True, "options": [],
+                "error_type": "待判断", "error_reason": "",
+                "knowledge_points": [], "answer_status": "confident",
+                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fake_recognize)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     assert r.status_code == 200, r.text

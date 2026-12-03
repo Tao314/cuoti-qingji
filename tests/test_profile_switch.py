@@ -51,15 +51,14 @@ def test_loadAll_reloads_current_page_not_only_home():
     reload = _fn("reloadCurrentPage")
     # 学科页：按新档案 + 当前学科重载（标题、统计、列表一起走 showSubject）
     assert "showSubject(curSubject)" in reload
-    for loader in ("loadHome()", "loadReview()", "loadAnalysis()",
-                   "loadVariant()", "loadPlan()", "loadReviewQueue()",
+    for loader in ("loadHome()", "loadReview()", "loadReviewQueue()",
                    "loadSettings()"):
         assert loader in reload, f"reloadCurrentPage 缺少 {loader}：切档案后该页还是旧孩子的数据"
 
 
 def test_loadAll_clears_stale_state_of_old_profile():
     body = _fn("loadAll")
-    assert "roundQs=[]" in body, "切档案要清掉上个孩子的在练轮次"
+    assert "resetReviewState()" in body, "切档案要清掉上个孩子的在练场次状态"
     assert "edit-card" in body, "切档案要关掉上个孩子的编辑卡"
     assert "draft" in body, "切档案要清掉上个孩子的未确认草稿，避免错档案确认"
 

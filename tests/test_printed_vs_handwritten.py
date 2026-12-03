@@ -58,9 +58,12 @@ def _fields(items):
 
 
 def _upload_with_fake(monkeypatch, fake):
-    """上传只切题（mock 切题接口出 1 张空文本卡），再 re_recognize（mock
+    """上传直接识别先失败（留 1 张空文本卡），再 re_recognize（mock
     vision_extract）填文本；返回填完文本后的卡片。"""
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_one)
+    async def _fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
     assert r.status_code == 200, r.text

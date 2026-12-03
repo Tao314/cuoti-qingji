@@ -101,13 +101,11 @@ def test_analyze_truncates_and_failure_returns_empty(monkeypatch):
 
 
 def _upload_one(monkeypatch, analyze):
-    """第一步只切题：上传出 1 张空文本卡片，不建分析任务。"""
-    async def fake_slice(*a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "deepseek-flash"}
+    """上传直接识别先失败：留 1 张空文本 failed 卡，不建分析任务。"""
+    async def fake_fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fake_fail)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", analyze)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
@@ -143,7 +141,7 @@ def _wait_for(qid, pred, timeout=5):
 
 
 def test_backfill_analysis_fills_empty_fields(monkeypatch):
-    """上传只切题、不建分析任务；确认时建任务，Worker 跑完把错因、知识点、
+    """上传识别失败留空文本卡、不建分析任务；确认时建任务，Worker 跑完把错因、知识点、
     步骤补进库；正确答案确认时家长补 B；孩子答案 D ≠ 答案 B，
     is_wrong 仍是 true。"""
     async def fake_analyze(*a, **k):

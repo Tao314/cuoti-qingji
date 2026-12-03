@@ -7,10 +7,9 @@ Tristan 2026-12-02 拍的，线上那批待人工切题的题已删，改用这�
 - EXIF 方向却是 1（正常）：_compress_image 认得出“有 EXIF”，
   orientation_status 会记 'ok'，但 EXIF 帮不上忙——方向只能靠上传前
   用户自己转正或审核页人工旋转（2026-12-03 定，不自动摆正）；
-- 模型没给 bbox 时不建空卡，只在上传结果里写清有几道没切出来，
-  整张图留给人工框选，框选切好后走 crop-new 出卡片；
-- 两步录入第一步只切题：上传出 5 张空文本卡片（一题一张切片），
-  文字识别是第二步，不在这批做。
+- 2026-12-03 去切题后：一张图就是一道题，上传直接识别；
+  识别失败留 failed 卡（不建空题行之外的东西），整张图就是单题原图；
+  crop-new 后端接口还在，可拿原图框选出卡片。
 不真调 API。
 """
 import asyncio
@@ -64,20 +63,6 @@ QUESTIONS = [
 SLICE_SIZES = [(191, 326), (86, 326), (81, 326), (115, 285), (81, 326)]
 
 
-def _vision(with_bbox):
-    """mock 切题：只回区域（内部 [x,y,w,h] 坐标），不回题目文本。"""
-    async def fake(path, *a, **k):
-        regions = []
-        for q in QUESTIONS:
-            if with_bbox:
-                regions.append({"bbox": q["bbox"], "bbox_status": "ok"})
-            else:
-                regions.append({"bbox": None, "bbox_status": "failed"})
-        return {"regions": regions, "recognition_warnings": [],
-                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
-    return fake
-
-
 def _clean(profile):
     with appmod.conn() as c:
         qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
@@ -96,9 +81,14 @@ def _fixture_bytes():
         return f.read()
 
 
-def _upload(monkeypatch, with_bbox=True):
+def _upload(monkeypatch):
+    """上传直接识别：识别先失败，留 1 张空文本 failed 卡（单题原图在）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _vision(with_bbox))
+
+    async def _fail(*a, **k):
+        raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
     r = client.post("/api/questions/upload",
                     data={"profile": 1, "subject": "语文"},
                     files={"file": ("yuwen-unit1-test.jpg", _fixture_bytes(), "image/jpeg")})
@@ -122,48 +112,46 @@ def test_fixture_is_real_sideways_paper_with_useless_exif(tmp_path):
     assert Image.open(dst).size == (900, 1600)
 
 
-# ---------- 有 bbox：只切题，不识别文字 ----------
-def test_upload_real_paper_slices_only(monkeypatch):
-    """真图上传：第一步只切题——5 张卡片一题一张切片（竖条，不转图），
-    文本全空、不建分析任务；orientation_status='ok' 是因为有 EXIF，
-    不是因为方向真摆正了，歪了等审核页手动旋转。"""
+# ---------- 一张图一道题：上传直接识别，失败留卡 ----------
+def test_upload_real_paper_one_card_whole_image(monkeypatch):
+    """真图上传：一张图就是一道题——1 张卡、原图是整张压缩图（900x1600，
+    竖长条，不转图），识别失败时文本全空、不建分析任务；
+    orientation_status='ok' 是因为有 EXIF，不是因为方向真摆正了，
+    歪了等审核页手动旋转。"""
     data = _upload(monkeypatch)
-    assert data["sliced_count"] == 5 and data["sliced_failed"] == 0
+    assert data["sliced_count"] == 1 and data["sliced_failed"] == 1
     qs = data["questions"]
-    assert len(qs) == 5
-    for q, size in zip(qs, SLICE_SIZES):
-        assert q["original_image"].endswith("-crop.jpg")
-        assert q["original_sliced"] == 1 and q["needs_manual_crop"] == 0
-        assert q["bbox_status"] == "ok"
-        assert q["question_text"] == "" and q["correct_answer"] == ""
-        assert q["orientation_status"] == "ok"  # 有 EXIF=1，方向靠人工
-        assert client.get(f"/api/analysis/tasks?question_id={q['id']}").json() == []
-        im = Image.open(appmod.UPLOAD_DIR / q["original_image"])
-        assert im.size == size, (q["id"], im.size, size)
-        assert im.size[0] < im.size[1]  # 切片是竖条（不摆正）
-    # 切片一题一张、路径不同
-    assert len({q["original_image"] for q in qs}) == 5
-    # 附件：每题一行 original 切片
+    assert len(qs) == 1
+    q = qs[0]
+    assert q["original_image"].endswith(".jpg")
+    assert q["original_sliced"] == 1 and q["needs_manual_crop"] == 0
+    assert q["recognition_status"] == "failed"
+    assert q["question_text"] == "" and q["correct_answer"] == ""
+    assert q["orientation_status"] == "ok"  # 有 EXIF=1，方向靠人工
+    assert client.get(f"/api/analysis/tasks?question_id={q['id']}").json() == []
+    im = Image.open(appmod.UPLOAD_DIR / q["original_image"])
+    assert im.size == (900, 1600)  # 整张压缩图，竖长条（不摆正）
+    # 附件：原图一行 original
     with appmod.conn() as c:
-        for q in qs:
-            atts = c.execute("SELECT file_path, file_type FROM attachments WHERE question_id=?",
-                             (q["id"],)).fetchall()
-            assert ("original", q["original_image"]) in [(a["file_type"], a["file_path"]) for a in atts]
+        atts = c.execute("SELECT file_path, file_type FROM attachments WHERE question_id=?",
+                         (q["id"],)).fetchall()
+        assert ("original", q["original_image"]) in [(a["file_type"], a["file_path"]) for a in atts]
 
 
-# ---------- 没 bbox：不建空卡，只提示 + 待人工切题 ----------
-def test_upload_real_paper_without_bbox_no_cards(monkeypatch):
-    """切题全失败：0 张卡片、不建空题行；sliced_failed=5，整张图留下来
-    给人工框选（manual_crop_sources，900x1600 原样不转）；人工框选
-    切好后走 crop-new 出卡片（191x326），非法框选切不了。"""
+# ---------- 识别失败：留卡，crop-new 还能框选出卡 ----------
+def test_upload_real_paper_failed_keeps_card(monkeypatch):
+    """识别失败：留 1 张 failed 卡、不建空题行之外的东西；sliced_failed=1，
+    不再走切题/人工框选（manual_crop_sources 为空）；crop-new 后端接口
+    还在，可拿这张卡的原图框选出卡片（191x326），非法框选切不了。"""
+    _clean(1)  # 先清掉本档案的旧题再取 before：_upload 里也会清，
+    # before 必须是不含旧题的空列表，否则“只多失败卡”断言会被旧题干扰。
     before = client.get("/api/questions?profile=1").json()
-    data = _upload(monkeypatch, with_bbox=False)
-    assert data["questions"] == []
-    assert data["sliced_count"] == 0 and data["sliced_failed"] == 5
-    assert "5 道没切出来" in data.get("message", "")
-    assert data["manual_crop_sources"]
-    assert client.get("/api/questions?profile=1").json() == before  # 没建空题行
-    src = data["manual_crop_sources"][0]
+    data = _upload(monkeypatch)
+    assert len(data["questions"]) == 1
+    assert data["sliced_count"] == 1 and data["sliced_failed"] == 1
+    assert data["manual_crop_sources"] == []
+    assert len(client.get("/api/questions?profile=1").json()) == len(before) + 1  # 只多失败卡
+    src = data["questions"][0]["original_image"]
     assert Image.open(appmod.UPLOAD_DIR / src).size == (900, 1600)
     # 人工框选：横向图上的坐标直接切，[550,168,200,192] -> (191,326)
     r = client.post("/api/questions/crop-new", json={
@@ -183,11 +171,11 @@ def test_upload_real_paper_without_bbox_no_cards(monkeypatch):
 
 # ---------- 人工切题 + 手动旋转兜底 ----------
 def test_manual_crop_new_rotate_then_card(monkeypatch):
-    """待切原图（900x1600 原样）：crop-new 直接按横向图坐标切出切片
+    """失败卡的原图（900x1600 原样）：crop-new 直接按横向图坐标切出切片
     （191x326，竖条）；手动旋转按钮还在，切完左转 90° 变 326x191、
     再右转回 191x326，只动图不动文本；没识别文字，确认还是 400。"""
-    data = _upload(monkeypatch, with_bbox=False)
-    src = data["manual_crop_sources"][0]
+    data = _upload(monkeypatch)
+    src = data["questions"][0]["original_image"]
     r = client.post("/api/questions/crop-new", json={
         "profile": 1, "subject": "语文", "source_image": src,
         "bbox": [550, 168, 200, 192]})

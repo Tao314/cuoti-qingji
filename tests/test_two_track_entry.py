@@ -97,18 +97,26 @@ def _upload_files(profile=1):
     return {p.name for p in d.iterdir()} if d.exists() else set()
 
 
-async def _slice_two(path, *a, **k):
-    """切题 mock：一图两题，都给了区域坐标（只框区域、不回文字）。"""
-    return {"regions": [{"bbox": [0, 0, 1000, 400], "bbox_status": "ok"},
-                        {"bbox": [0, 400, 1000, 600], "bbox_status": "ok"}],
-            "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+async def _recognize_first_q(*a, **k):
+    """单题识别 mock：一张图认出第一道题（规范化后的单题字段）。"""
+    return {"question_text": "第一题：2+3=?", "student_answer": "6", "correct_answer": "5",
+            "is_wrong": True, "options": ["A. 4", "B. 5", "C. 6"],
+            "error_type": "待判断", "error_reason": "",
+            "knowledge_points": [], "answer_status": "confident",
+            "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
 
-async def _slice_no_bbox(path, *a, **k):
-    """切题 mock：一图两题，都没框出来。"""
-    return {"regions": [{"bbox": None, "bbox_status": "failed"},
-                        {"bbox": None, "bbox_status": "failed"}],
-            "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+def _upload_recognized(monkeypatch, subject="数学", data=None):
+    """上传直接识别：1 张卡，文本已填。"""
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_first_q)
+    r = client.post("/api/questions/upload", data={"profile": 1, "subject": subject},
+                    files={"file": ("t.jpg", data or _img_bytes(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    return r.json()["questions"][0]
+
+
+async def _recognize_fail(*a, **k):
+    raise llm_mod.LLMError("单题识别失败：模型没返回可用内容")
 
 
 async def _vision_two_bbox(path, *a, **k):
@@ -142,60 +150,49 @@ def _legacy_manual_crop_rows(n=2, text="第一题：2+3=?"):
     return ids, "1/src.jpg"
 
 
-# ---------- 原始图只存切片 ----------
-def test_upload_slices_per_question_and_drops_whole_image(monkeypatch):
-    """第一步只切题：每题一张切片（只含这一道题），文本全空；整张临时图删掉，
-    不留存；选项/配图/判题是第二步识别才填的，这一步没有。"""
+# ---------- 原始图就是单题原图 ----------
+def test_upload_one_image_one_card_keeps_whole_image(monkeypatch):
+    """一张图就是一道题：上传直接识别，1 张卡、文本已填；原图就是整张上传图
+    （只含这一道题），附件里一行 original；不建分析任务（确认时才建）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
     before = _upload_files(1)
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
-                    files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
-    assert r.status_code == 200, r.text
-    qs = r.json()["questions"]
-    assert len(qs) == 2
-    q1, q2 = qs
-    # 切片：一题一张，路径不同，都是裁出来的图
-    assert q1["original_image"] and q1["original_image"] != q2["original_image"]
-    assert q1["original_image"].endswith("-crop.jpg")
-    assert q2["original_image"].endswith("-crop.jpg")
-    assert q1["original_sliced"] == 1 and q2["original_sliced"] == 1
-    assert q1["needs_manual_crop"] == 0 and q2["needs_manual_crop"] == 0
-    assert q1["source_image"] == "" and q2["source_image"] == ""
-    assert q1["question_text"] == "" and q2["question_text"] == ""
-    for q in qs:
-        assert (appmod.UPLOAD_DIR / q["original_image"]).exists()
-    # 附件：每题一行 original（切片）；配图是第二步的事，这一步没有
+    q = _upload_recognized(monkeypatch)
+    # 原图：一张单题原图，路径就是上传图本身
+    assert q["original_image"] and q["original_image"].endswith(".jpg")
+    assert q["original_sliced"] == 1 and q["needs_manual_crop"] == 0
+    assert q["source_image"] == ""
+    assert q["question_text"] == "第一题：2+3=?"
+    assert q["student_answer"] == "6" and q["correct_answer"] == "5"
+    assert q["options"] == ["A. 4", "B. 5", "C. 6"]
+    assert (appmod.UPLOAD_DIR / q["original_image"]).exists()
+    # 附件：每题一行 original（单题原图）；配图是分析的事，这一步没有
     with appmod.conn() as c:
-        atts1 = c.execute("SELECT file_path, file_type FROM attachments WHERE question_id=?",
-                          (q1["id"],)).fetchall()
-        atts2 = c.execute("SELECT file_path, file_type FROM attachments WHERE question_id=?",
-                          (q2["id"],)).fetchall()
-    assert ("original", q1["original_image"]) in [(a["file_type"], a["file_path"]) for a in atts1]
-    assert not any(a["file_type"] == "figure" for a in atts1)
-    assert ("original", q2["original_image"]) in [(a["file_type"], a["file_path"]) for a in atts2]
-    assert not any(a["file_type"] == "figure" for a in atts2)
-    # 新增文件只有切片，没有整张临时图
+        atts = c.execute("SELECT file_path, file_type FROM attachments WHERE question_id=?",
+                         (q["id"],)).fetchall()
+    assert ("original", q["original_image"]) in [(a["file_type"], a["file_path"]) for a in atts]
+    assert not any(a["file_type"] == "figure" for a in atts)
+    assert client.get(f"/api/analysis/tasks?question_id={q['id']}").json() == []
+    # 新增文件只有这一张单题原图
     new_files = _upload_files(1) - before
-    assert new_files, "应有新增切片文件"
-    assert all(n.endswith("-crop.jpg") for n in new_files), new_files
+    assert new_files == {q["original_image"].split("/", 1)[1]}, new_files
 
 
-def test_upload_without_bbox_marks_manual_crop_and_blocks_gates(monkeypatch):
-    """没框出来不建空卡：0 张卡片、sliced_failed=2，整张图留下来给人工框选。
+def test_upload_recognize_failed_keeps_card_and_manual_crop_rows_block_gates(monkeypatch):
+    """识别失败留 1 张 failed 卡（文本空、可重试识别或手动填），不再走
+    切题/人工框选（manual_crop_sources 为空）。
     待人工切题的老行（needs_manual_crop=1）：队列里标“待人工切题”，
     家长确认和 Muse 兼容接口都拦，非法框选也切不了。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_no_bbox)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fail)
     before = client.get("/api/questions?profile=1").json()
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
-    assert r.json()["questions"] == []
-    assert r.json()["sliced_count"] == 0 and r.json()["sliced_failed"] == 2
-    assert r.json()["manual_crop_sources"]
-    assert (appmod.UPLOAD_DIR / r.json()["manual_crop_sources"][0]).exists()
-    assert client.get("/api/questions?profile=1").json() == before  # 没建空题行
+    assert len(r.json()["questions"]) == 1
+    assert r.json()["sliced_count"] == 1 and r.json()["sliced_failed"] == 1
+    assert r.json()["manual_crop_sources"] == []
+    assert r.json()["questions"][0]["recognition_status"] == "failed"
+    assert len(client.get("/api/questions?profile=1").json()) == len(before) + 1  # 只多失败卡
     # 待切题老行：队列理由 + 家长确认拦
     ids, src = _legacy_manual_crop_rows(2)
     q1 = ids[0]
@@ -215,14 +212,14 @@ def test_upload_without_bbox_marks_manual_crop_and_blocks_gates(monkeypatch):
 
 
 def test_manual_crop_then_parent_confirm_admits(monkeypatch):
-    """人工框选切题出卡片（crop-new）：切完才能过审；家长确认即收录进复习；
-    源图是上传结果里的、框选可反复用，不删。"""
+    """人工框选切题出卡片（crop-new，后端接口留着）：切完才能过审；
+    家长确认即收录进复习；源图是上传失败卡的单题原图，框选可反复用，不删。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_no_bbox)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fail)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
-    src = r.json()["manual_crop_sources"][0]
+    src = r.json()["questions"][0]["original_image"]
     # 切第一题：出卡片（空文本）
     r = client.post("/api/questions/crop-new", json={
         "profile": 1, "subject": "数学", "source_image": src,
@@ -258,17 +255,9 @@ def test_parent_confirm_admits_and_review_open(monkeypatch):
     """家长确认即收录：不收录前不进复习、直接交卷被拦；确认后收录，
     直接交卷放行，不等 Muse（分析跑完进今日复习由上一测试覆盖）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
-                    files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
-    q = r.json()["questions"][0]
-    # 第一步卡片文本是空的，进不了待审校队列；先 re_recognize 填文本
-    # （第二步识别走这个接口），再走家长确认收录
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _vision_two_bbox)
-    r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=1")
-    assert r.status_code == 200, r.text
-    assert r.json()["question_text"] == "第一题：2+3=?"
+    q = _upload_recognized(monkeypatch)
+    # 上传直接识别已填文本，进待审校队列等家长确认
     queue = client.get("/api/admin/review-queue?profile=1").json()
     assert [x for x in queue if x["id"] == q["id"]][0]["review_reason"] == "待家长确认"
     r = client.post("/api/reviews", json={"question_id": q["id"], "profile": 1,
@@ -292,13 +281,7 @@ def test_muse_approve_first_then_parent(monkeypatch):
     """Muse 兼容接口先调：队列理由仍是“待家长确认”，家长确认后收录
     （Muse 先调也不提前收录，收录只看家长确认）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
-                    files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
-    q = r.json()["questions"][0]
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _vision_two_bbox)
-    r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=1")
-    assert r.status_code == 200, r.text
+    q = _upload_recognized(monkeypatch)
     out = _muse_approve(q["id"])
     assert out["muse_reviewed"] == 1 and out["collection_status"] == "pending_collected"
     queue = client.get("/api/admin/review-queue?profile=1").json()
@@ -312,15 +295,8 @@ def test_muse_review_can_edit_text_and_analysis_does_not_overwrite(monkeypatch):
     """Muse 兼容接口改题干/答案/选项/判题/知识点：改完为准，重分析不覆盖，
     原图不动（不再是收录关卡，只改文本）。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
-                    files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
-    q = r.json()["questions"][0]
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _vision_two_bbox)
-    r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=1")
-    assert r.status_code == 200, r.text
-    q = r.json()
+    q = _upload_recognized(monkeypatch)
     orig = q["original_image"]
     out = _muse_approve(q["id"], action="fix", question_text="第一题改：2+3=?",
                         correct_answer="B", options=["A. 4", "B. 5"],
@@ -343,13 +319,7 @@ def test_muse_reject_stays_in_queue(monkeypatch):
     """Muse 兼容接口驳回：只记日志、不卡收录，题仍留在待审校（家长还没确认）；
     之后家长确认照样收录。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
-                    files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
-    q = r.json()["questions"][0]
-    monkeypatch.setattr(appmod.llm_mod, "vision_extract", _vision_two_bbox)
-    r = client.post(f"/api/questions/{q['id']}/re-recognize?profile=1")
-    assert r.status_code == 200, r.text
+    q = _upload_recognized(monkeypatch)
     r = client.post(f"/api/admin/review/{q['id']}/muse",
                     json={"profile": 1, "action": "reject", "note": "题干认错了"})
     assert r.status_code == 200, r.text
@@ -367,10 +337,7 @@ def test_muse_reject_stays_in_queue(monkeypatch):
 def test_original_image_immutable_on_edit_and_rerecognize(monkeypatch):
     """原图底线：编辑、重识别都只改文本，原图路径和文件字节一律不动。"""
     _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
-                    files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
-    q = r.json()["questions"][0]
+    q = _upload_recognized(monkeypatch)
     orig = q["original_image"]
     before = (appmod.UPLOAD_DIR / orig).read_bytes()
 
@@ -443,10 +410,8 @@ def test_clean_text_scrubs_handwriting_in_parens(monkeypatch):
              "is_wrong": True, "bbox": [0, 500, 1000, 500]}],
             "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _slice_two)
-    r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
-                    files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
-    q1, q2 = r.json()["questions"]
+    q1 = _upload_recognized(monkeypatch, subject="语文")
+    q2 = _upload_recognized(monkeypatch, subject="语文", data=_img_bytes(900, 900))
     monkeypatch.setattr(appmod.llm_mod, "vision_extract", _leak1)
     r = client.post(f"/api/questions/{q1['id']}/re-recognize?profile=1")
     assert r.status_code == 200, r.text
@@ -461,25 +426,21 @@ def test_clean_text_scrubs_handwriting_in_parens(monkeypatch):
 
 
 # ---------- PDF/Word 也走同一套 ----------
-def test_pdf_pages_sliced_per_question(monkeypatch):
-    """PDF 每页是独立的图：每页的题按 bbox 切片，页图用完删掉。"""
+def test_pdf_pages_recognized_per_page(monkeypatch):
+    """PDF 每页是独立的图：每页直接识别成一道题，页图就是原图、留着不删。"""
     _clean(1)
-
-    async def _page_slice(path, *a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 500], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
-
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", _page_slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_first_q)
     before = _upload_files(1)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.pdf", _pdf_bytes(2), "application/pdf")})
     assert r.status_code == 200, r.text
     qs = r.json()["questions"]
     assert len(qs) == 2
-    assert all(q["original_image"].endswith("-crop.jpg") for q in qs)
+    assert all(q["original_image"].endswith(".png") for q in qs)
     assert all(q["needs_manual_crop"] == 0 for q in qs)
+    assert all(q["question_text"] == "第一题：2+3=?" for q in qs)
     new_files = _upload_files(1) - before
-    assert new_files and all(n.endswith("-crop.jpg") for n in new_files), new_files
+    assert new_files and all(n.endswith(".png") for n in new_files), new_files
 
 
 def test_docx_embedded_image_becomes_figure(monkeypatch):
@@ -554,12 +515,15 @@ def test_frontend_two_track_markup():
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
     for frag in ("function gateHtml", "function cleanHtml", "function sliceImgHtml",
-                 "function cropHtml", "function cropSave", "function cropNewSave",
                  "function recognizeCard",
-                 "家长审核", "待人工切题", "识别错题",
-                 "切题卡片", "图加载失败",
-                 "d-opt-", "d-wrong-", "e-opt", "e-wrong", "框选"):
+                 "家长审核", "识别错题",
+                 "单题原图", "图加载失败",
+                 "d-opt-", "d-wrong-", "e-opt", "e-wrong"):
         assert frag in html, f"missing frontend fragment: {frag}"
+    # 切题/人工框选入口已去掉：前端不再留框选函数、待切标签、切题卡片文案
+    for gone in ("function cropHtml", "function cropSave", "function cropNewSave",
+                 "待人工切题", "切题卡片", "框选", "待切原图", "切图区域不确定"):
+        assert gone not in html, f"stale slice/crop fragment still in frontend: {gone}"
     # Muse 不再是收录关卡：前端不再留 Muse 通过按钮/审核标签
     for gone in ("function museApprove", "Muse 通过", "Muse 审核", "待 Muse"):
         assert gone not in html, f"stale Muse gate fragment still in frontend: {gone}"

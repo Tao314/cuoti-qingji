@@ -166,9 +166,10 @@ def test_confirm_creates_analysis_task(monkeypatch):
     assert len(tasks) == 1 and tasks[0]["task_type"] == "analysis"
 
 
-def test_analysis_failure_not_in_review(monkeypatch):
-    """分析失败不进复习：任务失败后题目 analysis_status='failed'，
-    复习 next 不给这道题，answer（strict）拒绝。"""
+def test_analysis_failure_still_in_review(monkeypatch):
+    """分析失败也进复习（2026-12-03 缺口 4 Tristan 定）：确认收录即进候选，
+    分析失败不卡复习，复习 next 给这道题，answer（strict）放行；步骤以后
+    补上，失败卡上有重试入口。"""
     _clean(1)
 
     async def _fail(*a, **k):
@@ -181,9 +182,9 @@ def test_analysis_failure_not_in_review(monkeypatch):
     assert got["analysis_status"] == "failed"
     sess = _start(profile=1)
     nxt = client.get(f"/api/review/next?profile=1&session_id={sess['id']}").json()
-    assert nxt["question"] is None
+    assert nxt["question"] is not None and nxt["question"]["id"] == q["id"]
     r = _answer(q["id"], 1, sess["id"], "correct", "fail-1")
-    assert r.status_code == 400 and "分析" in r.text
+    assert r.status_code == 200, r.text
 
 
 def test_analysis_retry_success_enters_pool(monkeypatch):

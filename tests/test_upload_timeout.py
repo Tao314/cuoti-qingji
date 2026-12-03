@@ -213,8 +213,8 @@ def _good_fields():
 
 
 def test_upload_passes_upload_mode(monkeypatch):
-    """上传切题走上传预算（接线测试：55 秒封顶 / 2 模型 / 429 只重试 1 次
-    只在上传路径生效，切题调用经 _vision_with_fallback 传这些参数）。"""
+    """上传直接识别走上传预算（接线测试：55 秒封顶 / 2 模型 / 429 只重试 1 次
+    只在上传路径生效，单题识别调用经 _vision_with_fallback 传这些参数）。"""
     import json as _json
     client = TestClient(appmod.app)
     ensure_login(client)
@@ -222,8 +222,12 @@ def test_upload_passes_upload_mode(monkeypatch):
 
     async def fake_fallback(messages, config, total_timeout, **kw):
         seen.update({"total_timeout": total_timeout, **kw})
-        raw = _json.dumps({"questions": [{"bbox": [0, 0, 1000, 1000],
-                                          "bbox_status": "ok"}]}, ensure_ascii=False)
+        raw = _json.dumps({"question_text": "选出读音正确的一项",
+                           "student_answer": "D", "correct_answer": "B",
+                           "is_wrong": True, "options": [],
+                           "error_type": "待判断", "error_reason": "",
+                           "knowledge_points": [], "answer_status": "confident"},
+                          ensure_ascii=False)
         return raw, "deepseek-flash"
 
     monkeypatch.setattr(appmod.llm_mod, "_vision_with_fallback", fake_fallback)
@@ -241,16 +245,19 @@ def test_re_recognize_passes_upload_mode_and_timeout_warning(monkeypatch):
     client = TestClient(appmod.app)
     ensure_login(client)
 
-    async def fake_slice(*a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
+    async def fake_recognize(*a, **k):
+        return {"question_text": "选出读音正确的一项", "student_answer": "D",
+                "correct_answer": "B", "is_wrong": True, "options": [],
+                "error_type": "待判断", "error_reason": "",
+                "knowledge_points": [], "answer_status": "confident",
+                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fake_recognize)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     assert r.status_code == 200, r.text
     q = r.json()["questions"][0]
-    assert q["recognition_status"] == "draft"  # mock 切题成功，先建一张卡
+    assert q["recognition_status"] == "draft"  # 上传直接识别成功，先建一张卡
     seen = {}
 
     async def fake_extract(*a, **k):

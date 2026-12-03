@@ -11,8 +11,9 @@ Tristan（2026-12-02 22:46）真机报：微信图上传失败“识别超时，
 修法（选前端暂存 File，不走后端 failed 草稿）：upload() 里失败一张就把
 File 对象暂存在 failedUploads 里，失败卡上直接有“重试识别”按钮，点它拿
 同一张图再调一次 /api/questions/upload，不用重新拍；成功则失败卡换成草
-稿卡，仍失败则只改卡上的原因、按钮还在。没动后端，不建 failed 草稿，
-空题不进统计。
+稿卡，仍失败则只改卡上的原因、按钮还在。2026-12-03 去切题后：上传识别
+失败也留 1 张 failed 草稿卡（有 id，可重试识别），前端暂存 File 的重试
+仍保留（上传本身没回卡、或 504 没拿到响应时用）。
 """
 import io
 import os
@@ -93,28 +94,35 @@ def test_retry_failed_upload_reuploads_same_file():
 
 
 def test_retry_same_file_after_timeout(monkeypatch):
-    """后端口径：超时第一次上传回 questions=[] 且不建库；同一张图第二次
-    上传成功建草稿——前端重试拿同一张 File 再传一次就是走这条路。"""
+    """后端口径：超时第一次上传留 1 张 failed 卡（可重试识别或手动填）；
+    同一张图第二次上传（识别成功）再认一次建新卡——失败卡不挡重传，
+    旧的失败卡还在，可一键清理。前端重试拿同一张 File 再传一次就是走这条路。"""
     before = _count()
 
     async def fake_timeout(*a, **k):
-        raise Exception("切题超时：视觉 55 秒没返回")
+        raise Exception("单题识别超时：视觉 55 秒没返回")
+
+    data = _img()
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fake_timeout)
+    r1 = client.post("/api/questions/upload", data={"profile": 2, "subject": "语文"},
+                     files={"file": ("wechat.jpg", data, "image/jpeg")})
+    assert r1.status_code == 200, r1.text
+    assert len(r1.json()["questions"]) == 1, "超时留 1 张 failed 卡"
+    assert r1.json()["questions"][0]["recognition_status"] == "failed"
+    assert _count() == before + 1, "失败上传只留失败卡，不建空题行之外的东西"
 
     async def fake_ok(*a, **k):
-        return {"regions": [{"bbox": [0, 0, 1000, 1000], "bbox_status": "ok"}],
-                "recognition_warnings": [], "ai_raw_json": "{}",
-                "vision_model_used": "deepseek-flash"}
+        return {"question_text": "选出读音正确的一项", "student_answer": "D",
+                "correct_answer": "B", "is_wrong": True, "options": [],
+                "error_type": "待判断", "error_reason": "",
+                "knowledge_points": [], "answer_status": "confident",
+                "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
 
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_timeout)
-    r1 = client.post("/api/questions/upload", data={"profile": 2, "subject": "语文"},
-                     files={"file": ("wechat.jpg", _img(), "image/jpeg")})
-    assert r1.status_code == 200, r1.text
-    assert r1.json()["questions"] == [], "超时一道都没认出来，不建空题"
-    assert _count() == before, "失败上传不能在库里留空题"
-
-    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_ok)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fake_ok)
     r2 = client.post("/api/questions/upload", data={"profile": 2, "subject": "语文"},
-                     files={"file": ("wechat.jpg", _img(), "image/jpeg")})
+                     files={"file": ("wechat.jpg", data, "image/jpeg")})
     assert r2.status_code == 200, r2.text
     assert len(r2.json()["questions"]) == 1, "同一张图重试成功应建一道草稿"
-    assert _count() == before + 1
+    assert r2.json()["questions"][0]["recognition_status"] == "draft"
+    assert r2.json()["questions"][0]["id"] != r1.json()["questions"][0]["id"]
+    assert _count() == before + 2  # 失败卡 + 新认出的卡
