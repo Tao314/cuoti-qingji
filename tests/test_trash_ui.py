@@ -90,13 +90,13 @@ def test_trash_buttons_always_visible_disabled_when_empty():
 
 
 def test_trash_page_hides_shared_drafts():
-    # 2026-12-03：未录入的草稿只在学科页出现——#draft 默认隐藏，只有
-    # showSubject 才显示；show() 切到首页/重练/回收站/设置都藏起来，
+    # 2026-12-03 修草稿跨学科泄露：全局 #draft 已删，草稿只由 loadSubject
+    # 按当前学科渲染进学科页错题列表；回收站 section 里没有任何草稿渲染，
     # 各页只显示自己该显示的题。
-    assert '<div id="draft" style="display:none">' in SRC
-    assert "dr.style.display='none'" in SRC
-    assert "dr.style.display=s==='trash'?'none':''" not in SRC
-    assert "dr0.style.display=''" in SRC
+    assert 'id="draft"' not in SRC and "loadDrafts" not in SRC
+    assert "isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)" in SRC
+    assert SRC.index('id="sec-subject"') < SRC.index('id="subject-feedback"') < SRC.index('id="subject-list"')
+    assert SRC.index('id="sec-trash"') < SRC.index('id="trash-list"')
 
 
 def test_trash_purge_and_clear_reapply_disabled_after_withbtn():

@@ -38,12 +38,20 @@ globalThis.document = {
   body: makeEl('body'),
 };
 globalThis.window = globalThis;
+globalThis.sessionStorage = { _s: {}, getItem(k) { return this._s[k] ?? null; }, setItem(k, v) { this._s[k] = String(v); }, removeItem(k) { delete this._s[k]; } };
 globalThis.location = { href: '' };
 globalThis.scrollTo = () => {};
 globalThis.alert = () => {};
 globalThis.confirm = () => true;
 
 // ---- fetch stub：按 URL 返回最小可用数据 ----
+// 草稿并进学科页错题列表（2026-12-03）：/api/questions? 按 subject 返回，
+// 科学返回空（复现 Tristan 报的科学页 0 道题），其他科返回 1 道数学草稿。
+const draftQ = { id: 101, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',
+  question_text: '测试题 2(x+3)=14', student_answer: 'x=5', correct_answer: 'x=4', is_wrong: true,
+  options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
+  observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
+  created_at: '2026-12-03' };
 let uploadCalls = 0;
 globalThis.fetch = async (url) => {
   const u = String(url);
@@ -71,7 +79,10 @@ globalThis.fetch = async (url) => {
   if (u.includes('/api/prompts')) return ok({ output_format_version: 1, stages: [
     { prompt_key: 'vision', prompt_name: '识别', task_instruction: '认题', default_instruction: '认题', format_prompt: '以下输出格式为固定约束，优先级高于上面的任务说明', version: 1, is_custom: false },
     { prompt_key: 'analyze', prompt_name: '分析', task_instruction: '分析错因', default_instruction: '分析错因', format_prompt: '以下输出格式为固定约束，优先级高于上面的任务说明', version: 2, is_custom: true }] });
-  if (u.includes('/api/questions?')) return ok([]);
+  if (u.includes('/api/questions?')) {
+    if (u.includes('subject=%E7%A7%91%E5%AD%A6')) return ok([]);
+    return ok([draftQ]);
+  }
   if (u.includes('/api/questions/') && u.includes('/qa')) return ok([]);
   return ok({});
 };
@@ -87,10 +98,12 @@ const testCode = `
   const photo=document.getElementById('photo');
   photo.files=[new File(['x'],'a.jpg',{type:'image/jpeg'}), new File(['y'],'b.jpg',{type:'image/jpeg'})];
   await upload();
-  const draftHtml=document.getElementById('draft').innerHTML;
-  assert(draftHtml.includes('draft-check'), 'draft card missing checkbox');
-  assert(draftHtml.includes('确认勾选的题'), 'missing confirm-selected button');
-  assert(draftHtml.includes('上传失败'), 'missing failure card for 2nd file');
+  await new Promise(r=>setTimeout(r,100));  // showSubject→loadSubject 是异步的，等列表渲染完再断言
+  const listHtml=document.getElementById('subject-list').innerHTML;
+  assert(listHtml.includes('draft-check'), 'draft card missing checkbox');
+  assert(listHtml.includes('确认勾选的题'), 'missing confirm-selected button');
+  const fbHtml=document.getElementById('subject-feedback').innerHTML;
+  assert(fbHtml.includes('上传失败'), 'missing failure card for 2nd file');
   // 3. 勾选开关确认按钮
   globalThis.__checked=[{dataset:{qid:101}}];
   updateConfirmBtn();
@@ -112,6 +125,40 @@ const testCode = `
   assert(ph.includes("savePrompt('vision'"), 'prompt save button missing');
   assert(ph.includes("restorePrompt('vision'"), 'prompt restore button missing');
   assert(ph.includes('已改过'), 'custom prompt should be marked');
+  // 6. 切到无题学科：不出现别科草稿，全选/一键全部录入/清空未确认都灰掉并说明原因；切回有题学科恢复
+  showSubject('科学');
+  await new Promise(r=>setTimeout(r,100));
+  const sciList=document.getElementById('subject-list').innerHTML;
+  assert(sciList.includes('暂无科学错题'), 'science list should be empty, got '+sciList);
+  assert(!sciList.includes('draft-check'), 'science list must not show other subjects drafts');
+  assert(document.getElementById('batch-all').disabled===true, 'batch-all should disable on empty list');
+  assert(document.getElementById('batch-count').textContent.includes('全选不可用'), 'empty list should explain why batch-all is disabled');
+  assert(document.getElementById('btn-confirm-all-unconfirmed').disabled===true, 'confirm-all should disable with 0 unconfirmed');
+  assert(document.getElementById('btn-clear-unconfirmed').disabled===true, 'clear-unconfirmed should disable with 0 unconfirmed');
+  showSubject('数学');
+  await new Promise(r=>setTimeout(r,100));
+  assert(document.getElementById('subject-list').innerHTML.includes('draft-check'), 'math drafts should show after switching back');
+  assert(document.getElementById('batch-all').disabled===false, 'batch-all should enable when list has questions');
+  // 7. 档案切换后重练科目不带旧档案的学科：sessionStorage 里存着旧档案的“物理”，
+  // 新档案学科里没有物理时应重置为全部，不拿旧学科去取题
+  sessionStorage.setItem('wq-review-subject', '物理');
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => { const u = String(url);
+    if (u.includes('/api/review/session')) return { status: 200, ok: true, json: async () => ({ session: { id: 7, status: 'active', remaining_seconds: 600 } }) };
+    return origFetch(url); };
+  await loadReview();
+  await new Promise(r=>setTimeout(r,100));
+  globalThis.fetch = origFetch;
+  stopReviewTimer();
+  assert(reviewSubject === '', 'stale review subject should reset when not in current profile subjects, got ' + reviewSubject);
+  assert(sessionStorage.getItem('wq-review-subject') === null, 'stale review subject should be cleared from sessionStorage');
+  assert(document.getElementById('review-subj').value === '', 'review subject picker should reset to all subjects');
+  // 8. 孩子管理入口恢复：进设置页即拉孩子列表，新增/编辑/停用/删除的入口都在
+  show('settings');
+  await new Promise(r=>setTimeout(r,100));
+  const kidsHtml = document.getElementById('kids-list').innerHTML;
+  assert(kidsHtml.includes('初三孩子'), 'kids list should load on settings page, got ' + kidsHtml);
+  assert(kidsHtml.includes('编辑') && kidsHtml.includes('停用') && kidsHtml.includes('删除'), 'kids list should have edit/toggle/delete buttons');
   console.log('FRONTEND_SMOKE_PASS');
 })().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
 `;

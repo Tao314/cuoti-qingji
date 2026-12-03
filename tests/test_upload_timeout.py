@@ -192,7 +192,7 @@ def test_upload_frontend_504_message():
     i = html.index("async function upload()")
     body = html[i:i + 4000]
     assert "/504/.test(m)" in body
-    j = html.index("function renderDrafts(")
+    j = html.index("function renderUploadFeedback(")
     assert "is504" in html[j:j + 3000]
 
 

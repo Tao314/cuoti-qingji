@@ -60,7 +60,10 @@ def test_loadAll_clears_stale_state_of_old_profile():
     body = _fn("loadAll")
     assert "resetReviewState()" in body, "切档案要清掉上个孩子的在练场次状态"
     assert "edit-card" in body, "切档案要关掉上个孩子的编辑卡"
-    assert "draft" in body, "切档案要清掉上个孩子的未确认草稿，避免错档案确认"
+    # 2026-12-03 草稿并进错题列表：切档案清掉反馈区的暂存内容，草稿列表由
+    # reloadCurrentPage→loadSubject 按新档案+当前学科重拉，不带旧档案的题
+    assert "subject-feedback" in body, "切档案要清掉上个孩子的上传反馈/切题源图卡"
+    assert "reloadCurrentPage()" in body, "切档案要按新档案重拉学科页草稿列表"
 
 
 def test_missing_subject_falls_back_before_reload():

@@ -4,7 +4,7 @@ Tristan（2026-12-02 22:46）真机报：微信图上传失败“识别超时，
 识别，不要重拍（45 秒内没认完）”，但页面上找不到重试识别在哪。
 
 根因：新版多题识别里一道都没认出来时后端不建空题，只回 questions=[]
-+ 失败原因；前端 renderDrafts 的失败卡只有手动录入，没有重试按钮——
++ 失败原因；前端 renderUploadFeedback 的失败卡只有手动录入，没有重试按钮——
 重试按钮只在 draftCard（有 id 的草稿）上才有，没草稿就没按钮。用户只能
 重新拍再传，文案却说“不要重拍”，自相矛盾。
 
@@ -69,7 +69,7 @@ def _count(profile=2):
 
 
 def test_failure_card_has_retry_button():
-    body = _fn("renderDrafts")
+    body = _fn("renderUploadFeedback")
     assert "retryFailedUpload" in body, "失败卡上必须有重试识别按钮"
     assert "重试识别" in body, "失败卡按钮文案必须是重试识别"
     assert "用同一张图再认一次，不用重新拍" in body, "失败卡要写清不用重新拍"
@@ -89,8 +89,11 @@ def test_retry_failed_upload_reuploads_same_file():
     assert "failedUploads[idx]" in body or "failedUploads[" in body
     assert "FormData" in body and "/api/questions/upload" in body, \
         "重试要拿暂存的图再调一次上传接口"
-    assert "draftCard" in body, "重试成功要把失败卡换成草稿卡"
-    assert "updateConfirmBtn" in body, "换成草稿卡后要刷新确认按钮"
+    # 2026-12-03 草稿并进错题列表：重试成功撤掉失败卡、由 loadSubject 重拉渲染，
+    # 新草稿在错题列表里只出现一次，不再就地拼草稿卡
+    assert "loadSubject(curSubject)" in body, "重试成功要重拉学科页，草稿进错题列表"
+    assert "card.remove()" in body, "重试成功要撤掉失败卡"
+    assert "draftCard(d,i)" not in body, "重试成功不再就地拼草稿卡"
 
 
 def test_retry_same_file_after_timeout(monkeypatch):

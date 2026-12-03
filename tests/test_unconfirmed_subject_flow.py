@@ -8,8 +8,10 @@
   根本没有删除按钮；草稿卡也没有删除按钮；后端对未确认题无状态拦截，
   管理员单删/批量删草稿+失败题都是 200、进回收站、可恢复；单删/批量删/
   回收站仍是 require_admin，普通用户 403（test_auth 写死的口径，不擅自改）。
-- 未确认草稿只在学科页显示：#draft 默认隐藏，只有 showSubject 才显示，
-  首页/重练/回收站/设置都不出现；上传完回学科页，不回首页。
+- 未确认草稿只在学科页错题列表里显示（2026-12-03 修草稿跨学科泄露）：
+  全局 #draft 已删，loadSubject 一次按当前学科拉题，未确认的渲染草稿卡、
+  已确认的渲染题库卡，同一道题只出现一次；#subject-feedback 只放上传反馈等
+  非持久内容。首页/重练/回收站/设置都不出现草稿；上传完回学科页，不回首页。
 """
 import os
 import sys
@@ -181,12 +183,15 @@ def test_frontend_no_reviewq_and_subject_handles_unconfirmed():
 
 
 def test_frontend_drafts_only_on_subject_page():
-    """未确认草稿只在学科页显示：#draft 默认隐藏，show() 全藏，上传完回学科页。"""
-    assert '<div id="draft" style="display:none">' in HTML
-    assert "dr.style.display='none'" in HTML
-    assert "dr.style.display=s==='trash'?'none':''" not in HTML
-    assert "dr0.style.display=''" in HTML
-    # 上传/直接录入/拍照录入完都回学科页，不回首页（回首页草稿就看不见了）
-    assert "renderDrafts(drafts,failures,sources,notices); showSubject(curSubject);" in HTML
-    assert "renderDrafts(items,[],[],notices); showSubject(curSubject);" in HTML
+    """未确认草稿只在学科页错题列表里显示：全局 #draft 已删，草稿由 loadSubject
+    按当前学科拉了渲染进错题列表；上传反馈只进学科页内的 subject-feedback。"""
+    assert 'id="draft"' not in HTML and "loadDrafts" not in HTML
+    assert "renderDrafts" not in HTML and "ensureConfirmBtn" not in HTML
+    # 反馈区在学科页 section 内、错题列表上方；草稿卡只由 loadSubject 渲染
+    assert HTML.index('id="sec-subject"') < HTML.index('id="subject-feedback"') < HTML.index('id="subject-list"')
+    assert "isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)" in HTML
+    assert "/api/questions?profile=${pid}&subject=${encodeURIComponent(sub)}" in HTML
+    # 上传/直接录入完先写上传反馈、再回学科页由 loadSubject 渲染新草稿，不回首页
+    assert "renderUploadFeedback(failures,sources,notices);" in HTML
+    assert "renderUploadFeedback([],[],notices); showSubject(curSubject);" in HTML
     assert "show('home'); }" not in HTML

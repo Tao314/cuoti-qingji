@@ -3699,6 +3699,8 @@ def admin_review(qid: int, body: AdminReviewBody, _user=Depends(current_user)):
     关卡——收录只看家长确认（_maybe_admit），调不调这里都不卡录入。"""
     if body.action not in ("approve", "fix"):
         raise HTTPException(400, "action 只能是 approve/fix")
+    if body.profile is None:
+        raise HTTPException(400, "请传 profile")
     with conn() as c:
         q = get_question(c, qid, body.profile)
         if body.action == "approve" and q["needs_manual_crop"]:
@@ -3772,6 +3774,8 @@ def muse_review(qid: int, body: MuseReviewBody, _user=Depends(current_user)):
     收录只看家长确认。"""
     if body.action not in ("approve", "fix", "reject"):
         raise HTTPException(400, "action 只能是 approve/fix/reject")
+    if body.profile is None:
+        raise HTTPException(400, "请传 profile")
     with conn() as c:
         q = get_question(c, qid, body.profile)
         if body.action in ("approve", "fix") and q["needs_manual_crop"]:

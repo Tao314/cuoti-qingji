@@ -1,6 +1,6 @@
 """收集缺口修补回归（2026-12-03 Tristan 定，先修收集再做重练）：
 1. P0 空文本切片卡找不回来：/api/questions 与待审校队列要返回空文本卡；
-   首页/草稿区刷新后也能加载草稿（前端 loadDrafts），不只在上传响应里渲染。
+   首页/草稿区刷新后也能加载草稿（前端 loadSubject 按当前学科重拉），不只在上传响应里渲染。
 2. P0 Word 导入断：Word 文本卡（original_image=''）点“识别错题”不再必 400，
    走纯文本识别；正确答案/错因/知识点全空时确认能走，带手填提示，不静默 400。
 3. P1 PDF 识别失败页面不丢图：某页识别失败时该页留 failed 卡、页图还在，
@@ -123,12 +123,13 @@ def test_empty_text_failed_card_listed_and_queued(monkeypatch):
 
 
 def test_frontend_loads_drafts_on_refresh():
-    """草稿区刷新后也能加载：loadAll 调 loadDrafts，loadDrafts 按当前档案
-    拉 /api/questions 里的未确认草稿（不是只在上传响应里渲染）。"""
+    """草稿区刷新后也能加载：进学科页即由 loadSubject 按当前档案+当前学科
+    拉 /api/questions?subject= 里的未确认草稿（不是只在上传响应里渲染）；
+    全局 loadDrafts 已删（2026-12-03 修草稿跨学科泄露，草稿并进错题列表）。"""
     html = open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8").read()
-    assert "loadDrafts()" in html
-    assert "await loadDrafts()" in html
-    assert "/api/questions?profile=${pid}" in html
+    assert "loadDrafts" not in html
+    assert "isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)" in html
+    assert "/api/questions?profile=${pid}&subject=${encodeURIComponent(sub)}" in html
 
 
 # ---------- 缺口 2：Word 导入不断 ----------
@@ -292,7 +293,9 @@ def test_confirm_enters_today_review_before_analysis(monkeypatch):
 # ---------- 补充：只留收集 + 重练两条线，前端入口隐藏 ----------
 def test_frontend_only_collection_and_review_entries():
     """导航只剩收集/重练线：分析/变式/计划入口不在页面上；设置页只留 LLM +
-    提示词设置（孩子管理/用户管理/清理空题入口隐藏，代码和接口留着）。"""
+    提示词设置 + 孩子管理（用户管理/清理空题入口隐藏，代码和接口留着）。
+    孩子管理 2026-12-03 23:13 Tristan 让找回来：设置页卡片恢复显示，
+    进设置页即调 loadKids 拉列表。"""
     html = open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8").read()
     assert 'data-page="analysis"' not in html
     assert 'data-page="variant"' not in html
@@ -303,3 +306,6 @@ def test_frontend_only_collection_and_review_entries():
     assert 'style="display:none"><h3>清理空题</h3>' in html
     assert 'data-page="review"' in html and 'data-page="reviewq"' not in html
     assert "提示词设置" in html and "系统设置 · LLM" in html
+    # 孩子管理已恢复：卡片不再 display:none，进设置页调 loadKids
+    assert '<div class="card" id="kids-card">' in html
+    assert "loadPrompts(); loadKids();" in html
