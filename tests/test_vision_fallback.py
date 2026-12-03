@@ -109,7 +109,7 @@ def test_vision_429_falls_back_to_second_model(tmp_path, monkeypatch):
     client = _patch(monkeypatch, [FakeResp(429, err=_err429_1302()),
                                   FakeResp(200, GOOD_JSON)])
     out = _run(llm_mod.vision_extract(_img(tmp_path), subject_hint="语文", config=CFG))
-    assert out["correct_answer"] == "B"
+    assert out["correct_answer"] == ""  # 第一阶段只录题目+孩子答案，不输出正确答案
     assert out["vision_model_used"] == "glm-4.6v-flash"
     assert len(client.calls) == 2
     assert [c["model"] for c in client.calls] == ["glm-5.3-flash", "glm-4.6v-flash"]

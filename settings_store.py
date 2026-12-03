@@ -120,3 +120,5 @@ def get_llm_config(provider: str | None = None) -> dict:
         "vision_fallback_model": get_setting(f"{p}_vision_fallback_model"),
         "text_model": get_setting(f"{p}_text_model"),
     }
+
+

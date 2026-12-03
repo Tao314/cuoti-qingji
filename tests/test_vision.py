@@ -112,8 +112,8 @@ def test_vision_extracts_json_from_non_json_text(tmp_path, monkeypatch):
     img.write_bytes(_img_bytes())
     _patch(monkeypatch, [FakeResp(200, "```json\n" + GOOD_JSON + "\n```")])
     out = _run(llm_mod.vision_extract(str(img), subject_hint="语文", config=CFG))
-    assert out["correct_answer"] == "B"
-    assert out["knowledge_points"] == ["拼音"]
+    assert out["correct_answer"] == ""  # 第一阶段只录题目+孩子答案，不输出正确答案
+    assert out["knowledge_points"] == []  # 第一阶段不输出知识点，后端补空
 
 
 def test_vision_401_does_not_retry(monkeypatch):

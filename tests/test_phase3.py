@@ -210,4 +210,6 @@ def test_no_hardcoded_deployment_domain():
     assert "<你的域名>" in deploy
     html = open(os.path.join(base, "static/index.html"), encoding="utf-8").read()
     assert "fetch(`http" not in html and 'fetch("http' not in html
-    assert "/api/" in html and "/uploads/" in html
+    # 前端只用相对路径调接口；原图识别后不再在页面上展示（2026-12-02 Tristan
+    # 定：只显示已识别的题目文本），所以 /uploads/ 不再出现在前端里
+    assert "/api/" in html and "/uploads/" not in html

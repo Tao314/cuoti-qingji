@@ -109,7 +109,7 @@ def test_user_role_same_permissions_except_user_management_and_password():
                                           "result": "correct",
                                           "idempotency_key": "viewer-rev-1"})
     assert r.status_code == 200, r.text
-    # 权限一致：改字段、删题、系统设置、改档案、审校通过，普通用户都能做
+    # 权限一致：改字段、系统设置、改档案、审校通过，普通用户都能做；删题只管理员
     assert viewer.put(f"/api/questions/{q['id']}?profile=1",
                       json={"question_text": "改"}).status_code == 200
     assert viewer.put("/api/settings", json={"llm_provider": "glm"}).status_code == 200
@@ -119,7 +119,9 @@ def test_user_role_same_permissions_except_user_management_and_password():
                        json={"profile": 1, "action": "approve"}).status_code == 200
     assert viewer.put(f"/api/profiles/1", json={"daily_limit": 9}).status_code == 200
     q2 = _mk_confirmed(profile=1)
-    assert viewer.delete(f"/api/questions/{q2['id']}?profile=1").status_code == 200
+    # 删除改软删且仅管理员能删：普通用户 403，管理员 200（进回收站）
+    assert viewer.delete(f"/api/questions/{q2['id']}?profile=1").status_code == 403
+    assert admin.delete(f"/api/questions/{q2['id']}?profile=1").status_code == 200
     # 唯一区别：管用户（添加新用户、改密码）只管理员
     assert viewer.post("/api/admin/users", json={"username": "x", "password": "x123456"}).status_code == 403
     assert viewer.get("/api/admin/users").status_code == 403

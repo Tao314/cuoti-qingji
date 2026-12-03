@@ -99,7 +99,7 @@ def test_vision_extract_returns_questions_array(monkeypatch, tmp_path):
                                                      "api_key": "k", "vision_model": "deepseek-flash"}))
     assert len(out["questions"]) == 2
     assert out["questions"][1]["question_text"] == "第 2 题"
-    assert out["correct_answer"] == "B"  # 顶层 = 第一道题
+    assert out["correct_answer"] == ""  # 第一阶段只录题目+孩子答案，不输出正确答案  # 顶层 = 第一道题，正确答案第一阶段为空
     assert out["vision_model_used"] == "deepseek-flash"
 
 
@@ -320,8 +320,11 @@ def test_frontend_multi_question_and_reviewq_markup():
     # 切档案时待审校页正开着也重载
     assert "sec-reviewq" in html and "loadReviewQueue()" in html
     # 学科入口只留一处：顶栏拍照科目下拉已删，标题旁只留“+ 添加错题”；
-    # 上传/确认/手动录入的科目都跟当前学科页（curSubject，导航切换的那一处）。
+    # 上传/手动录入的科目跟当前学科页（curSubject，导航切换的那一处）；
+    # 确认时读草稿卡上的学科下拉（默认当前学科，家长可在卡上改）。
     assert 'id="up-subject"' not in html
     assert 'id="btn-add"' in html and "＋ 添加错题" in html
     assert "fd.append('subject',curSubject)" in html
-    assert "subject:curSubject" in html
+    assert 'class="subject-filter"' in html
+    assert "d-sub-" in html
+    assert "subject:($('d-sub-'+id)?$('d-sub-'+id).value:curSubject)" in html

@@ -1,8 +1,8 @@
 """视觉识别提速测试：慢在模型逐 token 生成长 JSON，不在图片上传
 （Tristan 实测一张图只有 302K，压缩尺寸 1600px 不再往下压）。
-改动（ChatGPT 评审后，2026-12-02）：第一阶段只做试卷录入员，提示词约 150-250 字
-（不含 JSON 示例行）、只提 5 个字段（题目/孩子答案/正确答案/知识点/is_wrong）、
-不生成步骤；认图上所有题目（全对/做错/没做都认）；DeepSeek deepseek-flash 默认开
+改动（ChatGPT 评审后，2026-12-02；Tristan 2026-12-02 定第一阶段只录题目 + 孩子答案）：
+第一阶段只做试卷录入员，提示词只录两样、每道题 3 个字段（题目/孩子答案/is_wrong）、
+不输出正确答案、知识点、步骤；认图上所有题目（全对/做错/没做都认）；DeepSeek deepseek-flash 默认开
 思考模式是慢的主因，视觉调用关思考（extra_body thinking disabled，GLM 不动）；
 视觉输出上限 max_tokens 先测 3000、上传总预算 55 秒；步骤第二阶段文本模型异步补。
 _llm 层全部 mock httpx，不联网、不用真 Key。"""
@@ -70,32 +70,33 @@ def test_upload_vision_timeout_is_55():
 
 
 def test_vision_max_tokens_cap():
-    """视觉输出上限先测 3000 token：第一阶段只提 5 个字段、不生成步骤，输出量
+    """视觉输出上限先测 3000 token：第一阶段只提 3 个字段、不生成步骤，输出量
     已大幅缩水；3000 够 10 道题用，再低会截断 JSON。"""
     assert llm_mod.VISION_MAX_TOKENS == 3000
 
 
 def test_vision_prompt_is_short_and_limits_output():
-    """第一阶段提示词约 150-250 字（不含 JSON 示例行），核心就是 Tristan
-    在 DeepSeek 网页版说的那句“把图片里的每一道题识别出来”；只提 5 个字段
-    （题目/孩子答案/正确答案/知识点/is_wrong），不生成解题步骤、不分析错因，
-    模型只当试卷录入员、不当老师。认图上所有题目，全对/做错/没做都认。
-    删掉的字段（题型/看到的错/推测错因/置信度/needs_review/解题步骤）提示词里
-    一个字不提，后端补默认值、步骤第二阶段再补。"""
+    """第一阶段提示词只录题目 + 孩子答案两样，每道题 3 个字段
+    （question_text、student_answer、is_wrong），不输出正确答案、知识点、
+    解题步骤、不分析错因，模型只当试卷录入员、不当老师。认图上所有题目，
+    全对/做错/没做都认。删掉的字段提示词里一个字不提，后端补空、
+    第二阶段分析再补。"""
     p = llm_mod.VISION_SYSTEM_PROMPT
-    # Tristan 定的最终版，一字不改（2026-12-02）
+    # 提示词两段式（任务说明 + 固定输出格式）：原句一字不动，只是任务在前、
+    # 格式在后，格式开头多一句固定约束（优先级高于任务说明，ChatGPT 存储方案要求）
     expected = (
-        "把图片里的每一道题识别出来。\n"
+        "把图片里的每一道题识别出来，只录题目和孩子答案。\n"
+        "题干只认印的字（含印的拼音），手写不进题干；孩子答案原样录（含手写拼音），认不准写空。\n"
+        "以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。\n"
         "只输出合法 JSON，不输出其他内容：{\"questions\": [...]}。\n"
-        "每道题只有 5 个字段：question_text、student_answer、correct_answer、knowledge_points、is_wrong。\n"
-        "认不准的字段写空，不要猜。"
+        "每道题只有 3 个字段：question_text、student_answer、is_wrong。"
     )
     assert p == expected, p
-    assert "question_text" in p and "student_answer" in p and "correct_answer" in p
-    assert "knowledge_points" in p and "is_wrong" in p
-    assert "不要猜" in p  # 认不准写空，不要猜
-    for dropped in ("question_type", "observed_error", "error_reason",
-                    "confidence", "needs_review", "solution_steps"):
+    assert "question_text" in p and "student_answer" in p and "is_wrong" in p
+    assert "认不准写空" in p
+    for dropped in ("correct_answer", "knowledge_points", "question_type",
+                    "observed_error", "error_reason", "confidence",
+                    "needs_review", "solution_steps"):
         assert dropped not in p, dropped
     assert "最多 3 步" not in p  # 步骤不在第一阶段生成
 
@@ -109,7 +110,7 @@ def test_vision_call_sends_max_tokens_and_disables_thinking(tmp_path, monkeypatc
                         lambda timeout=None: client)
     out = asyncio.run(llm_mod.vision_extract(_img(tmp_path), subject_hint="语文",
                                              config=CFG, upload_mode=True))
-    assert out["correct_answer"] == "B"
+    assert out["correct_answer"] == ""  # 第一阶段只录题目+孩子答案，不输出正确答案
     assert len(client.calls) == 1  # deepseek-flash 单模型，无兜底串行等待
     assert client.calls[0]["max_tokens"] == 3000
     assert client.calls[0]["model"] == "deepseek-flash"

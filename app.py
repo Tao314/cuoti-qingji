@@ -8,12 +8,15 @@ APP_VERSION = "0.1.0"
 RELEASE_DATE = "2026-12-02"
 import asyncio
 import hashlib
+import io
 import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sqlite3
+import statistics
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -32,23 +35,574 @@ except ImportError:  # pragma: no cover
 import llm as llm_mod
 import settings_store as settings
 
+try:
+    import pymupdf  # PDF 按页转图走视觉识别
+except ImportError:
+    pymupdf = None
+try:
+    from docx import Document as _DocxDocument  # Word 按题号切题
+except ImportError:
+    _DocxDocument = None
+
 logger = logging.getLogger(__name__)
 
 
-async def _backfill_steps(qid, item, config, grade):
-    """第二阶段后台任务：文本模型补解题步骤，写回该题；失败步骤留空后补，不丢题。
-    上传/重识返回后才跑，不阻塞第一阶段的草稿展示。"""
+# ---------- v1.0 架构分区（单 app.py、单进程；不引 Redis/Celery、不拆微服务） ----------
+# 分区：配置 / 数据库 / 认证 / 数据访问 / 生命周期服务 / AI 任务 / 复习调度 / API 路由 / 后台 Worker。
+
+
+def _now_iso():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def _today_s():
+    return date.today().isoformat()
+
+
+# ---------- 生命周期服务：复习结果唯一入口 ----------
+def apply_review_result(c, q, result, hint_used=False, session_id=None,
+                        duration_seconds=0, idempotency_key=None, answer_text="",
+                        strict=False):
+    """复习结果唯一入口：复习结果+阶段+下次时间+连续答错+掌握/归档同一事务提交，
+    各接口不许各自直接改 stage/review_status。
+    返回 (is_duplicate, review_dict, question_dict)。"""
+    if idempotency_key:
+        dup = c.execute("SELECT * FROM reviews WHERE idempotency_key=?", (idempotency_key,)).fetchone()
+        if dup:
+            return True, dict(dup), dict(q)
+    if q["recognition_status"] != "confirmed":
+        raise HTTPException(400, "草稿题不能复习，先确认")
+    if (q["review_status"] or "pending") != "pending":
+        raise HTTPException(400, "这道题已归档或在回收站，不能再复习")
+    if strict:
+        if (q["analysis_status"] or "success") != "success":
+            raise HTTPException(400, "这道题还在等 AI 分析完成，分析成功后才能复习")
+        if q["difficult"]:
+            raise HTTPException(400, "这道题已标记持续困难，先暂停机械重复")
+    today_d = date.today()
+    today_s = today_d.isoformat()
+    stage_before = q["interval_stage"]
+    hint = 1 if hint_used else 0
+    if result == "correct" and not hint_used:
+        # 独立答对：进一档；走完 6 档归档，mastery_status 仍 learning
+        # （六阶段完成≠掌握，掌握留给第二步变式验证，不要混）。
+        stage_after = min(stage_before + 1, len(INTERVALS))
+        nxt = next_review_from(today_d, stage_after)
+        mastered = stage_after >= len(INTERVALS)
+        c.execute("""UPDATE questions SET interval_stage=?, correct_count=correct_count+1,
+                     consecutive_wrong=0, difficult=0, total_review_count=total_review_count+1,
+                     last_review_at=?, next_review_date=?,
+                     review_status=?, archived_at=?, updated_at=datetime('now','localtime')
+                     WHERE id=?""",
+                  (stage_after, _now_iso(), nxt,
+                   "archived" if mastered else "pending",
+                   _now_iso() if mastered else (q["archived_at"] or ""), q["id"]))
+        independent = 1
+    elif result == "correct":
+        # 提示后答对：result 记 correct，但不推进阶段、不清连续答错、不计 correct_count
+        stage_after = stage_before
+        c.execute("""UPDATE questions SET total_review_count=total_review_count+1,
+                     last_review_at=?, updated_at=datetime('now','localtime') WHERE id=?""",
+                  (_now_iso(), q["id"]))
+        independent = 0
+    else:
+        # 答错：回 0 阶段，次日再来；连续答错 3 次标记持续困难
+        stage_after = 0
+        cw = (q["consecutive_wrong"] or 0) + 1
+        c.execute("""UPDATE questions SET interval_stage=0, wrong_count=wrong_count+1,
+                     consecutive_wrong=?, difficult=?, total_review_count=total_review_count+1,
+                     last_review_at=?, next_review_date=?, updated_at=datetime('now','localtime')
+                     WHERE id=?""",
+                  (cw, 1 if cw >= 3 else 0, _now_iso(),
+                   (today_d + timedelta(days=1)).isoformat(), q["id"]))
+        independent = 0
+    cur = c.execute("""INSERT INTO reviews (question_id, profile_id, review_date, result,
+                     duration_seconds, idempotency_key, session_id, stage_before, stage_after,
+                     hint_used, independent_correct, answer_text, reviewed_at)
+                     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                  (q["id"], q["profile_id"], today_s, result, max(0, duration_seconds),
+                   idempotency_key, session_id, stage_before, stage_after, hint,
+                   independent, answer_text or "", _now_iso()))
+    review = dict(c.execute("SELECT * FROM reviews WHERE id=?", (cur.lastrowid,)).fetchone())
+    if session_id:
+        n = c.execute("SELECT COUNT(*) FROM reviews WHERE session_id=?", (session_id,)).fetchone()[0]
+        c.execute("UPDATE review_sessions SET question_count=? WHERE id=?", (n, session_id))
+    for r in c.execute("SELECT knowledge_point_id FROM question_knowledge_points WHERE question_id=?", (q["id"],)):
+        _refresh_kp_stats(c, q["profile_id"], r["knowledge_point_id"])
+    return False, review, dict(c.execute("SELECT * FROM questions WHERE id=?", (q["id"],)).fetchone())
+
+
+# ---------- AI 任务：分析结果回填 + Worker ----------
+def _apply_analysis_result(c, qid, res):
+    """把一次 AI 分析结果写回题目：只补空字段，人工已填不覆盖；
+    有了正确答案重算 is_wrong。调用方负责事务。"""
+    row = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
+    if not row:
+        return False
+    cur = dict(row)
+    updates, params = [], []
+    if res.get("correct_answer") and not (cur["correct_answer"] or "").strip():
+        updates.append("correct_answer=?")
+        params.append(res["correct_answer"])
+    if res.get("error_reason") and not (cur["error_reason"] or "").strip():
+        updates.append("error_reason=?")
+        params.append(res["error_reason"])
+    if res.get("knowledge_points") and not json.loads(cur["knowledge_points"] or "[]"):
+        updates.append("knowledge_points=?")
+        params.append(json.dumps(res["knowledge_points"], ensure_ascii=False))
+    if res.get("solution_steps") and not json.loads(cur["solution_steps"] or "[]"):
+        updates.append("solution_steps=?")
+        params.append(json.dumps(res["solution_steps"], ensure_ascii=False))
+    # AI 原始判断快照（家长改了也不丢，确认页可对照看）：
+    # 知识点只记 AI 给的标准名以内的部分——AI 编的新词进不了快照；
+    # 错因分类由错因文字派生（提示词格式已冻结，AI 不直接输出该字段）。
+    if res.get("knowledge_points"):
+        ai_kps = [str(x).strip() for x in res["knowledge_points"] if str(x).strip()][:2]
+        if ai_kps:
+            updates.append("ai_knowledge_points=?")
+            params.append(json.dumps(ai_kps, ensure_ascii=False))
+    et = None
+    if res.get("error_reason"):
+        et = _classify_error_type(res["error_reason"])
+        updates.append("ai_error_type=?")
+        params.append(et)
+    # 错因字段：人工改过的不覆盖；没填的按 AI 派生填，派生不出就归待判断。
+    if not (cur["error_type"] or "").strip() and not (cur["error_type_manual"] or 0):
+        updates.append("error_type=?")
+        params.append(et or "待判断")
+    ca = res.get("correct_answer") or cur["correct_answer"]
+    sa = cur["student_answer"] or ""
+    if ca:
+        updates.append("is_wrong=?")
+        params.append(1 if (sa.strip() and sa.strip() != ca.strip()) else 0)
+    if updates:
+        c.execute(f"UPDATE questions SET {', '.join(updates)} WHERE id=?", (*params, qid))
+    return bool(updates)
+
+
+def _create_analysis_task(c, qid):
+    """收录确认后建分析任务：已有待处理/处理中任务不重复建；已有成功任务不再建。"""
+    row = c.execute("""SELECT * FROM ai_tasks WHERE question_id=? AND task_type='analysis'
+                       AND status IN ('pending','processing')""", (qid,)).fetchone()
+    if row:
+        return dict(row)
+    done = c.execute("""SELECT 1 FROM ai_tasks WHERE question_id=? AND task_type='analysis'
+                        AND status='success'""", (qid,)).fetchone()
+    if done:
+        return None
+    cur = c.execute("INSERT INTO ai_tasks (question_id, task_type, status) VALUES (?, 'analysis', 'pending')",
+                    (qid,))
+    return dict(c.execute("SELECT * FROM ai_tasks WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+def _claim_ai_task():
+    """短事务领一个 pending 任务（改 processing）；没活返回 None。"""
+    with conn() as c:
+        row = c.execute("SELECT * FROM ai_tasks WHERE status='pending' ORDER BY created_at LIMIT 1").fetchone()
+        if not row:
+            return None
+        cur = c.execute("UPDATE ai_tasks SET status='processing', started_at=? WHERE id=? AND status='pending'",
+                        (_now_iso(), row["id"]))
+        if cur.rowcount == 0:
+            return None
+        return dict(row)
+
+
+def _fail_ai_task(task, msg):
+    """任务失败：retry_count+1；到 max_retries 标 failed，题目 analysis_status='failed'；
+    没到则放回 pending 等下一轮重试。"""
+    retry = (task["retry_count"] or 0) + 1
+    failed = retry >= (task["max_retries"] or 3)
+    with conn() as c:
+        if failed:
+            c.execute("""UPDATE ai_tasks SET status='failed', retry_count=?, error_message=?, finished_at=?
+                         WHERE id=?""", (retry, msg[:500], _now_iso(), task["id"]))
+            c.execute("UPDATE questions SET analysis_status='failed' WHERE id=?", (task["question_id"],))
+        else:
+            c.execute("""UPDATE ai_tasks SET status='pending', retry_count=?, error_message=?, started_at=''
+                         WHERE id=?""", (retry, msg[:500], task["id"]))
+    return True
+
+
+async def _process_ai_tasks_once():
+    """Worker 处理一个待处理任务：只传题目+孩子答案文本，不传图。
+    AI 请求期间不持有 SQLite 写事务（领任务、保存结果各是短事务）。
+    返回 True=处理了一个（成功或失败），False=无待处理。"""
+    task = _claim_ai_task()
+    if not task:
+        return False
+    qid = task["question_id"]
+    with conn() as c:
+        q = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
+        prof = None
+        if q:
+            prof = c.execute("SELECT * FROM profiles WHERE id=?", (q["profile_id"],)).fetchone()
+    if not q:
+        with conn() as c:
+            c.execute("UPDATE ai_tasks SET status='failed', error_message='题目不存在', finished_at=? WHERE id=?",
+                      (_now_iso(), task["id"]))
+        return True
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        cands = [name for _, name in _kp_candidates(c, q["subject"] or "", prof["grade"] if prof else "")]
     try:
-        steps = await llm_mod.generate_solution_steps(
-            item.get("question_text") or "", item.get("student_answer") or "",
-            item.get("correct_answer") or "", item.get("knowledge_points") or [],
-            subject=item.get("subject") or "", grade=grade, config=config)
-        if steps:
-            with conn() as c:
-                c.execute("UPDATE questions SET solution_steps=? WHERE id=?",
-                          (json.dumps(steps, ensure_ascii=False), qid))
-    except Exception as e:  # 后台任务永不抛到请求里
-        logger.warning("题 %s 补步骤失败（步骤留空后补）：%s", qid, e)
+        res = await llm_mod.analyze_question(
+            q["question_text"] or "", q["student_answer"] or "",
+            subject=q["subject"] or "", grade=prof["grade"] if prof else "", config=cfg,
+            candidate_kps=cands)
+    except Exception as e:
+        return _fail_ai_task(task, str(e))
+    with conn() as c:
+        # 先把分析状态翻成 success，再同步知识点匹配状态（_sync 按它定 matched/unmatched）
+        c.execute("UPDATE questions SET analysis_status='success' WHERE id=?", (qid,))
+        _apply_analysis_result(c, qid, res)
+        _sync_question_kps(c, qid)
+        c.execute("UPDATE ai_tasks SET status='success', finished_at=? WHERE id=?", (_now_iso(), task["id"]))
+    return True
+
+
+def recover_stale_ai_tasks():
+    """服务启动时把超时的 processing 任务（started_at 超过 10 分钟未完成）放回 pending。"""
+    cutoff = (datetime.now() - timedelta(minutes=10)).isoformat(timespec="seconds")
+    with conn() as c:
+        c.execute("""UPDATE ai_tasks SET status='pending', started_at=''
+                     WHERE status='processing' AND started_at<>'' AND started_at<?""", (cutoff,))
+
+
+_AI_WORKER_BUSY = False
+
+
+async def _ai_worker_kick():
+    """确认后立刻触发一次处理（不干等轮询）；同一时间只跑一个处理循环。"""
+    global _AI_WORKER_BUSY
+    if _AI_WORKER_BUSY:
+        return
+    _AI_WORKER_BUSY = True
+    try:
+        while await _process_ai_tasks_once():
+            pass
+    except Exception as e:
+        logger.warning("AI 任务处理异常：%s", e)
+    finally:
+        _AI_WORKER_BUSY = False
+
+
+async def _ai_worker_loop():
+    while True:
+        try:
+            recover_stale_ai_tasks()
+            await _ai_worker_kick()
+        except Exception as e:
+            logger.warning("AI Worker 循环异常：%s", e)
+        await asyncio.sleep(5)
+
+
+# ---------- 判重 ----------
+_PUNCT = " \t\n\r，。、；：？！·…—-_.,;:?!()（）【】《》\"'“”‘’"
+
+
+def _norm_dup_text(text):
+    """查重归一化：全角符号先折成半角，再去掉空白/标点。"""
+    t = str(text or "")
+    t = "".join(chr(ord(ch) - 0xFEE0) if 0xFF01 <= ord(ch) <= 0xFF5E else ch for ch in t)
+    t = t.replace("　", " ")
+    return re.sub(r"[\s" + re.escape(_PUNCT) + r"]+", "", t)
+
+
+def _find_duplicate(c, profile_id, question_text, exclude_id=None):
+    """按题干查重：去掉空白/标点后完全相同，或前 30 字符相同算重复。"""
+    norm = _norm_dup_text(question_text)
+    if not norm:
+        return None
+    rows = c.execute("""SELECT * FROM questions WHERE profile_id=? AND recognition_status='confirmed'
+                        AND deleted_at IS NULL AND id<>?""", (profile_id, exclude_id or -1)).fetchall()
+    for r in rows:
+        other = _norm_dup_text(r["question_text"])
+        if not other:
+            continue
+        if other == norm or (len(norm) >= 30 and len(other) >= 30 and other[:30] == norm[:30]):
+            return r
+    return None
+
+
+def _link_duplicate(c, qid, other_id):
+    """判重关联：存规范顺序（小 id 在前），防 A-B/B-A 重复。"""
+    a, b = (qid, other_id) if qid < other_id else (other_id, qid)
+    c.execute("""INSERT OR IGNORE INTO question_relations
+                 (question_id, related_question_id, relation_type) VALUES (?,?, 'duplicate')""", (a, b))
+
+
+# ---------- 知识点标准库：匹配 + 统计 ----------
+def _norm_kp_name(name):
+    return re.sub(r"\s+", "", str(name or "")).strip().lower()
+
+
+def _match_kp_id(c, subject, kp_name, grade=None):
+    """在标准库里按名字/别名匹配（同科目内）；找不到返回 None（待归类，不新建）。
+    grade 给了还要校验适用年级：AI 不能把四年级的点安到初三题上，也不能编 ID
+    ——编的名字匹配不上就不建关联。"""
+    norm = _norm_kp_name(kp_name)
+    if not norm:
+        return None
+    rows = c.execute("SELECT id, name, aliases, grades FROM knowledge_points WHERE subject=?", (subject,)).fetchall()
+    for r in rows:
+        if grade:
+            try:
+                grades = json.loads(r["grades"] or "[]")
+            except (json.JSONDecodeError, TypeError):
+                grades = []
+            if grades and grade not in grades:
+                continue
+        if _norm_kp_name(r["name"]) == norm:
+            return r["id"]
+        try:
+            aliases = json.loads(r["aliases"] or "[]")
+        except (json.JSONDecodeError, TypeError):
+            aliases = []
+        if any(_norm_kp_name(a) == norm for a in aliases):
+            return r["id"]
+    return None
+
+
+def _refresh_kp_stats(c, profile_id, kp_id):
+    """从题目+关联+复习记录重算该孩子该知识点的统计（单一事实来源）。"""
+    row = c.execute("""SELECT COUNT(*) n, COALESCE(SUM(wrong_count),0) w
+                       FROM questions q JOIN question_knowledge_points l ON l.question_id=q.id
+                       WHERE q.profile_id=? AND l.knowledge_point_id=? AND q.deleted_at IS NULL""",
+                    (profile_id, kp_id)).fetchone()
+    rev = c.execute("""SELECT COUNT(*) n, COALESCE(SUM(CASE WHEN r.result='correct' THEN 1 ELSE 0 END),0) ok
+                       FROM reviews r JOIN question_knowledge_points l ON l.question_id=r.question_id
+                       WHERE r.profile_id=? AND l.knowledge_point_id=?""",
+                    (profile_id, kp_id)).fetchone()
+    wrow = c.execute("""SELECT COALESCE(SUM(CASE WHEN l.is_primary=1 THEN 1.0 ELSE 0.5 END),0) w
+                        FROM questions q JOIN question_knowledge_points l ON l.question_id=q.id
+                        WHERE q.profile_id=? AND l.knowledge_point_id=? AND q.deleted_at IS NULL""",
+                     (profile_id, kp_id)).fetchone()
+    c.execute("""INSERT INTO student_knowledge_stats
+                 (profile_id, knowledge_point_id, question_count, wrong_count, review_count, correct_count,
+                  weighted_question_count, last_updated)
+                 VALUES (?,?,?,?,?,?,?,?)
+                 ON CONFLICT(profile_id, knowledge_point_id) DO UPDATE SET
+                   question_count=excluded.question_count, wrong_count=excluded.wrong_count,
+                   review_count=excluded.review_count, correct_count=excluded.correct_count,
+                   weighted_question_count=excluded.weighted_question_count,
+                   last_updated=excluded.last_updated""",
+              (profile_id, kp_id, row["n"], row["w"], rev["n"], rev["ok"], wrow["w"], _now_iso()))
+
+
+def _sync_question_kps(c, qid):
+    """按题目当前的 knowledge_points（自由文本）匹配标准库，重建关联：
+    第一个匹配到的是主知识点，最多再带 2 个辅助；一个都匹配不到就不建关联
+    （待归类，自由文字保留，允许自定义知识点；匹配失败不算分析失败）。
+    同时写匹配状态：matched=已链上标准库，pending=还没分析完，
+    unmatched=分析完了但没匹配上。"""
+    q = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
+    if not q:
+        return
+    prof = c.execute("SELECT * FROM profiles WHERE id=?", (q["profile_id"],)).fetchone()
+    grade = prof["grade"] if prof else ""
+    try:
+        names = json.loads(q["knowledge_points"] or "[]")
+    except (json.JSONDecodeError, TypeError):
+        names = []
+    matched = []
+    for n in names:
+        kid = _match_kp_id(c, q["subject"], n, grade=grade)
+        if kid and kid not in matched:
+            matched.append(kid)
+    old = [r[0] for r in c.execute(
+        "SELECT knowledge_point_id FROM question_knowledge_points WHERE question_id=?", (qid,))]
+    c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
+    for i, kid in enumerate(matched[:3]):
+        c.execute("""INSERT INTO question_knowledge_points
+                     (question_id, knowledge_point_id, is_primary) VALUES (?,?,?)""",
+                  (qid, kid, 1 if i == 0 else 0))
+    if matched:
+        status = "matched"
+    elif (q["analysis_status"] or "pending") == "success":
+        status = "unmatched"
+    else:
+        status = "pending"
+    c.execute("UPDATE questions SET kp_match_status=? WHERE id=?", (status, qid))
+    for kid in set(old) | set(matched[:3]):
+        _refresh_kp_stats(c, q["profile_id"], kid)
+
+
+def _kp_weak_score(question_count, repeat_count, review_count, correct_count, last_days):
+    """综合薄弱度：错题频率 30% + 重复错误 30% + 重练表现 25% + 时间衰减 15%。
+    freq：题数/5 封顶；repeat：反复错（错≥2 次）的题占比；
+    review：1-做对率（无复习记录取 0.5）；decay：最近 7 天内有活动为 1，
+    30 天后为 0，线性衰减。"""
+    n = question_count or 0
+    if n == 0:
+        return 0.0
+    freq = min(1.0, n / 5.0)
+    repeat = min(1.0, (repeat_count or 0) / n)
+    review_perf = (1.0 - (correct_count or 0) / review_count) if review_count else 0.5
+    decay = max(0.0, 1.0 - max(0, last_days or 0) / 30.0)
+    return round(0.30 * freq + 0.30 * repeat + 0.25 * review_perf + 0.15 * decay, 4)
+
+
+# ---------- 复习调度：候选池 + 场次 ----------
+# ---------- 错题分类（第一期）：学科必选、标准知识点核心、主错因必选 ----------
+# 错因固定 7 类全学科通用 + 待判断（ChatGPT 分类方案，2026-12-03；上一版 9 类作废）。
+# 粗心不是万能分类：关键词对不上的一律归待判断，不猜、不一律标粗心。
+ERROR_TYPES = ("概念不清", "知识遗忘", "方法错误", "审题错误", "计算错误", "表达错误", "粗心失误", "待判断")
+ERROR_TYPES_REAL = ERROR_TYPES[:-1]  # 去掉待判断：次错因只能是 7 类真错因
+
+
+def _check_error_type(v, *, allow_pending=True):
+    """错因校验：空=未填；否则必须是固定分类里的值。"""
+    if v is None or v == "":
+        return ""
+    if v not in (ERROR_TYPES if allow_pending else ERROR_TYPES_REAL):
+        raise HTTPException(400, f"错因类型只能是固定分类：{'/'.join(ERROR_TYPES)}")
+    return v
+
+
+def _check_error_type_secondary(v, primary):
+    """次错因：可选；填了必须是 7 类真错因之一，且不能和主错因相同；
+    填了次错因要先填主错因。"""
+    if v is None or v == "":
+        return ""
+    if not (primary or ""):
+        raise HTTPException(400, "填了次错因要先填主错因")
+    if v not in ERROR_TYPES_REAL:
+        raise HTTPException(400, f"次错因只能是固定 7 类之一：{'/'.join(ERROR_TYPES_REAL)}")
+    if v == primary:
+        return ""
+    return v
+
+
+# 错因关键词映射（只看错因文字，关键词对不上就归待判断，不猜）：
+# 分析提示词格式已冻结、AI 不直接输出错因字段，所以第一期由错因文字派生；
+# 家长在确认/编辑时可改，人工优先。
+_ERROR_TYPE_KEYWORDS = (
+    ("概念不清", ("概念", "定义", "理解", "不懂", "不知道是什么")),
+    ("知识遗忘", ("忘记", "忘了", "记不清", "想不起来", "遗忘")),
+    ("方法错误", ("方法", "思路", "策略", "用错方法", "选错")),
+    ("审题错误", ("审题", "看错", "漏看", "题意", "读错", "看漏")),
+    ("计算错误", ("计算", "算错", "口算", "进位", "退位", "小数点", "加减")),
+    ("表达错误", ("书写", "表达", "格式", "单位", "写错", "符号")),
+    ("粗心失误", ("粗心", "马虎", "不小心", "大意")),
+)
+
+
+def _classify_error_type(error_reason):
+    """从错因文字派生固定错因分类；对不上关键词就归待判断（不猜）。"""
+    text = (error_reason or "").strip()
+    if not text:
+        return "待判断"
+    for name, kws in _ERROR_TYPE_KEYWORDS:
+        if any(kw in text for kw in kws):
+            return name
+    return "待判断"
+
+
+def _kp_candidates(c, subject, grade):
+    """后端先按年级+学科筛候选：只给种子库里该科该年级的点（第一期 35 点种子，
+    453 点全量导入是第二期）。返回 [(id, name)]，供 AI 从中选。"""
+    rows = c.execute("SELECT * FROM knowledge_points WHERE subject=? ORDER BY domain, name",
+                     (subject,)).fetchall()
+    out = []
+    for r in rows:
+        try:
+            grades = json.loads(r["grades"] or "[]")
+        except json.JSONDecodeError:
+            grades = []
+        if grade and grades and grade not in grades:
+            continue
+        out.append((r["id"], r["name"]))
+    return out
+
+
+def _review_candidates(c, profile_id, today_s):
+    """每日复习候选池：已确认、学习中、待复习、分析成功、未标记困难、未删除、
+    已纳入巩固；按 P0/P1/P2/P3 动态优先级排（跨学科混排，默认不按学科分组）。"""
+    rows = c.execute("""SELECT * FROM questions WHERE profile_id=?
+                        AND recognition_status='confirmed' AND mastery_status='learning'
+                        AND review_status='pending' AND analysis_status='success'
+                        AND difficult=0 AND deleted_at IS NULL AND screen_status='include'""",
+                     (profile_id,)).fetchall()
+    tomorrow_s = (date.today() + timedelta(days=1)).isoformat()
+    two_days_ago = (date.today() - timedelta(days=2)).isoformat()
+    out = []
+    for r in rows:
+        q = dict(r)
+        if q["interval_stage"] == 0 and (q["consecutive_wrong"] or 0) > 0:
+            prio, key2 = 0, f"{1000 - (q['consecutive_wrong'] or 0):04d}"
+        elif q["next_review_date"] and q["next_review_date"] < today_s:
+            prio, key2 = 1, q["next_review_date"]
+        elif (q["collection_status"] == "collected" and q["analysis_status"] == "success"
+              and q["interval_stage"] == 0 and (q["consecutive_wrong"] or 0) == 0
+              and (q["created_at"] or "")[:10] >= two_days_ago):
+            prio, key2 = 2, q["created_at"] or ""
+        elif q["next_review_date"] and q["next_review_date"] <= tomorrow_s:
+            prio, key2 = 3, q["next_review_date"]
+        else:
+            continue
+        q["_prio"] = prio
+        q["_key2"] = key2
+        out.append(q)
+    out.sort(key=lambda q: (q["_prio"], q["_key2"]))
+    return out
+
+
+def _session_public(row):
+    d = dict(row)
+    now = datetime.now()
+    try:
+        deadline = datetime.fromisoformat(d["deadline_at"])
+    except (ValueError, TypeError):
+        deadline = now
+    d["remaining_seconds"] = max(0, int((deadline - now).total_seconds()))
+    if d["status"] == "active" and now > deadline:
+        d["status"] = "expired"
+    return d
+
+
+def _get_today_session(c, profile_id):
+    row = c.execute("SELECT * FROM review_sessions WHERE profile_id=? AND review_date=?",
+                    (profile_id, _today_s())).fetchone()
+    if not row:
+        return None
+    d = _session_public(row)
+    if d["status"] == "expired" and row["status"] == "active":
+        c.execute("UPDATE review_sessions SET status='expired', ended_at=? WHERE id=?",
+                  (row["deadline_at"], row["id"]))
+        d["ended_at"] = row["deadline_at"]
+    return d
+
+
+def _start_session(profile_id):
+    now = datetime.now()
+    started = now.isoformat(timespec="seconds")
+    deadline = (now + timedelta(seconds=DAILY_MINUTES * 60)).isoformat(timespec="seconds")
+    try:
+        with conn() as c:
+            cur = c.execute("""INSERT INTO review_sessions
+                               (profile_id, review_date, started_at, deadline_at, status, question_count)
+                               VALUES (?,?,?,?,'active',0)""",
+                            (profile_id, _today_s(), started, deadline))
+            sid = cur.lastrowid
+    except sqlite3.IntegrityError:
+        # 并发：两个标签页同时开始只产生一个场次（UNIQUE 约束兜底）
+        with conn() as c:
+            row = c.execute("SELECT * FROM review_sessions WHERE profile_id=? AND review_date=?",
+                            (profile_id, _today_s())).fetchone()
+        return _session_public(row)
+    with conn() as c:
+        return _session_public(c.execute("SELECT * FROM review_sessions WHERE id=?", (sid,)).fetchone())
+
+
+def _public_review_question(q):
+    """复习时只给题干：不给正确答案、错因、步骤（复习时默认隐藏）。"""
+    return {"id": q["id"], "profile_id": q["profile_id"], "subject": q["subject"],
+            "question_type": q.get("question_type") or "", "question_text": q["question_text"] or "",
+            "priority": q.get("_prio"), "interval_stage": q["interval_stage"],
+            "consecutive_wrong": q.get("consecutive_wrong") or 0,
+            "next_review_date": q.get("next_review_date")}
+
 
 BASE = Path(__file__).resolve().parent
 DB_PATH = Path(os.environ.get("WQ_DB", BASE / "wrong_questions.db"))
@@ -141,6 +695,31 @@ CREATE TABLE IF NOT EXISTS questions (
   is_variant INTEGER NOT NULL DEFAULT 0,
   needs_review INTEGER NOT NULL DEFAULT 0,
   reviewed_at TEXT DEFAULT '',
+  collection_status TEXT NOT NULL DEFAULT 'collected'
+    CHECK (collection_status IN ('pending_collected','collected','not_collected')),
+  analysis_status TEXT NOT NULL DEFAULT 'success'
+    CHECK (analysis_status IN ('pending','processing','success','failed')),
+  review_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (review_status IN ('pending','reviewing','archived','trash')),
+  consecutive_wrong INTEGER NOT NULL DEFAULT 0,
+  total_review_count INTEGER NOT NULL DEFAULT 0,
+  last_review_at TEXT DEFAULT '',
+  mastered_at TEXT DEFAULT '',
+  archived_at TEXT DEFAULT '',
+  deleted_at TEXT,
+  difficult INTEGER NOT NULL DEFAULT 0,
+  prev_review_status TEXT DEFAULT '',
+  screen_status TEXT NOT NULL DEFAULT 'include'
+    CHECK (screen_status IN ('include','defer','exclude')),
+  screen_reason TEXT DEFAULT '',
+  error_type TEXT DEFAULT '',
+  error_type_secondary TEXT DEFAULT '',
+  kp_match_status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (kp_match_status IN ('matched','pending','unmatched')),
+  kp_manual INTEGER NOT NULL DEFAULT 0,
+  error_type_manual INTEGER NOT NULL DEFAULT 0,
+  ai_knowledge_points TEXT DEFAULT '[]',
+  ai_error_type TEXT DEFAULT '',
   ai_raw_json TEXT DEFAULT '', created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -157,6 +736,10 @@ CREATE TABLE IF NOT EXISTS reviews (
   review_date TEXT NOT NULL, result TEXT NOT NULL CHECK (result IN ('correct','wrong')),
   duration_seconds INTEGER NOT NULL DEFAULT 0 CHECK (duration_seconds >= 0),
   answer_note TEXT DEFAULT '', idempotency_key TEXT UNIQUE,
+  session_id INTEGER REFERENCES review_sessions(id),
+  stage_before INTEGER, stage_after INTEGER,
+  hint_used INTEGER NOT NULL DEFAULT 0, independent_correct INTEGER NOT NULL DEFAULT 0,
+  answer_text TEXT DEFAULT '', reviewed_at TEXT DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS ai_qa (
@@ -194,6 +777,97 @@ CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
 CREATE INDEX IF NOT EXISTS idx_q_profile ON questions(profile_id, subject, next_review_date);
 CREATE INDEX IF NOT EXISTS idx_r_profile ON reviews(profile_id, review_date);
 CREATE INDEX IF NOT EXISTS idx_qa_q ON ai_qa(question_id, created_at);
+-- v1.0：每日复习场次（每孩子每天一个场次，15 分钟硬封顶）
+CREATE TABLE IF NOT EXISTS review_sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  review_date TEXT NOT NULL, started_at TEXT NOT NULL, deadline_at TEXT NOT NULL,
+  ended_at TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'active'
+    CHECK (status IN ('active','completed','expired')),
+  question_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE(profile_id, review_date)
+);
+-- v1.0：AI 后台任务队列（收录确认后才建 analysis 任务）
+CREATE TABLE IF NOT EXISTS ai_tasks (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
+  task_type TEXT NOT NULL DEFAULT 'analysis' CHECK (task_type IN ('recognition','analysis')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','success','failed')),
+  retry_count INTEGER NOT NULL DEFAULT 0, max_retries INTEGER NOT NULL DEFAULT 3,
+  error_message TEXT DEFAULT '', started_at TEXT DEFAULT '', finished_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+-- v1.0：题目关联（判重；question_id 存小 id，防 A-B/B-A 重复）
+CREATE TABLE IF NOT EXISTS question_relations (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
+  related_question_id INTEGER NOT NULL REFERENCES questions(id),
+  relation_type TEXT NOT NULL DEFAULT 'duplicate' CHECK (relation_type IN ('duplicate','similar')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE(question_id, related_question_id, relation_type)
+);
+-- v1.0：复习提示记录（本场每题一次；提交时后端查它算 hint_used）
+CREATE TABLE IF NOT EXISTS review_hints (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL REFERENCES review_sessions(id),
+  question_id INTEGER NOT NULL REFERENCES questions(id),
+  profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE(session_id, question_id)
+);
+-- 两段式提示词：第一段存独立表（不塞 settings），改一次写历史、版本号+1
+CREATE TABLE IF NOT EXISTS kp_library_meta (
+  key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS ai_prompt_configs (
+  prompt_key TEXT PRIMARY KEY, prompt_name TEXT NOT NULL,
+  task_instruction TEXT NOT NULL, default_instruction TEXT NOT NULL,
+  version INTEGER NOT NULL DEFAULT 1,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  updated_by TEXT NOT NULL DEFAULT '', is_active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS ai_prompt_history (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, prompt_key TEXT NOT NULL,
+  version INTEGER NOT NULL, task_instruction TEXT NOT NULL,
+  changed_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  changed_by TEXT NOT NULL DEFAULT '', change_note TEXT DEFAULT ''
+);
+-- 知识点标准库（三级：学科→领域→具体知识点；唯一 ID + 别名 + 适用年级）
+CREATE TABLE IF NOT EXISTS knowledge_points (
+  id TEXT PRIMARY KEY, subject TEXT NOT NULL, domain TEXT NOT NULL DEFAULT '',
+  name TEXT NOT NULL, aliases TEXT NOT NULL DEFAULT '[]',
+  grades TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS question_knowledge_points (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
+  knowledge_point_id TEXT NOT NULL REFERENCES knowledge_points(id),
+  is_primary INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE(question_id, knowledge_point_id)
+);
+CREATE TABLE IF NOT EXISTS student_knowledge_stats (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  knowledge_point_id TEXT NOT NULL REFERENCES knowledge_points(id),
+  question_count INTEGER NOT NULL DEFAULT 0, wrong_count INTEGER NOT NULL DEFAULT 0,
+  review_count INTEGER NOT NULL DEFAULT 0, correct_count INTEGER NOT NULL DEFAULT 0,
+  weighted_question_count REAL NOT NULL DEFAULT 0,
+  last_updated TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE(profile_id, knowledge_point_id)
+);
+CREATE TABLE IF NOT EXISTS student_knowledge_summaries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  knowledge_point_id TEXT NOT NULL REFERENCES knowledge_points(id),
+  summary_json TEXT NOT NULL DEFAULT '{}',
+  mastery_level TEXT NOT NULL DEFAULT '待观察'
+    CHECK (mastery_level IN ('待观察','薄弱','进步中','已掌握')),
+  evidence_question_ids TEXT NOT NULL DEFAULT '[]',
+  generated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  generated_by TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_ai_tasks_status ON ai_tasks(status, created_at);
+CREATE INDEX IF NOT EXISTS idx_qkp_question ON question_knowledge_points(question_id);
+CREATE INDEX IF NOT EXISTS idx_qkp_kp ON question_knowledge_points(knowledge_point_id);
+CREATE INDEX IF NOT EXISTS idx_kps_profile_kp ON student_knowledge_stats(profile_id, knowledge_point_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_profile_date ON review_sessions(profile_id, review_date);
 """
 
 
@@ -216,9 +890,47 @@ def init_db():
                 ("is_variant", "ALTER TABLE questions ADD COLUMN is_variant INTEGER NOT NULL DEFAULT 0"),
                 ("is_wrong", "ALTER TABLE questions ADD COLUMN is_wrong INTEGER NOT NULL DEFAULT 1"),
                 ("needs_review", "ALTER TABLE questions ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0"),
-                ("reviewed_at", "ALTER TABLE questions ADD COLUMN reviewed_at TEXT DEFAULT ''")):
+                ("reviewed_at", "ALTER TABLE questions ADD COLUMN reviewed_at TEXT DEFAULT ''"),
+                ("collection_status", "ALTER TABLE questions ADD COLUMN collection_status TEXT NOT NULL DEFAULT 'collected' CHECK (collection_status IN ('pending_collected','collected','not_collected'))"),
+                ("analysis_status", "ALTER TABLE questions ADD COLUMN analysis_status TEXT NOT NULL DEFAULT 'success' CHECK (analysis_status IN ('pending','processing','success','failed'))"),
+                ("review_status", "ALTER TABLE questions ADD COLUMN review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending','reviewing','archived','trash'))"),
+                ("consecutive_wrong", "ALTER TABLE questions ADD COLUMN consecutive_wrong INTEGER NOT NULL DEFAULT 0"),
+                ("total_review_count", "ALTER TABLE questions ADD COLUMN total_review_count INTEGER NOT NULL DEFAULT 0"),
+                ("last_review_at", "ALTER TABLE questions ADD COLUMN last_review_at TEXT DEFAULT ''"),
+                ("mastered_at", "ALTER TABLE questions ADD COLUMN mastered_at TEXT DEFAULT ''"),
+                ("archived_at", "ALTER TABLE questions ADD COLUMN archived_at TEXT DEFAULT ''"),
+                ("deleted_at", "ALTER TABLE questions ADD COLUMN deleted_at TEXT"),
+                ("difficult", "ALTER TABLE questions ADD COLUMN difficult INTEGER NOT NULL DEFAULT 0"),
+                ("prev_review_status", "ALTER TABLE questions ADD COLUMN prev_review_status TEXT DEFAULT ''"),
+                ("screen_status", "ALTER TABLE questions ADD COLUMN screen_status TEXT NOT NULL DEFAULT 'include' CHECK (screen_status IN ('include','defer','exclude'))"),
+                ("screen_reason", "ALTER TABLE questions ADD COLUMN screen_reason TEXT DEFAULT ''"),
+                ("error_type", "ALTER TABLE questions ADD COLUMN error_type TEXT DEFAULT ''"),
+                ("error_type_secondary", "ALTER TABLE questions ADD COLUMN error_type_secondary TEXT DEFAULT ''"),
+                ("kp_match_status", "ALTER TABLE questions ADD COLUMN kp_match_status TEXT NOT NULL DEFAULT 'pending' CHECK (kp_match_status IN ('matched','pending','unmatched'))"),
+                ("kp_manual", "ALTER TABLE questions ADD COLUMN kp_manual INTEGER NOT NULL DEFAULT 0"),
+                ("error_type_manual", "ALTER TABLE questions ADD COLUMN error_type_manual INTEGER NOT NULL DEFAULT 0"),
+                ("ai_knowledge_points", "ALTER TABLE questions ADD COLUMN ai_knowledge_points TEXT DEFAULT '[]'"),
+                ("ai_error_type", "ALTER TABLE questions ADD COLUMN ai_error_type TEXT DEFAULT ''")):
             if col not in cols:
                 c.execute(ddl)
+        # 之前版本里 deleted_at 默认值是 ''，统一改回 NULL（NULL=未删，幂等）
+        c.execute("UPDATE questions SET deleted_at=NULL WHERE deleted_at=''")
+        # reviews 表加列（场次/阶段/提示/独立答对/答案文本/复习时间）
+        rcols = {r[1] for r in c.execute("PRAGMA table_info(reviews)")}
+        for col, ddl in (
+                ("session_id", "ALTER TABLE reviews ADD COLUMN session_id INTEGER REFERENCES review_sessions(id)"),
+                ("stage_before", "ALTER TABLE reviews ADD COLUMN stage_before INTEGER"),
+                ("stage_after", "ALTER TABLE reviews ADD COLUMN stage_after INTEGER"),
+                ("hint_used", "ALTER TABLE reviews ADD COLUMN hint_used INTEGER NOT NULL DEFAULT 0"),
+                ("independent_correct", "ALTER TABLE reviews ADD COLUMN independent_correct INTEGER NOT NULL DEFAULT 0"),
+                ("answer_text", "ALTER TABLE reviews ADD COLUMN answer_text TEXT DEFAULT ''"),
+                ("reviewed_at", "ALTER TABLE reviews ADD COLUMN reviewed_at TEXT DEFAULT ''")):
+            if col not in rcols:
+                c.execute(ddl)
+        # student_knowledge_stats 加权题数列（主知识点权重 1、次按 0.5）
+        scols = {r[1] for r in c.execute("PRAGMA table_info(student_knowledge_stats)")}
+        if "weighted_question_count" not in scols:
+            c.execute("ALTER TABLE student_knowledge_stats ADD COLUMN weighted_question_count REAL NOT NULL DEFAULT 0")
         # profiles 加 subjects 列：老库现有两娃迁移成按年级默认的四科
         pcols = {r[1] for r in c.execute("PRAGMA table_info(profiles)")}
         if "subjects" not in pcols:
@@ -237,6 +949,87 @@ def init_db():
                       (json.dumps(default_subjects_for_grade("初三"), ensure_ascii=False),))
             c.execute("INSERT INTO profiles (name, grade, daily_limit, subjects) VALUES ('四年级孩子','小学四年级',3,?)",
                       (json.dumps(default_subjects_for_grade("小学四年级"), ensure_ascii=False),))
+        _seed_prompt_configs(c)
+        _seed_kp_library(c)
+        c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('source', '内置种子：九个学科常用知识点（手工整理，35 点）')")
+        c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('license', '内置种子为手工整理，无第三方许可；cn-math-taxonomy（CC BY-NC 4.0）453 点导入是第二期，导入时署名')")
+        c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('version', 'seed-1')")
+        c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('target_points', '453')")
+        # 新列上的索引：必须在 ALTER 加列之后建；放 SCHEMA 里会在旧库升级时先跑、
+        # 列还没加上就报 no such column，服务起不来。
+        c.executescript("""
+CREATE INDEX IF NOT EXISTS idx_questions_profile_status ON questions(profile_id, review_status);
+CREATE INDEX IF NOT EXISTS idx_questions_review_due ON questions(profile_id, review_status, next_review_date);
+CREATE INDEX IF NOT EXISTS idx_reviews_question_time ON reviews(question_id, reviewed_at);
+""")
+
+
+@app.on_event("startup")
+async def _startup_ai_worker():
+    recover_stale_ai_tasks()
+    asyncio.create_task(_ai_worker_loop())
+
+
+# ---------- 两段式提示词：种子配置（没有记录就从代码默认建） ----------
+def _seed_prompt_configs(c):
+    for key, name in llm_mod.PROMPT_STAGES.items():
+        task = llm_mod.TASK_PROMPTS[key]
+        c.execute("INSERT OR IGNORE INTO ai_prompt_configs "
+                  "(prompt_key, prompt_name, task_instruction, default_instruction, version) "
+                  "VALUES (?,?,?,?,1)", (key, name, task, task))
+    rows = c.execute("SELECT prompt_key, task_instruction, version FROM ai_prompt_configs").fetchall()
+    llm_mod.load_prompt_cache({r["prompt_key"]: {"task_instruction": r["task_instruction"],
+                                                 "version": r["version"]} for r in rows})
+
+
+# ---------- 知识点标准库种子（九个学科常用知识点；够用就行，不求全） ----------
+# 三级：学科→领域→具体知识点；唯一 ID + 别名 + 适用年级。
+# 匹配不到的题标待归类，不自动新建；新增由维护者处理。
+KP_SEED = [
+    ("math-alg-distributive", "数学", "代数", "去括号与分配律", ["去括号", "分配律", "乘法分配律"], ["初三", "小学四年级"]),
+    ("math-alg-equation", "数学", "代数", "解一元一次方程", ["解方程", "一元一次方程", "移项"], ["初三", "小学四年级"]),
+    ("math-alg-quadratic", "数学", "代数", "一元二次方程", ["求根公式", "配方法", "因式分解解方程"], ["初三"]),
+    ("math-geo-pythagoras", "数学", "几何", "勾股定理", ["勾股定理", "直角三角形边长"], ["初三"]),
+    ("math-geo-triangle", "数学", "几何", "三角形性质", ["三角形内角和", "全等三角形", "相似三角形"], ["初三"]),
+    ("math-num-fraction", "数学", "数与运算", "分数运算", ["分数加减", "通分", "约分"], ["初三", "小学四年级"]),
+    ("math-num-decimal", "数学", "数与运算", "小数运算", ["小数乘除", "小数点"], ["小学四年级"]),
+    ("math-num-ratio", "数学", "数与运算", "比与比例", ["比例", "比值", "正比例"], ["初三", "小学四年级"]),
+    ("math-func-linear", "数学", "函数", "一次函数", ["一次函数图像", "斜率", "截距"], ["初三"]),
+    ("chi-char-wrong", "语文", "字词", "易错字辨析", ["易错字", "形近字", "同音字"], ["初三", "小学四年级"]),
+    ("chi-pinyin", "语文", "字词", "拼音与声调", ["拼音", "声调", "读音"], ["小学四年级"]),
+    ("chi-poem", "语文", "古诗文", "古诗默写", ["古诗默写", "通假字", "诗句填空"], ["初三", "小学四年级"]),
+    ("chi-grammar", "语文", "语言运用", "病句修改", ["病句", "成分残缺", "搭配不当", "语序"], ["初三"]),
+    ("chi-reading", "语文", "阅读", "阅读理解", ["阅读理解", "归纳主旨", "找依据"], ["初三", "小学四年级"]),
+    ("chi-writing", "语文", "写作", "作文审题立意", ["作文", "审题", "立意"], ["初三", "小学四年级"]),
+    ("eng-grammar-present", "英语", "语法", "一般现在时", ["一般现在时", "三单", "动词加s"], ["初三", "小学四年级"]),
+    ("eng-grammar-past", "英语", "语法", "一般过去时", ["一般过去时", "过去式", "不规则动词"], ["初三", "小学四年级"]),
+    ("eng-grammar-progressive", "英语", "语法", "现在进行时", ["现在进行时", "be+doing"], ["初三", "小学四年级"]),
+    ("eng-vocab-confusable", "英语", "词汇", "易混词", ["易混词", "there/their", "its/it's"], ["初三", "小学四年级"]),
+    ("eng-comparative", "英语", "语法", "比较级", ["比较级", "最高级", "more/-er"], ["初三", "小学四年级"]),
+    ("sci-speed", "科学", "运动", "速度计算", ["速度", "路程时间", "v=s/t"], ["初三", "小学四年级"]),
+    ("sci-density", "科学", "物质", "密度计算", ["密度", "质量体积"], ["初三", "小学四年级"]),
+    ("sci-unit", "科学", "测量", "单位换算", ["单位换算", "千米米", "千克克"], ["初三", "小学四年级"]),
+    ("sci-experiment", "科学", "实验", "实验设计", ["对照实验", "假设", "实验结论"], ["初三", "小学四年级"]),
+    ("phy-speed", "物理", "运动", "速度与路程", ["速度", "匀速直线运动"], ["初三"]),
+    ("phy-pressure", "物理", "力学", "压强", ["压强", "压力受力面积", "p=F/S"], ["初三"]),
+    ("phy-ohm", "物理", "电学", "欧姆定律", ["欧姆定律", "电流电压电阻", "I=U/R"], ["初三"]),
+    ("che-equation", "化学", "化学方程式", "方程式配平", ["配平", "质量守恒", "原子守恒"], ["初三"]),
+    ("che-valence", "化学", "化学用语", "化合价与化学式", ["化合价", "化学式", "交叉写式"], ["初三"]),
+    ("bio-cell", "生物", "生命结构", "细胞", ["细胞", "细胞结构", "生命活动基本单位"], ["初三"]),
+    ("bio-gene", "生物", "遗传", "基因与性状", ["基因", "显性隐性", "遗传"], ["初三"]),
+    ("his-timeline", "历史", "史实", "朝代顺序与年代", ["朝代", "年代", "历史顺序"], ["初三"]),
+    ("his-cause", "历史", "史实", "历史事件因果", ["原因", "影响", "直接原因根本原因"], ["初三"]),
+    ("geo-location", "地理", "区域定位", "经纬度定位", ["经纬度", "东西经", "南北纬"], ["初三"]),
+    ("geo-climate", "地理", "气候", "气候成因", ["气候", "纬度海陆地形", "气温降水"], ["初三"]),
+]
+
+
+def _seed_kp_library(c):
+    for kid, subj, dom, name, aliases, grades in KP_SEED:
+        c.execute("INSERT OR IGNORE INTO knowledge_points "
+                  "(id, subject, domain, name, aliases, grades) VALUES (?,?,?,?,?,?)",
+                  (kid, subj, dom, name, json.dumps(aliases, ensure_ascii=False),
+                   json.dumps(grades, ensure_ascii=False)))
 
 
 init_db()
@@ -358,6 +1151,16 @@ def get_profile_any(c, pid):
 
 
 def get_question(c, qid, pid=None):
+    q = c.execute("SELECT * FROM questions WHERE id=? AND deleted_at IS NULL", (qid,)).fetchone()
+    if not q:
+        raise HTTPException(404, "错题不存在")
+    if pid is not None and q["profile_id"] != pid:
+        raise HTTPException(403, "不属于该档案")
+    return q
+
+
+def get_question_any(c, qid, pid=None):
+    """回收站管理用：已删除的题也能取到（恢复/彻底删），孩子端仍只认未删的。"""
     q = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
     if not q:
         raise HTTPException(404, "错题不存在")
@@ -585,11 +1388,11 @@ def stats(profile: int = Query(...)):
     """首页/重练/学科页共用的统计：总数/已掌握/掌握率/连续天数/本周复习。"""
     with conn() as c:
         prof = get_profile(c, profile)
-        total = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND recognition_status IN ('confirmed','mastered')",
+        total = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND recognition_status IN ('confirmed','mastered')",
                           (profile,)).fetchone()[0]
-        mastered = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND mastery_status='mastered'",
+        mastered = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND mastery_status='mastered'",
                              (profile,)).fetchone()[0]
-        due = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND recognition_status='confirmed' AND mastery_status='learning' AND next_review_date<=?",
+        due = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND recognition_status='confirmed' AND mastery_status='learning' AND next_review_date<=?",
                         (profile, date.today().isoformat())).fetchone()[0]
         # 本周复习：最近 7 天按天计数
         week = {}
@@ -612,9 +1415,9 @@ def stats(profile: int = Query(...)):
                 "mastery_rate": round(mastered / total, 2) if total else 0,
                 "due": due, "streak": streak,
                 "by_subject": [{"subject": s,
-                                "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND subject=? AND recognition_status IN ('confirmed','mastered')", (profile, s)).fetchone()[0],
-                                "mastered": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND subject=? AND mastery_status='mastered'", (profile, s)).fetchone()[0],
-                                "due": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND subject=? AND recognition_status='confirmed' AND mastery_status='learning' AND next_review_date<=?", (profile, s, date.today().isoformat())).fetchone()[0]}
+                                "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=? AND recognition_status IN ('confirmed','mastered')", (profile, s)).fetchone()[0],
+                                "mastered": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=? AND mastery_status='mastered'", (profile, s)).fetchone()[0],
+                                "due": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=? AND recognition_status='confirmed' AND mastery_status='learning' AND next_review_date<=?", (profile, s, date.today().isoformat())).fetchone()[0]}
                                for s in profile_subjects(prof)],
                 "subjects": profile_subjects(prof),
                 "week": [{"date": k, "count": v} for k, v in week.items()],
@@ -764,7 +1567,14 @@ def delete_profile(pid: int, delete_questions: bool = False, _user=Depends(curre
         if delete_questions:
             # 彻底删除：先删该孩子的题（外键无级联，顺序：问答/复习/审校/附件/题）
             c.execute("DELETE FROM ai_qa WHERE profile_id=?", (pid,))
+            c.execute("DELETE FROM review_hints WHERE profile_id=?", (pid,))
             c.execute("DELETE FROM reviews WHERE profile_id=?", (pid,))
+            c.execute("DELETE FROM review_sessions WHERE profile_id=?", (pid,))
+            c.execute("DELETE FROM ai_tasks WHERE question_id IN (SELECT id FROM questions WHERE profile_id=?)", (pid,))
+            c.execute("DELETE FROM question_relations WHERE question_id IN (SELECT id FROM questions WHERE profile_id=?) OR related_question_id IN (SELECT id FROM questions WHERE profile_id=?)", (pid, pid))
+            c.execute("DELETE FROM question_knowledge_points WHERE question_id IN (SELECT id FROM questions WHERE profile_id=?)", (pid,))
+            c.execute("DELETE FROM student_knowledge_stats WHERE profile_id=?", (pid,))
+            c.execute("DELETE FROM student_knowledge_summaries WHERE profile_id=?", (pid,))
             c.execute("DELETE FROM admin_reviews WHERE profile_id=?", (pid,))
             c.execute("DELETE FROM attachments WHERE question_id IN (SELECT id FROM questions WHERE profile_id=?)", (pid,))
             # 变式题自引用原题：先删变式题，再删原题，否则外键报错
@@ -798,118 +1608,225 @@ def _compress_image(src: Path, dst: Path):
     im.save(dst, "JPEG", quality=80)
 
 
+def _has_content(it):
+    """一道识别结果算有内容：题干或孩子答案至少一个非空（双空的是真空题，滤掉）。"""
+    return (isinstance(it, dict)
+            and (str(it.get("question_text") or "").strip()
+                 or str(it.get("student_answer") or "").strip()))
+
+
+def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings):
+    """草稿建库（拍照/PDF/Word 三路共用）：每道一行，共用识别状态；
+    识别警告只挂第一道卡上，避免每道卡都重复同一句话。"""
+    ds = []
+    for i, (fields_i, rel, ai_raw) in enumerate(entries):
+        llm_subject = fields_i.get("subject") or subject
+        if llm_subject not in allowed:
+            llm_subject = subject
+        needs_review = 1 if (status == "failed" or fields_i.get("needs_review", True)
+                             or fields_i.get("confidence", "medium") == "low") else 0
+        is_wrong = 1 if fields_i.get("is_wrong", True) else 0
+        cur = c.execute(
+            """INSERT INTO questions (profile_id, subject, question_type, question_text,
+                 student_answer, correct_answer, observed_error, error_reason,
+                 knowledge_points, solution_steps, original_image, recognition_status,
+                 confidence, needs_review, is_wrong, ai_raw_json,
+                 collection_status, analysis_status)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (profile, llm_subject, fields_i.get("question_type") or "",
+             fields_i.get("question_text") or "", fields_i.get("student_answer") or "",
+             fields_i.get("correct_answer") or "", fields_i.get("observed_error") or "",
+             fields_i.get("error_reason") or "",
+             json.dumps(fields_i.get("knowledge_points") or [], ensure_ascii=False),
+             json.dumps(fields_i.get("solution_steps") or [], ensure_ascii=False),
+             rel, status, fields_i.get("confidence") or "medium", needs_review, is_wrong, ai_raw,
+             "pending_collected", "pending"))
+        qid = cur.lastrowid
+        if rel:
+            c.execute("INSERT INTO attachments (question_id, file_path) VALUES (?,?)", (qid, rel))
+        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        d["recognition_warnings"] = top_warnings if i == 0 else []
+        ds.append(d)
+    return ds
+
+
+_DOCX_Q_RE = re.compile(r"^\s*(\d+)\s*[.．、）)]\s*(.*)$")
+
+
+def _split_docx_questions(paragraphs):
+    """Word 按题号切题：行首 '1.' / '1、' / '1）' 开新题，其余段落并进当前题；
+    没题号整篇算一道；超过 30 块只取前 30 块。"""
+    chunks, cur = [], []
+    for p in paragraphs:
+        text = (p or "").strip()
+        if not text:
+            continue
+        m = _DOCX_Q_RE.match(text)
+        if m:
+            if cur:
+                chunks.append("\n".join(cur))
+            rest = m.group(2).strip()
+            cur = [rest] if rest else []
+        else:
+            cur.append(text)
+    if cur:
+        chunks.append("\n".join(cur))
+    chunks = [c.strip() for c in chunks if c.strip()]
+    return chunks[:30]
+
+
 @app.post("/api/questions/upload")
 async def upload_question(profile: int = Form(...), subject: str = Form("数学"),
                           file: UploadFile = File(...)):
-    # 科目校验：不在该年级四科里直接 400，不静默归为数学
+    """拍照 / PDF / Word 上传（三路同一识别管线）：
+    图片走视觉识别；PDF 按页转图、每页走视觉识别（最多 10 页）；
+    Word 按题号切题、直接成草稿。识别只录题目和孩子答案；
+    未确认不分析（确认后 Worker 才建分析任务）。"""
     with conn() as c:
         prof = get_profile(c, profile)
     allowed = profile_subjects(prof)
     if subject not in allowed:
         raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(allowed)}")
-    if file.content_type not in ("image/jpeg", "image/png", "image/jpg", "image/webp"):
-        raise HTTPException(400, "只支持 JPG/PNG/WebP 图片")
+    filename = (file.filename or "").lower()
+    if filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
+        kind = "image"
+    elif filename.endswith(".pdf"):
+        kind = "pdf"
+    elif filename.endswith(".docx"):
+        kind = "docx"
+    elif filename.endswith(".doc"):
+        raise HTTPException(400, "只支持 .docx，不支持旧版 .doc，请另存为 .docx 再传")
+    else:
+        raise HTTPException(400, "只支持 JPG/PNG/WebP 图片、PDF、Word（.docx）")
     raw = await file.read()
-    if len(raw) > 5 * 1024 * 1024:
-        raise HTTPException(400, "图片超过 5MB")
-    with conn() as c:
-        prof = get_profile(c, profile)
-    # 1) 先落盘（不持有写事务调 AI）
+    limit = 10 * 1024 * 1024 if kind == "pdf" else 5 * 1024 * 1024
+    if len(raw) > limit:
+        raise HTTPException(400, f"文件超过 {limit // (1024 * 1024)}MB")
     sub = UPLOAD_DIR / str(profile)
     sub.mkdir(exist_ok=True)
-    name = f"{uuid.uuid4().hex}.jpg"
-    tmp = sub / f"tmp-{name}"
-    tmp.write_bytes(raw)
-    _compress_image(tmp, sub / name)
-    tmp.unlink(missing_ok=True)
-    rel = f"{profile}/{name}"
-    # 2) 调 AI（事务外；Key 来自设置页，设置优先于环境变量）
     cfg = settings.get_llm_config()
-    fields, status, ai_raw = {}, "failed", ""
-    try:
-        fields = await llm_mod.vision_extract(str(sub / name), grade=prof["grade"],
-                                              subject_hint=subject, config=cfg,
-                                              upload_mode=True)
-        ai_raw = fields.pop("ai_raw_json", "")
-        status = "draft"
-    except Exception as e:  # LLM 失败：保留草稿 + 手动录入兜底
-        msg = str(e)
-        if "超时" in msg:
-            warning = "识别超时，请点“重试识别”，不要重新拍（55 秒内没认完）"
-        elif "限流 429" in msg:
-            warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
-        else:
-            warning = f"AI 识别失败：{msg}，请手动填写"
-        fields = {"recognition_warnings": [warning]}
-        ai_raw = fields["recognition_warnings"][0]
-        status = "failed"
-    # 3) 再写库（识别失败/低置信/模型要求复核的题进待审校队列）。
-    # 一张图可认出多道题：fields["questions"] 是规范化后的数组，每道一行，
-    # 共用同一张原图；旧单题格式（没有 questions 数组）按一道处理。
-    # 空题干的在 llm 层已滤掉，这里再防一道；超过 10 道只取前 10 道。
-    raw_items = fields.get("questions")
-    if isinstance(raw_items, list):
-        items = [it for it in raw_items
-                 if isinstance(it, dict) and str(it.get("question_text") or "").strip()]
+    entries = []       # [(fields, rel, ai_raw)]
+    top_warnings = []
+    page_files = []    # PDF 渲染的页图
+    status = "draft"
+    if kind == "docx":
+        if _DocxDocument is None:
+            raise HTTPException(502, "服务器没装 python-docx，Word 上传暂不可用")
+        try:
+            doc = _DocxDocument(io.BytesIO(raw))
+        except Exception as e:
+            raise HTTPException(400, f"Word 文件打不开：{e}")
+        for ch in _split_docx_questions([para.text for para in doc.paragraphs]):
+            entries.append(({"question_text": ch, "student_answer": "",
+                             "confidence": "medium", "needs_review": True,
+                             "is_wrong": True}, "", ""))
+    elif kind == "pdf":
+        if pymupdf is None:
+            raise HTTPException(502, "服务器没装 PyMuPDF，PDF 上传暂不可用")
+        try:
+            doc = pymupdf.open(stream=raw, filetype="pdf")
+        except Exception as e:
+            raise HTTPException(400, f"PDF 文件打不开：{e}")
+        total_pages = len(doc)
+        if total_pages == 0:
+            raise HTTPException(400, "PDF 里没有页面")
+        if total_pages > 10:
+            top_warnings.append(f"PDF 共 {total_pages} 页，只识别前 10 页")
+        for i, page in enumerate(doc):
+            if i >= 10:
+                break
+            pix = page.get_pixmap(matrix=pymupdf.Matrix(2, 2))
+            name = f"{uuid.uuid4().hex}-p{i+1}.png"
+            (sub / name).write_bytes(pix.tobytes("png"))
+            rel = f"{profile}/{name}"
+            page_files.append(sub / name)
+            try:
+                fields = await llm_mod.vision_extract(str(sub / name), grade=prof["grade"],
+                                                      subject_hint=subject, config=cfg,
+                                                      upload_mode=True)
+                ai_raw = fields.pop("ai_raw_json", "")
+            except Exception as e:
+                top_warnings.append(f"第 {i+1} 页识别失败：{e}，可点“重试识别”")
+                continue
+            items = fields.get("questions")
+            if isinstance(items, list):
+                items = [it for it in items if _has_content(it)]
+            else:
+                items = [fields] if _has_content(fields) else []
+            for it in items[:10]:
+                entries.append((it, rel, ai_raw))
+            if fields.get("recognition_warnings"):
+                top_warnings.extend(fields["recognition_warnings"])
+        if len(entries) > 30:
+            top_warnings.append("PDF 认出的题超过 30 道，只取前 30 道")
+            entries = entries[:30]
     else:
-        items = [fields]
-    # 两条分支都再过一遍空题干过滤：识别失败/超时时 fields 只有
-    # recognition_warnings、没有 question_text，旧代码直接 [fields] 建了空草稿。
-    items = [it for it in items
-             if isinstance(it, dict) and str(it.get("question_text") or "").strip()]
-    truncated = len(items) > 10
-    items = items[:10]
-    top_warnings = fields.get("recognition_warnings") or []
-    if truncated:
-        top_warnings = list(top_warnings) + ["图上共认出多道题，只取前 10 道"]
-    if not items:
-        # 识别失败/超时/一道题都没认出来：不建空题（空题攒多了会把题库
-        # 塞满题目答案双空的草稿）。已落盘的压缩图随之删掉，不留孤儿文件；
-        # 前端只显示失败卡写清原因，用户点“重试识别”或手动录入。
-        (sub / name).unlink(missing_ok=True)
+        # 图片：原有流程（落盘→压缩→视觉识别）
+        name = f"{uuid.uuid4().hex}.jpg"
+        tmp = sub / f"tmp-{name}"
+        tmp.write_bytes(raw)
+        _compress_image(tmp, sub / name)
+        tmp.unlink(missing_ok=True)
+        rel = f"{profile}/{name}"
+        fields, status, ai_raw = {}, "failed", ""
+        try:
+            fields = await llm_mod.vision_extract(str(sub / name), grade=prof["grade"],
+                                                  subject_hint=subject, config=cfg,
+                                                  upload_mode=True)
+            ai_raw = fields.pop("ai_raw_json", "")
+            status = "draft"
+        except Exception as e:
+            msg = str(e)
+            if "超时" in msg:
+                warning = "识别超时，请点“重试识别”，不要重新拍（55 秒内没认完）"
+            elif "限流 429" in msg:
+                warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
+            else:
+                warning = f"AI 识别失败：{msg}，请手动填写"
+            fields = {"recognition_warnings": [warning]}
+            ai_raw = fields["recognition_warnings"][0]
+            status = "failed"
+        # 一张图可认出多道题：fields["questions"] 是规范化后的数组，每道一行，
+        # 共用同一张原图；旧单题格式（没有 questions 数组）按一道处理。
+        # 题干允许为空：印的题干认不准只写空，不拿手写字凑；只要孩子答案还在
+        # 就建草稿、等人工补题干。题干和答案双空的才是真空题，这里滤掉；
+        # 超过 10 道只取前 10 道。
+        raw_items = fields.get("questions")
+        if isinstance(raw_items, list):
+            items = [it for it in raw_items if _has_content(it)]
+        else:
+            items = [fields]
+        items = [it for it in items if _has_content(it)]
+        truncated = len(items) > 10
+        items = items[:10]
+        top_warnings = fields.get("recognition_warnings") or []
+        if truncated:
+            top_warnings = list(top_warnings) + ["图上共认出多道题，只取前 10 道"]
+        for it in items:
+            entries.append((it, rel, ai_raw))
+        if not entries:
+            # 识别失败/超时/一道题都没认出来：不建空题，已落盘的压缩图随之删掉，
+            # 不留孤儿文件；前端只显示失败卡写清原因，用户点“重试识别”或手动录入。
+            (sub / name).unlink(missing_ok=True)
+            warning = (top_warnings or ["没有识别出题目，请手动填写"])[0]
+            return {"questions": [], "recognition_status": "failed",
+                    "recognition_warnings": top_warnings or [warning],
+                    "message": warning, "original_image": ""}
+    if not entries:
+        for f in page_files:
+            f.unlink(missing_ok=True)
         warning = (top_warnings or ["没有识别出题目，请手动填写"])[0]
         return {"questions": [], "recognition_status": "failed",
                 "recognition_warnings": top_warnings or [warning],
                 "message": warning, "original_image": ""}
-    ds = []
     with conn() as c:
-        for i, fields_i in enumerate(items):
-            # LLM 返回的科目以用户选的为准：不在该孩子学科范围时回落到提交的科目
-            llm_subject = fields_i.get("subject") or subject
-            if llm_subject not in allowed:
-                llm_subject = subject
-            # needs_review 缺失时默认 true（与 llm 层默认值一致：AI 认出的题先过审校）；
-            # 模型显式回 false 才不进队列；低置信度也进队列。
-            needs_review = 1 if (status == "failed" or fields_i.get("needs_review", True)
-                                 or fields_i.get("confidence", "medium") == "low") else 0
-            # is_wrong：模型显式回了就用它的，没回（旧格式/mock）默认 true——
-            # 老版本只认错题，缺失即按做错了处理；全对/没做的题模型会回 false。
-            is_wrong = 1 if fields_i.get("is_wrong", True) else 0
-            cur = c.execute(
-                """INSERT INTO questions (profile_id, subject, question_type, question_text,
-                     student_answer, correct_answer, observed_error, error_reason,
-                     knowledge_points, solution_steps, original_image, recognition_status,
-                     confidence, needs_review, is_wrong, ai_raw_json)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (profile, llm_subject, fields_i.get("question_type") or "",
-                 fields_i.get("question_text") or "", fields_i.get("student_answer") or "",
-                 fields_i.get("correct_answer") or "", fields_i.get("observed_error") or "",
-                 fields_i.get("error_reason") or "",
-                 json.dumps(fields_i.get("knowledge_points") or [], ensure_ascii=False),
-                 json.dumps(fields_i.get("solution_steps") or [], ensure_ascii=False),
-                 rel, status, fields_i.get("confidence") or "medium", needs_review, is_wrong, ai_raw))
-            qid = cur.lastrowid
-            c.execute("INSERT INTO attachments (question_id, file_path) VALUES (?,?)", (qid, rel))
-            d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
-            # 识别警告只挂第一道卡上，避免每道卡都重复同一句话
-            d["recognition_warnings"] = top_warnings if i == 0 else []
-            ds.append(d)
+        ds = _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings)
     # 顶层保留第一道题的字段（旧调用方直接读 id/recognition_status 不变），
     # 再加 questions 数组给前端一次渲染多张草稿卡。
-    # 第二阶段：文本模型异步补解题步骤（后台任务，不阻塞这次返回；失败步骤空）。
-    for d in ds:
-        asyncio.create_task(_backfill_steps(d["id"], d, cfg, prof["grade"]))
+    # 未确认不分析：第二阶段分析任务只在收录确认（confirm）后才建，
+    # 这里不直接触发；确认后 Worker 会异步逐题分析。
     return {"questions": ds, **ds[0]}
+
 
 
 class ManualBody(BaseModel):
@@ -940,15 +1857,15 @@ def manual_question(body: ManualBody, _user=Depends(current_user)):
             """INSERT INTO questions (profile_id, subject, question_type, question_text,
                  student_answer, correct_answer, observed_error, error_reason,
                  knowledge_points, solution_steps, original_image, recognition_status,
-                 confidence, needs_review, ai_raw_json)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 confidence, needs_review, ai_raw_json, collection_status, analysis_status)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (body.profile, body.subject, body.question_type or "",
              body.question_text.strip(), body.student_answer or "",
              body.correct_answer or "", body.observed_error or "",
              body.error_reason or "",
              json.dumps(body.knowledge_points or [], ensure_ascii=False),
              json.dumps(body.solution_steps or [], ensure_ascii=False),
-             "", "draft", "low", 0, ""))
+             "", "draft", "low", 0, "", "pending_collected", "pending"))
         return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (cur.lastrowid,)).fetchone())
 
 
@@ -978,7 +1895,9 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
         _items = fields.get("questions")
         if isinstance(_items, list):
             _valid = [it for it in _items
-                      if isinstance(it, dict) and str(it.get("question_text") or "").strip()]
+                      if isinstance(it, dict)
+                      and (str(it.get("question_text") or "").strip()
+                           or str(it.get("student_answer") or "").strip())]
             fields = _valid[0] if _valid else None
     except Exception as e:
         msg = str(e)
@@ -1004,22 +1923,30 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     needs_review = 1 if (status == "failed" or fields.get("needs_review", True)
                          or fields.get("confidence", "medium") == "low") else 0
     is_wrong = 1 if fields.get("is_wrong", True) else 0
+    # 重识回来的题干是空的（印的题干认不准、只留手写答案）：不拿空题干覆盖
+    # 原来已有的题干，只更新答案等其他字段；原来题干也是空的才保持空。
+    # 第一阶段只录题目 + 孩子答案：正确答案、知识点、步骤新值是空的，不拿空
+    # 值覆盖原来已填好的（确认时人工补的答案、第二阶段补的步骤），只在新值
+    # 非空时才更新。
+    _stem = (fields.get("question_text") or "").strip() or q["question_text"]
+    _ca = (fields.get("correct_answer") or "").strip() or q["correct_answer"]
+    _kp = fields.get("knowledge_points") or json.loads(q["knowledge_points"] or "[]")
+    _steps = fields.get("solution_steps") or json.loads(q["solution_steps"] or "[]")
     with conn() as c:
         c.execute(
             """UPDATE questions SET question_type=?, question_text=?, student_answer=?,
                  correct_answer=?, observed_error=?, error_reason=?, knowledge_points=?,
                  solution_steps=?, recognition_status=?, confidence=?, needs_review=?,
                  is_wrong=?, ai_raw_json=?, updated_at=datetime('now','localtime') WHERE id=?""",
-            (fields.get("question_type") or "", fields.get("question_text") or "",
-             fields.get("student_answer") or "", fields.get("correct_answer") or "",
+            (fields.get("question_type") or "", _stem,
+             fields.get("student_answer") or "", _ca,
              fields.get("observed_error") or "", fields.get("error_reason") or "",
-             json.dumps(fields.get("knowledge_points") or [], ensure_ascii=False),
-             json.dumps(fields.get("solution_steps") or [], ensure_ascii=False),
+             json.dumps(_kp, ensure_ascii=False),
+             json.dumps(_steps, ensure_ascii=False),
              status, fields.get("confidence") or "medium", needs_review, is_wrong, ai_raw, qid))
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
         d["recognition_warnings"] = warnings
-        # 第二阶段：文本模型异步补解题步骤（后台任务，不阻塞这次返回）。
-        asyncio.create_task(_backfill_steps(qid, d, cfg, prof["grade"]))
+        # 重识也不直接触发分析：等确认收录后再建任务。
         return d
 
 
@@ -1034,12 +1961,19 @@ class ConfirmBody(BaseModel):
     knowledge_points: list[str] | None = None
     solution_steps: list[str] | None = None
     difficulty: str | None = None
+    error_type: str | None = None
+    error_type_secondary: str | None = None
 
 
 @app.post("/api/questions/{qid}/confirm")
-def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...)):
+async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...)):
+    """收录确认：识别确认（内容改好）+ 收录确认（勾选进题库）两步在前端分开，
+    这里是收录确认：题目+正确答案必填；确认后才建 analysis 任务（未确认不分析）。
+    判重只提示、不自动删、不自动合并；知识点按标准库匹配建关联。"""
     if not body.question_text.strip() or not body.correct_answer.strip():
         raise HTTPException(400, "题目、正确答案必须确认后才能进复习计划")
+    et = _check_error_type(body.error_type) if body.error_type is not None else ""
+    et2 = _check_error_type_secondary(body.error_type_secondary, et) if body.error_type_secondary is not None else ""
     with conn() as c:
         q = get_question(c, qid, profile)
         prof = get_profile(c, profile)
@@ -1047,45 +1981,70 @@ def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...)):
             raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
         if q["recognition_status"] == "mastered":
             raise HTTPException(400, "已掌握的题不用再确认")
+        had_success = c.execute(
+            "SELECT 1 FROM ai_tasks WHERE question_id=? AND task_type='analysis' AND status='success'",
+            (qid,)).fetchone()
+        dup = _find_duplicate(c, profile, body.question_text, exclude_id=qid)
         c.execute(
             """UPDATE questions SET question_text=?, student_answer=?, correct_answer=?,
                  subject=COALESCE(?,subject), question_type=COALESCE(?,question_type),
                  observed_error=COALESCE(?,observed_error), error_reason=COALESCE(?,error_reason),
                  knowledge_points=COALESCE(?,knowledge_points),
                  solution_steps=COALESCE(?,solution_steps),
-                 difficulty=COALESCE(?,difficulty),
+                 difficulty=COALESCE(?,difficulty), error_type=COALESCE(?,error_type),
+                 error_type_secondary=COALESCE(?,error_type_secondary),
+                 error_type_manual=CASE WHEN ? THEN 1 ELSE error_type_manual END,
+                 kp_manual=CASE WHEN ? THEN 1 ELSE kp_manual END,
                  recognition_status='confirmed', interval_stage=0,
-                 next_review_date=?, needs_review=0, updated_at=datetime('now','localtime') WHERE id=?""",
+                 next_review_date=?, needs_review=0,
+                 collection_status='collected', analysis_status=?,
+                 updated_at=datetime('now','localtime') WHERE id=?""",
             (body.question_text, body.student_answer, body.correct_answer,
              body.subject, body.question_type, body.observed_error, body.error_reason,
              json.dumps(body.knowledge_points, ensure_ascii=False) if body.knowledge_points is not None else None,
              json.dumps(body.solution_steps, ensure_ascii=False) if body.solution_steps is not None else None,
-             body.difficulty,
-             (date.today() + timedelta(days=1)).isoformat(), qid))
-        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+             body.difficulty, body.error_type,
+             et2 if body.error_type_secondary is not None else None,
+             1 if (body.error_type or "").strip() else 0,
+             1 if body.knowledge_points else 0,
+             (date.today() + timedelta(days=1)).isoformat(),
+             "success" if had_success else "pending", qid))
+        if dup:
+            _link_duplicate(c, qid, dup["id"])
+        task = _create_analysis_task(c, qid)
+        _sync_question_kps(c, qid)
+        out = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    out["duplicate_of"] = dup["id"] if dup else None
+    out["duplicate_warning"] = (f"发现相似错题（第 {dup['id']} 题，题干相同或前 30 字相同），"
+                                f"已关联到已有错题；不想收录可以取消。" if dup else "")
+    out["analysis_task"] = task
+    if task:
+        asyncio.create_task(_ai_worker_kick())
+    return out
 
 
 # ---------- today / reviews ----------
 @app.get("/api/today")
 def today(profile: int = Query(...)):
+    """旧接口保留兼容：内部改走同一优先级+场次逻辑（不建场次，按当天剩余时间算）。"""
     with conn() as c:
         prof = get_profile(c, profile)
         today_s = date.today().isoformat()
-        rows = c.execute(
-            """SELECT * FROM questions WHERE profile_id=? AND recognition_status='confirmed'
-               AND mastery_status='learning' AND next_review_date<=? ORDER BY next_review_date, wrong_count DESC""",
-            (profile, today_s)).fetchall()
+        cands = _review_candidates(c, profile, today_s)
         out, used = [], 0
         limit = prof["daily_limit"]
         budget = prof["daily_minutes"] or DAILY_MINUTES
-        for r in rows:
+        for r in cands:
             w = TIME_WEIGHT.get(r["difficulty"], 2)
             if len(out) >= limit or used + w > budget:
                 break
-            out.append(row2dict(r))
+            d = row2dict(r)
+            d.pop("_prio", None)
+            d.pop("_key2", None)
+            out.append(d)
             used += w
         return {"profile": profile_out(prof), "date": today_s, "minutes_used": used,
-                "minutes_budget": budget, "total_due": len(rows), "questions": out}
+                "minutes_budget": budget, "total_due": len(cands), "questions": out}
 
 
 class ReviewBody(BaseModel):
@@ -1098,52 +2057,49 @@ class ReviewBody(BaseModel):
 
 @app.post("/api/reviews")
 def submit_review(body: ReviewBody):
+    """旧复习提交路径保留兼容：内部走统一业务函数 apply_review_result。"""
     if body.result not in ("correct", "wrong"):
         raise HTTPException(400, "result 只能是 correct/wrong")
     with conn() as c:
         q = get_question(c, body.question_id, body.profile)
-        if q["recognition_status"] != "confirmed":
-            raise HTTPException(400, "草稿题不能复习，先确认")
-        if body.idempotency_key:
-            dup = c.execute("SELECT * FROM reviews WHERE idempotency_key=?",
-                            (body.idempotency_key,)).fetchone()
-            if dup:
-                return {"duplicate": True, "review": dict(dup)}
-        today_d = date.today()
-        if body.result == "correct":
-            stage = min(q["interval_stage"] + 1, len(INTERVALS))
-            nxt = next_review_from(today_d, stage)
-            mastered = stage >= len(INTERVALS)
-            c.execute("""UPDATE questions SET interval_stage=?, correct_count=correct_count+1,
-                         next_review_date=?, mastery_status=?, recognition_status=?,
-                         updated_at=datetime('now','localtime') WHERE id=?""",
-                      (stage, nxt, "mastered" if mastered else "learning",
-                       "mastered" if mastered else "confirmed", body.question_id))
-        else:  # 做错退回第一档，次日再来
-            stage = 0
-            c.execute("""UPDATE questions SET interval_stage=0, wrong_count=wrong_count+1,
-                         next_review_date=?, updated_at=datetime('now','localtime') WHERE id=?""",
-                      ((today_d + timedelta(days=1)).isoformat(), body.question_id))
-        cur = c.execute(
-            """INSERT INTO reviews (question_id, profile_id, review_date, result,
-                 duration_seconds, idempotency_key) VALUES (?,?,?,?,?,?)""",
-            (body.question_id, body.profile, today_d.isoformat(), body.result,
-             max(0, body.duration_seconds), body.idempotency_key))
-        return {"duplicate": False,
-                "review": dict(c.execute("SELECT * FROM reviews WHERE id=?", (cur.lastrowid,)).fetchone())}
+        dup, review, _q = apply_review_result(
+            c, q, body.result, session_id=None,
+            duration_seconds=body.duration_seconds,
+            idempotency_key=body.idempotency_key)
+        return {"duplicate": dup, "review": review}
 
 
 # ---------- questions CRUD ----------
 @app.get("/api/questions")
 def list_questions(profile: int = Query(...), subject: str | None = None,
-                   status: str | None = None):
+                   status: str | None = None, analysis_status: str | None = None,
+                   review_status: str | None = None, screen_status: str | None = None,
+                   knowledge_point: str | None = None, error_type: str | None = None,
+                   kp_match_status: str | None = None):
+    """错题库：按学科/阶段/分析状态/筛选状态/知识点/错因类型/匹配状态筛选；已删除的不出现。
+    分类是收录/查看时的分类：题一录进来就带学科，知识点等分析补齐后也参与筛选。"""
     with conn() as c:
         get_profile(c, profile)
-        sql = "SELECT * FROM questions WHERE profile_id=? AND TRIM(question_text)<>''"; args = [profile]
+        sql = ("SELECT * FROM questions WHERE profile_id=? AND deleted_at IS NULL "
+               "AND (TRIM(question_text)<>'' OR TRIM(student_answer)<>'')"); args = [profile]
         if subject:
             sql += " AND subject=?"; args.append(subject)
         if status:
             sql += " AND recognition_status=?"; args.append(status)
+        if analysis_status:
+            sql += " AND analysis_status=?"; args.append(analysis_status)
+        if review_status:
+            sql += " AND review_status=?"; args.append(review_status)
+        if screen_status:
+            sql += " AND screen_status=?"; args.append(screen_status)
+        if knowledge_point:
+            sql += (" AND EXISTS (SELECT 1 FROM question_knowledge_points l "
+                    "WHERE l.question_id=questions.id AND l.knowledge_point_id=?)")
+            args.append(knowledge_point)
+        if error_type:
+            sql += " AND error_type=?"; args.append(error_type)
+        if kp_match_status:
+            sql += " AND kp_match_status=?"; args.append(kp_match_status)
         sql += " ORDER BY created_at DESC"
         return [row2dict(r) for r in c.execute(sql, args)]
 
@@ -1166,6 +2122,10 @@ class QuestionUpdate(BaseModel):
     difficulty: str | None = None
     next_review_date: str | None = None
     mastery_status: str | None = None
+    error_type: str | None = None
+    error_type_secondary: str | None = None
+    screen_status: str | None = None
+    screen_reason: str | None = None
 
 
 @app.put("/api/questions/{qid}")
@@ -1176,10 +2136,19 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
             prof = get_profile(c, profile)
             if body.subject not in profile_subjects(prof):
                 raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
+        if body.screen_status is not None and body.screen_status not in ("include", "defer", "exclude"):
+            raise HTTPException(400, "screen_status 只能是 include/defer/exclude")
+        if body.error_type is not None:
+            _check_error_type(body.error_type)
+        if body.error_type_secondary is not None:
+            body.error_type_secondary = _check_error_type_secondary(
+                body.error_type_secondary,
+                body.error_type if body.error_type is not None else (q["error_type"] or ""))
         sets, args = [], []
         for f in ("subject", "question_text", "student_answer", "correct_answer",
                   "observed_error", "error_reason", "difficulty", "next_review_date",
-                  "mastery_status"):
+                  "mastery_status", "error_type", "error_type_secondary",
+                  "screen_status", "screen_reason"):
             v = getattr(body, f)
             if v is not None:
                 sets.append(f"{f}=?"); args.append(v)
@@ -1187,42 +2156,55 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
             v = getattr(body, f)
             if v is not None:
                 sets.append(f"{f}=?"); args.append(json.dumps(v, ensure_ascii=False))
+        # 家长改分类：人工优先，之后重新分析不覆盖人工改的
+        if body.error_type is not None and (body.error_type or "").strip():
+            sets.append("error_type_manual=1")
+        if body.knowledge_points is not None and body.knowledge_points:
+            sets.append("kp_manual=1")
         if body.mastery_status == "mastered":
+            # 与 mastery_status 同步：mastered 时 review_status=archived
             sets.append("recognition_status='mastered'")
+            sets.append("review_status='archived'")
+            sets.append("mastered_at=datetime('now','localtime')")
+            sets.append("archived_at=datetime('now','localtime')")
+        elif body.mastery_status == "learning":
+            sets.append("review_status='pending'")
+            sets.append("archived_at=''")
+            sets.append("mastered_at=''")
         if not sets:
             return row2dict(q)
         sets.append("updated_at=datetime('now','localtime')")
         c.execute(f"UPDATE questions SET {', '.join(sets)} WHERE id=?", (*args, qid))
+        _sync_question_kps(c, qid)
         return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
 
 
 @app.delete("/api/questions/{qid}")
-def delete_question(qid: int, profile: int = Query(...), _user=Depends(current_user)):
+def delete_question(qid: int, profile: int = Query(...), _admin=Depends(require_admin)):
+    """软删：只填 deleted_at + review_status='trash'（原状态存 prev_review_status，
+    恢复时还原），保留原阶段/历史/附件；仅管理员能删，普通用户 403。"""
+    now = _now_iso()
     with conn() as c:
-        get_question(c, qid, profile)
-        # 子表先清，否则外键报错（复习/问答/审校/附件都挂在这道题上）
-        for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments"):
-            c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
-        # 变式题指向原题：先清变式题的子表再删变式题
-        variants = [r[0] for r in c.execute("SELECT id FROM questions WHERE variant_of=?", (qid,))]
-        for vid in variants:
-            for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments"):
-                c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (vid,))
-            c.execute("DELETE FROM questions WHERE id=?", (vid,))
-        c.execute("DELETE FROM questions WHERE id=?", (qid,))
-        return {"deleted": qid}
+        q = get_question(c, qid, profile)
+        c.execute("""UPDATE questions SET deleted_at=?, prev_review_status=?,
+                     review_status='trash', updated_at=datetime('now','localtime') WHERE id=?""",
+                  (now, q["review_status"] or "pending", qid))
+        return {"deleted": qid, "deleted_at": now}
 
 
 @app.post("/api/questions/cleanup-empty-drafts")
 def cleanup_empty_drafts(profile: int = Query(...), _user=Depends(current_user)):
-    """一键清理空题：删掉该档案下题目为空的草稿/失败题（识别失败攒下的
-    “(无题干)”空草稿），已确认/已掌握的题不动。子表（复习/问答/审校/附件）
+    """一键清理空题：删掉该档案下题干和答案都空的草稿/失败题（识别失败攒下的
+    “(无题干)”真空草稿），已确认/已掌握的题不动；题干空但答案在的草稿是
+    等人工补题干的真题，不删。子表（复习/问答/审校/附件）
     跟着清；原图文件只在没有其他题再引用它时才删（多题共用一张图）。"""
     with conn() as c:
         get_profile(c, profile)
         rows = c.execute(
             """SELECT id, original_image FROM questions WHERE profile_id=?
-                 AND TRIM(question_text)='' AND recognition_status IN ('draft','failed')""",
+                 AND deleted_at IS NULL
+                 AND TRIM(question_text)='' AND TRIM(student_answer)=''
+                 AND recognition_status IN ('draft','failed')""",
             (profile,)).fetchall()
         ids = [r["id"] for r in rows]
         images = [r["original_image"] for r in rows if r["original_image"]]
@@ -1282,8 +2264,9 @@ async def generate_variant_endpoint(qid: int, profile: int = Query(...)):
                  student_answer, correct_answer, observed_error, error_reason,
                  knowledge_points, solution_steps, original_image, recognition_status,
                  confidence, difficulty, interval_stage, next_review_date,
-                 variant_of, is_variant, needs_review, ai_raw_json)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 variant_of, is_variant, needs_review, ai_raw_json,
+                 collection_status, analysis_status, screen_status)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (profile, orig["subject"], orig["question_type"], variant["question_text"],
              "", variant["correct_answer"], "", "",
              json.dumps(orig["knowledge_points"], ensure_ascii=False),
@@ -1291,7 +2274,8 @@ async def generate_variant_endpoint(qid: int, profile: int = Query(...)):
              "", "confirmed" if not needs_review else "draft",
              "high" if not needs_review else "low", variant["difficulty"], 0,
              (date.today() + timedelta(days=1)).isoformat() if not needs_review else None,
-             qid, 1, needs_review, variant.get("ai_raw_json", "")))
+             qid, 1, needs_review, variant.get("ai_raw_json", ""),
+             "collected" if not needs_review else "pending_collected", "success", "include"))
         vid = cur.lastrowid
         c.execute("UPDATE questions SET variant_generated=1, updated_at=datetime('now','localtime') WHERE id=?", (qid,))
         out = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (vid,)).fetchone())
@@ -1324,9 +2308,12 @@ def review_queue(profile: int | None = None, subject: str | None = None,
     走设置页“一键清理空题”删掉。"""
     with conn() as c:
         # OR 组必须加括号，否则 AND profile_id 只绑在最后一项上（两娃隔离失效）
-        sql = """SELECT * FROM questions WHERE TRIM(question_text)<>''
+        # 题干空但答案在的草稿也进待审校（等人工补题干）；题干答案双空的真空题不进。
+        sql = """SELECT * FROM questions WHERE (TRIM(question_text)<>''
+                 OR TRIM(student_answer)<>'')
                  AND (needs_review=1 OR recognition_status='failed'
-                  OR (error_reason<>'' AND recognition_status='draft'))"""
+                  OR (error_reason<>'' AND recognition_status='draft'))
+                 AND deleted_at IS NULL"""
         args = []
         if profile is not None:
             get_profile(c, profile)
@@ -1387,6 +2374,11 @@ def admin_review(qid: int, body: AdminReviewBody, _user=Depends(current_user)):
                 sets.append("next_review_date=?"); args.append(nxt)
         sets.append("updated_at=datetime('now','localtime')")
         c.execute(f"UPDATE questions SET {', '.join(sets)} WHERE id=?", (*args, qid))
+        # 通过进复习：和 confirm 一样，分析任务只在这时建
+        _updated = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
+        if _updated["recognition_status"] == "confirmed":
+            _create_analysis_task(c, qid)
+            _sync_question_kps(c, qid)
         cur = c.execute(
             "INSERT INTO admin_reviews (question_id, profile_id, reviewer, action, note) VALUES (?,?,?,?,?)",
             (qid, q["profile_id"], "muse", body.action, body.note or ""))
@@ -1411,6 +2403,7 @@ def weekly(profile: int = Query(...), week: str | None = None):
         # 和实际题数对不上）；草稿/失败/已确认都算，只要题干非空。
         new_count = c.execute(
             """SELECT COUNT(*) FROM questions WHERE profile_id=?
+                 AND deleted_at IS NULL
                  AND TRIM(question_text)<>''
                  AND substr(created_at,1,10) BETWEEN ? AND ?""",
             (profile, ws, we)).fetchone()[0]
@@ -1423,13 +2416,14 @@ def weekly(profile: int = Query(...), week: str | None = None):
         agg = {}
         for r in c.execute(
                 """SELECT q.knowledge_points FROM reviews r JOIN questions q ON q.id=r.question_id
-                   WHERE r.profile_id=? AND r.review_date BETWEEN ? AND ? AND r.result='wrong'""",
+                   WHERE r.profile_id=? AND r.review_date BETWEEN ? AND ? AND r.result='wrong'
+                   AND q.deleted_at IS NULL""",
                 (profile, ws, we)):
             for kp in json.loads(r["knowledge_points"] or "[]"):
                 agg[kp] = agg.get(kp, 0) + 1
         if not agg:
             for r in c.execute(
-                    "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND recognition_status IN ('confirmed','mastered')",
+                    "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND deleted_at IS NULL AND recognition_status IN ('confirmed','mastered')",
                     (profile,)):
                 for kp in json.loads(r["knowledge_points"] or "[]"):
                     agg[kp] = agg.get(kp, 0) + max(1, r["wrong_count"])
@@ -1496,7 +2490,7 @@ def weak_points(profile: int = Query(...)):
     with conn() as c:
         get_profile(c, profile)
         rows = c.execute(
-            "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND recognition_status IN ('confirmed','mastered')",
+            "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND deleted_at IS NULL AND recognition_status IN ('confirmed','mastered')",
             (profile,)).fetchall()
         agg = {}
         for r in rows:
@@ -1504,6 +2498,777 @@ def weak_points(profile: int = Query(...)):
                 agg[kp] = agg.get(kp, 0) + max(1, r["wrong_count"])
         return [{"knowledge_point": k, "score": v}
                 for k, v in sorted(agg.items(), key=lambda x: -x[1])]
+
+
+# ---------- v1.0 每日复习引擎 ----------
+class ReviewStartBody(BaseModel):
+    profile: int
+
+
+@app.post("/api/review/start")
+def review_start(body: ReviewStartBody):
+    """开始当天复习：按 profile_id+当天日期查场次，有则恢复原场次不重新分配 15 分钟；
+    无则新建（started_at=现在，deadline_at=started_at+15 分钟，status=active）；
+    UNIQUE 约束处理并发，两个标签页同时开始只产生一个场次。"""
+    with conn() as c:
+        get_profile(c, body.profile)
+        existing = _get_today_session(c, body.profile)
+        if existing:
+            return existing
+        return _start_session(body.profile)
+
+
+@app.get("/api/review/session")
+def review_session(profile: int = Query(...)):
+    """当前场次状态（前端启动时调它恢复场次和剩余时间，刷新页面不重置 15 分钟）。"""
+    with conn() as c:
+        get_profile(c, profile)
+        return {"session": _get_today_session(c, profile)}
+
+
+class ReviewFinishBody(BaseModel):
+    profile: int
+    session_id: int | None = None
+
+
+@app.post("/api/review/finish")
+def review_finish(body: ReviewFinishBody):
+    """主动结束：status=completed，写 ended_at。"""
+    with conn() as c:
+        get_profile(c, body.profile)
+        sess = _get_today_session(c, body.profile)
+        if not sess:
+            raise HTTPException(400, "今天还没开始复习")
+        if body.session_id is not None and body.session_id != sess["id"]:
+            raise HTTPException(400, "不是今天的场次")
+        if sess["status"] in ("completed", "expired"):
+            return sess
+        c.execute("UPDATE review_sessions SET status='completed', ended_at=? WHERE id=?",
+                  (_now_iso(), sess["id"]))
+        return _session_public(c.execute("SELECT * FROM review_sessions WHERE id=?", (sess["id"],)).fetchone())
+
+
+@app.get("/api/review/next")
+def review_next(profile: int = Query(...), session_id: int | None = None,
+                subject: str | None = None):
+    """取下一题：每次调用重新算优先级，不开场固定列表；先校验场次 deadline
+    （超时返回 status=expired，不给题）；默认跨学科混排（P0＞P1＞P2＞P3），
+    subject 传了只练这一科（可选项）。返回题时只给题干，不给答案/错因/步骤。"""
+    with conn() as c:
+        get_profile(c, profile)
+        if session_id is not None:
+            row = c.execute("SELECT * FROM review_sessions WHERE id=?", (session_id,)).fetchone()
+            if not row:
+                raise HTTPException(404, "场次不存在")
+            if row["profile_id"] != profile or row["review_date"] != _today_s():
+                raise HTTPException(400, "不是该孩子今天的场次")
+            sess = _session_public(row)
+            if sess["status"] == "expired" and row["status"] == "active":
+                c.execute("UPDATE review_sessions SET status='expired', ended_at=? WHERE id=?",
+                          (row["deadline_at"], row["id"]))
+        else:
+            sess = _get_today_session(c, profile)
+        if not sess:
+            raise HTTPException(400, "请先开始今日复习")
+        if sess["status"] == "expired":
+            return {"status": "expired", "question": None, "remaining_seconds": 0, "session": sess}
+        if sess["status"] == "completed":
+            return {"status": "completed", "question": None, "remaining_seconds": 0, "session": sess}
+        cands = _review_candidates(c, profile, _today_s())
+        if subject:
+            cands = [q for q in cands if q["subject"] == subject]
+        done = c.execute("""SELECT question_id, result, COUNT(*) n FROM reviews
+                            WHERE session_id=? GROUP BY question_id, result""", (sess["id"],)).fetchall()
+        wrong_n, correct_ids = {}, set()
+        for r in done:
+            if r["result"] == "correct":
+                correct_ids.add(r["question_id"])
+            else:
+                wrong_n[r["question_id"]] = wrong_n.get(r["question_id"], 0) + r["n"]
+        for q in cands:
+            if q["id"] in correct_ids:
+                continue
+            if wrong_n.get(q["id"], 0) >= 2:
+                continue
+            return {"status": "active", "question": _public_review_question(q),
+                    "remaining_seconds": sess["remaining_seconds"], "session": sess}
+        return {"status": "done", "question": None,
+                "remaining_seconds": sess["remaining_seconds"], "session": sess}
+
+
+class ReviewAnswerBody(BaseModel):
+    question_id: int
+    profile: int
+    session_id: int
+    result: str
+    duration_seconds: int = 0
+    idempotency_key: str | None = None
+    answer_text: str = ""
+
+
+@app.post("/api/review/answer")
+def review_answer(body: ReviewAnswerBody):
+    """复习提交：校验场次 deadline（超时拒绝，不记有效结果）、校验 session_id
+    属于该孩子当天场次、幂等（idempotency_key 去重）；内部走统一业务函数。"""
+    if body.result not in ("correct", "wrong"):
+        raise HTTPException(400, "result 只能是 correct/wrong")
+    with conn() as c:
+        q = get_question(c, body.question_id, body.profile)
+        row = c.execute("SELECT * FROM review_sessions WHERE id=?", (body.session_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "场次不存在")
+        if row["profile_id"] != body.profile or row["review_date"] != _today_s():
+            raise HTTPException(400, "不是该孩子今天的场次")
+        sess = _session_public(row)
+        if sess["status"] == "expired":
+            if row["status"] == "active":
+                c.execute("UPDATE review_sessions SET status='expired', ended_at=? WHERE id=?",
+                          (row["deadline_at"], row["id"]))
+            raise HTTPException(400, "15 分钟到了，本场已结束，这次作答不记分")
+        if sess["status"] == "completed":
+            raise HTTPException(400, "本场已结束")
+        hint = c.execute("SELECT 1 FROM review_hints WHERE session_id=? AND question_id=?",
+                         (body.session_id, body.question_id)).fetchone()
+        dup, review, q2 = apply_review_result(
+            c, q, body.result, hint_used=bool(hint), session_id=body.session_id,
+            duration_seconds=body.duration_seconds, idempotency_key=body.idempotency_key,
+            answer_text=body.answer_text, strict=True)
+        out = row2dict(q2)
+        out["review"] = review
+        out["duplicate"] = dup
+        out["remaining_seconds"] = sess["remaining_seconds"]
+        return out
+
+
+class ReviewHintBody(BaseModel):
+    question_id: int
+    profile: int
+    session_id: int
+
+
+@app.post("/api/review/hint")
+def review_hint(body: ReviewHintBody):
+    """本场每道题可调一次提示：返回 solution_steps 第 1 步（不要给完整答案）。"""
+    with conn() as c:
+        q = get_question(c, body.question_id, body.profile)
+        row = c.execute("SELECT * FROM review_sessions WHERE id=?", (body.session_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "场次不存在")
+        if row["profile_id"] != body.profile or row["review_date"] != _today_s():
+            raise HTTPException(400, "不是该孩子今天的场次")
+        sess = _session_public(row)
+        if sess["status"] != "active":
+            raise HTTPException(400, "本场已结束，不能再要提示")
+        c.execute("INSERT OR IGNORE INTO review_hints (session_id, question_id, profile_id) VALUES (?,?,?)",
+                  (body.session_id, body.question_id, body.profile))
+        steps = json.loads(q["solution_steps"] or "[]")
+        return {"question_id": body.question_id, "hint": steps[0] if steps else "",
+                "hint_used": True, "remaining_seconds": sess["remaining_seconds"]}
+
+
+@app.get("/api/review/overview")
+def review_overview(profile: int = Query(...)):
+    """每日复习总览：date/daily_limit_seconds=900/remaining_seconds/completed_count/
+    estimated_question_count/status；后端按剩余时间和近期实际耗时中位数估算，
+    不由前端决定。初三目标 4-6 道、四年级 5-8 道是软目标，15 分钟是硬限制。"""
+    with conn() as c:
+        prof = get_profile(c, profile)
+        sess = _get_today_session(c, profile)
+        remaining = sess["remaining_seconds"] if sess else DAILY_MINUTES * 60
+        if sess:
+            completed = c.execute("SELECT COUNT(*) FROM reviews WHERE session_id=?", (sess["id"],)).fetchone()[0]
+        else:
+            completed = c.execute("SELECT COUNT(*) FROM reviews WHERE profile_id=? AND review_date=?",
+                                  (profile, _today_s())).fetchone()[0]
+        durations = [r[0] for r in c.execute(
+            "SELECT duration_seconds FROM reviews WHERE profile_id=? AND duration_seconds>0 ORDER BY created_at DESC LIMIT 20",
+            (profile,))]
+        median = statistics.median(durations) if durations else 120
+        estimated = int(remaining // median) if median and median > 0 else 0
+        grade = prof["grade"]
+        tmin, tmax = (4, 6) if grade == "初三" else (5, 8) if grade == "小学四年级" else (4, 6)
+        return {"profile": profile, "date": _today_s(), "daily_limit_seconds": DAILY_MINUTES * 60,
+                "remaining_seconds": remaining, "completed_count": completed,
+                "estimated_question_count": estimated, "status": sess["status"] if sess else "not_started",
+                "target_min": tmin, "target_max": tmax, "session": sess}
+
+
+@app.get("/api/review/history")
+def review_history(profile: int = Query(...), limit: int = 20):
+    """复习历史（家长管理页用）：最近的复习记录，带题干和学科。"""
+    with conn() as c:
+        get_profile(c, profile)
+        rows = c.execute("""SELECT r.*, q.question_text, q.subject FROM reviews r
+                            JOIN questions q ON q.id=r.question_id
+                            WHERE r.profile_id=? ORDER BY r.created_at DESC LIMIT ?""",
+                         (profile, max(1, min(limit, 100)))).fetchall()
+        return [dict(r) for r in rows]
+
+
+# ---------- AI 后台任务 ----------
+@app.get("/api/analysis/tasks")
+def list_analysis_tasks(profile: int | None = None, status: str | None = None,
+                        question_id: int | None = None, _user=Depends(current_user)):
+    """批量查 AI 任务状态。"""
+    with conn() as c:
+        sql = """SELECT t.*, q.question_text, q.subject, q.profile_id FROM ai_tasks t
+                 JOIN questions q ON q.id=t.question_id WHERE 1=1"""
+        args = []
+        if profile is not None:
+            sql += " AND q.profile_id=?"; args.append(profile)
+        if status:
+            sql += " AND t.status=?"; args.append(status)
+        if question_id is not None:
+            sql += " AND t.question_id=?"; args.append(question_id)
+        sql += " ORDER BY t.created_at DESC LIMIT 100"
+        return [dict(r) for r in c.execute(sql, args)]
+
+
+@app.post("/api/analysis/{task_id}/retry")
+def retry_analysis_task(task_id: int, _user=Depends(current_user)):
+    """手动重试：只有失败的任务才能重试（重试次数清零，重新排队）。"""
+    with conn() as c:
+        t = c.execute("SELECT * FROM ai_tasks WHERE id=?", (task_id,)).fetchone()
+        if not t:
+            raise HTTPException(404, "任务不存在")
+        if t["status"] != "failed":
+            raise HTTPException(400, "只有失败的任务才能手动重试")
+        c.execute("""UPDATE ai_tasks SET status='pending', retry_count=0, error_message='',
+                     started_at='', finished_at='' WHERE id=?""", (task_id,))
+        c.execute("UPDATE questions SET analysis_status='pending' WHERE id=?", (t["question_id"],))
+        return dict(c.execute("SELECT * FROM ai_tasks WHERE id=?", (task_id,)).fetchone())
+
+
+# ---------- 回收站（仅管理员） ----------
+def _hard_delete_question(c, qid):
+    """彻底删一道题（含变式题、子表、任务、关联、知识点关联、提示记录）。"""
+    for vid in [r[0] for r in c.execute("SELECT id FROM questions WHERE variant_of=?", (qid,))]:
+        _hard_delete_question(c, vid)
+    for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments"):
+        c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
+    c.execute("DELETE FROM ai_tasks WHERE question_id=?", (qid,))
+    c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
+    c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
+    c.execute("DELETE FROM review_hints WHERE question_id=?", (qid,))
+    c.execute("DELETE FROM questions WHERE id=?", (qid,))
+
+
+@app.get("/api/admin/trash")
+def list_trash(profile: int | None = None, _admin=Depends(require_admin)):
+    with conn() as c:
+        sql = "SELECT * FROM questions WHERE deleted_at IS NOT NULL"
+        args = []
+        if profile is not None:
+            sql += " AND profile_id=?"; args.append(profile)
+        sql += " ORDER BY deleted_at DESC"
+        return [row2dict(r) for r in c.execute(sql, args)]
+
+
+@app.post("/api/admin/trash/{qid}/restore")
+def restore_trash(qid: int, _admin=Depends(require_admin)):
+    """恢复：还原原状态（review_status 回到删除前的值，deleted_at 清空）。"""
+    with conn() as c:
+        q = get_question_any(c, qid)
+        if not q["deleted_at"]:
+            raise HTTPException(400, "这道题不在回收站")
+        prev = q["prev_review_status"] or "pending"
+        c.execute("""UPDATE questions SET deleted_at=NULL, prev_review_status='',
+                     review_status=?, updated_at=datetime('now','localtime') WHERE id=?""",
+                  (prev, qid))
+        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+@app.post("/api/admin/trash/{qid}/purge")
+def purge_trash(qid: int, _admin=Depends(require_admin)):
+    """彻底删：只有回收站里的题才能彻底删除。"""
+    with conn() as c:
+        q = get_question_any(c, qid)
+        if not q["deleted_at"]:
+            raise HTTPException(400, "只有回收站里的题才能彻底删除")
+        _hard_delete_question(c, qid)
+        return {"purged": qid}
+
+
+# ---------- 判重预检 + 筛选 ----------
+@app.get("/api/questions/{qid}/duplicate-check")
+def duplicate_check(qid: int, profile: int = Query(...), question_text: str | None = None):
+    """确认前预检：发现相似错题就提示，用户可选仍收录或取消。"""
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        text = question_text if question_text is not None else q["question_text"]
+        dup = _find_duplicate(c, profile, text, exclude_id=qid)
+        return {"duplicate_of": dup["id"] if dup else None,
+                "duplicate_warning": (f"发现相似错题（第 {dup['id']} 题），是否关联到已有错题？" if dup else ""),
+                "duplicate_question_text": dup["question_text"] if dup else ""}
+
+
+class ScreenBody(BaseModel):
+    screen_status: str
+    screen_reason: str = ""
+
+
+@app.post("/api/questions/{qid}/screen")
+def screen_question(qid: int, body: ScreenBody, profile: int = Query(...), _user=Depends(current_user)):
+    """筛选决定：纳入巩固 / 暂缓 / 排除，并写筛选理由；排除的不进复习队列。"""
+    if body.screen_status not in ("include", "defer", "exclude"):
+        raise HTTPException(400, "screen_status 只能是 include/defer/exclude")
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        c.execute("""UPDATE questions SET screen_status=?, screen_reason=?,
+                     updated_at=datetime('now','localtime') WHERE id=?""",
+                  (body.screen_status, body.screen_reason or "", qid))
+        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+
+
+# ---------- 两段式提示词 ----------
+_PROMPT_KEY_RE = re.compile(r"(?i)api[_-]?key\s*[:=]|sk-[A-Za-z0-9]{8,}")
+
+
+def _check_task_instruction(text):
+    """保存前检查：非空、≤5000 字、拒绝纯空白/超长重复、密钥绝不进提示词。"""
+    t = text if isinstance(text, str) else ""
+    if not t.strip():
+        raise HTTPException(400, "任务说明不能为空")
+    if len(t) > 5000:
+        raise HTTPException(400, "任务说明太长（最多 5000 字）")
+    run, prev = 1, ""
+    for ch in t:
+        run = run + 1 if ch == prev else 1
+        prev = ch
+        if run > 200:
+            raise HTTPException(400, "任务说明内容重复过多，请重写")
+    if len(t) >= 100 and len(set(t)) <= 3:
+        raise HTTPException(400, "任务说明内容重复过多，请重写")
+    if _PROMPT_KEY_RE.search(t):
+        raise HTTPException(400, "任务说明里不能放密钥")
+    return t.strip()
+
+
+def _save_prompt_task(c, key, task, user, note=""):
+    """保存任务说明：同一事务里先写历史、再更新当前、版本号+1，并更新内存缓存。"""
+    row = c.execute("SELECT * FROM ai_prompt_configs WHERE prompt_key=?", (key,)).fetchone()
+    if not row:
+        raise HTTPException(404, "未知的提示词环节")
+    new_version = (row["version"] or 1) + 1
+    c.execute("""INSERT INTO ai_prompt_history
+                 (prompt_key, version, task_instruction, changed_by, change_note)
+                 VALUES (?,?,?,?,?)""",
+              (key, new_version, task, user["username"], note or ""))
+    c.execute("""UPDATE ai_prompt_configs SET task_instruction=?, version=?,
+                 updated_at=datetime('now','localtime'), updated_by=? WHERE prompt_key=?""",
+              (task, new_version, user["username"], key))
+    llm_mod.set_cached_task_instruction(key, task, new_version)
+    return dict(c.execute("SELECT * FROM ai_prompt_configs WHERE prompt_key=?", (key,)).fetchone())
+
+
+def _prompt_stage_out(row):
+    d = dict(row)
+    key = d["prompt_key"]
+    d["format_prompt"] = llm_mod.OUTPUT_FORMATS[key]
+    d["output_format_version"] = llm_mod.OUTPUT_FORMAT_VERSION
+    d["is_custom"] = d["task_instruction"] != d["default_instruction"]
+    return d
+
+
+@app.get("/api/prompts")
+def list_prompts(_user=Depends(current_user)):
+    """设置页用：每环节两块——上面可编辑的任务说明，下面只读的输出格式。"""
+    with conn() as c:
+        rows = c.execute("SELECT * FROM ai_prompt_configs ORDER BY rowid").fetchall()
+        return {"output_format_version": llm_mod.OUTPUT_FORMAT_VERSION,
+                "stages": [_prompt_stage_out(r) for r in rows]}
+
+
+class PromptTaskBody(BaseModel):
+    task_instruction: str
+    change_note: str = ""
+
+
+@app.put("/api/prompts/{key}")
+def update_prompt(key: str, body: PromptTaskBody, user=Depends(current_user)):
+    """家长保存即生效（更新内存缓存）。body 里如果带了 format_prompt 一律忽略：
+    输出格式只读，后端不接受前端传来的格式覆盖。"""
+    if key not in llm_mod.PROMPT_STAGES:
+        raise HTTPException(404, "未知的提示词环节")
+    task = _check_task_instruction(body.task_instruction)
+    with conn() as c:
+        return _prompt_stage_out(_save_prompt_task(c, key, task, user, body.change_note or ""))
+
+
+@app.post("/api/prompts/{key}/restore")
+def restore_prompt(key: str, user=Depends(current_user)):
+    """恢复默认：也是新版本（版本号+1、写历史），不是悄悄改回去。"""
+    if key not in llm_mod.PROMPT_STAGES:
+        raise HTTPException(404, "未知的提示词环节")
+    with conn() as c:
+        row = c.execute("SELECT * FROM ai_prompt_configs WHERE prompt_key=?", (key,)).fetchone()
+        if not row:
+            raise HTTPException(404, "未知的提示词环节")
+        return _prompt_stage_out(_save_prompt_task(
+            c, key, row["default_instruction"], user, "恢复默认"))
+
+
+class PromptDryRunBody(BaseModel):
+    task_instruction: str | None = None
+
+
+@app.post("/api/prompts/{key}/dry-run")
+async def dry_run_prompt(key: str, body: PromptDryRunBody | None = None, _user=Depends(current_user)):
+    """可选试运行：用标准样本验 JSON 和必填字段；不保存、不写历史，
+    不要每次保存都调 AI。识别要传图、问答不输出 JSON，不支持试运行。"""
+    if key not in ("analyze", "variant", "variant_verify", "steps", "kp_summary"):
+        raise HTTPException(400, "该环节不支持试运行")
+    task = None
+    if body and body.task_instruction is not None:
+        task = _check_task_instruction(body.task_instruction)
+    cfg = settings.get_llm_config()
+    if not cfg["api_key"]:
+        raise HTTPException(502, "未配置 API Key，请先在系统设置里填 Key 再试运行")
+    try:
+        if key == "analyze":
+            with conn() as c:
+                _dry_cands = [name for _, name in _kp_candidates(c, "数学", "初三")]
+            out = await llm_mod.analyze_question(
+                "2(x+3)=14，x=？", "2x+3=14", subject="数学", grade="初三",
+                config=cfg, task_instruction=task, candidate_kps=_dry_cands)
+            required = ["correct_answer", "error_reason", "knowledge_points", "solution_steps"]
+            usable = bool((out.get("correct_answer") or "").strip())
+        elif key == "variant":
+            out = await llm_mod.generate_variant(
+                {"question_text": "2(x+3)=14，x=？", "question_type": "",
+                 "knowledge_points": ["去括号"], "correct_answer": "x=4",
+                 "solution_steps": ["2x+6=14", "2x=8", "x=4"], "subject": "数学"},
+                grade="初三", config=cfg, task_instruction=task)
+            required = ["question_text", "correct_answer", "solution_steps", "difficulty"]
+            usable = bool((out.get("question_text") or "").strip())
+        elif key == "variant_verify":
+            ok, reason = await llm_mod.verify_variant(
+                {"question_text": "2(x+3)=14，x=？"},
+                {"question_text": "3(x+2)=15，x=？", "correct_answer": "x=3",
+                 "solution_steps": ["3x+6=15", "3x=9", "x=3"]},
+                config=cfg, task_instruction=task)
+            out = {"consistent": ok, "reason": reason}
+            required = ["consistent", "reason"]
+            usable = True
+        elif key == "steps":
+            steps = await llm_mod.generate_solution_steps(
+                "2(x+3)=14，x=？", "2x+3=14", "x=4", ["去括号"],
+                subject="数学", grade="初三", config=cfg, task_instruction=task)
+            out = {"solution_steps": steps}
+            required = ["solution_steps"]
+            usable = bool(steps)
+        else:  # kp_summary
+            out = await llm_mod.summarize_knowledge_point(
+                "去括号与分配律", subject="数学", grade="初三",
+                evidence={"question_count": 2, "repeat_count": 1, "review_count": 3,
+                          "correct_rate": 0.33,
+                          "questions": [{"question_text": "2(x+3)=14，x=？",
+                                         "error_reason": "去括号漏乘 3", "wrong_count": 2}]},
+                config=cfg, task_instruction=task)
+            required = ["key_points", "common_errors", "weak_areas", "mastery_level"]
+            usable = bool(out.get("key_points"))
+    except llm_mod.LLMUnavailable as e:
+        raise HTTPException(502, f"试运行失败：{e}")
+    except Exception as e:
+        raise HTTPException(502, f"试运行失败：{e}")
+    missing = [f for f in required if f not in out]
+    ok = not missing and usable and bool(out)
+    return {"ok": ok, "parsed": out, "missing_fields": missing,
+            "message": "试运行通过：JSON 合法、必填字段齐全" if ok else "试运行没通过：见 missing_fields 或返回为空"}
+
+
+@app.get("/api/admin/prompts")
+def admin_list_prompts(_admin=Depends(require_admin)):
+    """Muse 收录用：管理员只读接口，只读 ai_prompt_configs 表，不直接拿数据库文件。"""
+    with conn() as c:
+        return [dict(r) for r in c.execute("SELECT * FROM ai_prompt_configs ORDER BY rowid")]
+
+
+@app.get("/api/admin/prompts/history")
+def admin_prompt_history(prompt_key: str | None = None, limit: int = 50,
+                         _admin=Depends(require_admin)):
+    """Muse 收录用：管理员只读接口，只读 ai_prompt_history 表。"""
+    with conn() as c:
+        lim = max(1, min(limit, 200))
+        if prompt_key:
+            rows = c.execute("SELECT * FROM ai_prompt_history WHERE prompt_key=? ORDER BY id DESC LIMIT ?",
+                             (prompt_key, lim))
+        else:
+            rows = c.execute("SELECT * FROM ai_prompt_history ORDER BY id DESC LIMIT ?", (lim,))
+        return [dict(r) for r in rows]
+
+
+# ---------- 知识点标准库 + 聚合 + 总结 ----------
+@app.get("/api/knowledge-points/library")
+def kp_library(subject: str | None = None, _user=Depends(current_user)):
+    """标准知识点库（三级：学科→领域→具体知识点）。"""
+    with conn() as c:
+        if subject:
+            rows = c.execute("SELECT * FROM knowledge_points WHERE subject=? ORDER BY domain, name", (subject,))
+        else:
+            rows = c.execute("SELECT * FROM knowledge_points ORDER BY subject, domain, name")
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ("aliases", "grades"):
+                try:
+                    d[k] = json.loads(d.get(k) or "[]")
+                except json.JSONDecodeError:
+                    d[k] = []
+            out.append(d)
+        return out
+
+
+@app.get("/api/knowledge-points/library/meta")
+def kp_library_meta(_user=Depends(current_user)):
+    """知识点库来源许可和数据版本：第一期是手工整理的 35 点种子（seed-1）；
+    cn-math-taxonomy（CC BY-NC 4.0）453 点全量导入是第二期，导入时再署名。"""
+    with conn() as c:
+        rows = c.execute("SELECT key, value FROM kp_library_meta").fetchall()
+        return {r["key"]: r["value"] for r in rows}
+
+
+@app.get("/api/knowledge-points/unclassified")
+def kp_unclassified(profile: int = Query(...), _user=Depends(current_user)):
+    """待归类：分析完了但一个标准知识点都没匹配上的题（不自动新建，等维护者处理）。"""
+    with conn() as c:
+        get_profile(c, profile)
+        rows = c.execute("""SELECT * FROM questions WHERE profile_id=? AND deleted_at IS NULL
+                            AND recognition_status='confirmed' AND analysis_status='success'
+                            AND NOT EXISTS (SELECT 1 FROM question_knowledge_points l
+                                            WHERE l.question_id=questions.id)
+                            ORDER BY created_at DESC""", (profile,)).fetchall()
+        return [row2dict(r) for r in rows]
+
+
+def _kp_detail(c, profile_id, kp_id):
+    """一个知识点的聚合详情：题数、反复错的题、复习表现、薄弱度评分、最新总结。"""
+    kp = c.execute("SELECT * FROM knowledge_points WHERE id=?", (kp_id,)).fetchone()
+    if not kp:
+        return None
+    d = dict(kp)
+    for k in ("aliases", "grades"):
+        try:
+            d[k] = json.loads(d.get(k) or "[]")
+        except json.JSONDecodeError:
+            d[k] = []
+    stat = c.execute("SELECT * FROM student_knowledge_stats WHERE profile_id=? AND knowledge_point_id=?",
+                     (profile_id, kp_id)).fetchone()
+    qs = c.execute("""SELECT q.* FROM questions q JOIN question_knowledge_points l ON l.question_id=q.id
+                      WHERE q.profile_id=? AND l.knowledge_point_id=? AND q.deleted_at IS NULL
+                      ORDER BY q.wrong_count DESC, q.created_at DESC""",
+                   (profile_id, kp_id)).fetchall()
+    repeat = [q for q in qs if (q["wrong_count"] or 0) >= 2]
+    wrong_total = sum(q["wrong_count"] or 0 for q in qs)
+    last = c.execute("""SELECT MAX(x) d FROM (
+                          SELECT substr(q.created_at,1,10) x FROM questions q
+                          JOIN question_knowledge_points l ON l.question_id=q.id
+                          WHERE q.profile_id=? AND l.knowledge_point_id=?
+                          UNION ALL
+                          SELECT review_date x FROM reviews r
+                          JOIN question_knowledge_points l ON l.question_id=r.question_id
+                          WHERE r.profile_id=? AND l.knowledge_point_id=?)""",
+                     (profile_id, kp_id, profile_id, kp_id)).fetchone()
+    last_days = 999
+    if last and last["d"]:
+        try:
+            last_days = (date.today() - date.fromisoformat(last["d"])).days
+        except ValueError:
+            last_days = 999
+    summ = c.execute("""SELECT * FROM student_knowledge_summaries
+                        WHERE profile_id=? AND knowledge_point_id=?
+                        ORDER BY generated_at DESC LIMIT 1""", (profile_id, kp_id)).fetchone()
+    mastered_all = bool(qs) and all(q["mastery_status"] == "mastered" for q in qs)
+    d["question_count"] = len(qs)
+    d["wrong_total"] = wrong_total
+    d["repeat_count"] = len(repeat)
+    d["repeat_questions"] = [row2dict(q) for q in repeat[:3]]
+    d["review_count"] = stat["review_count"] if stat else 0
+    d["correct_count"] = stat["correct_count"] if stat else 0
+    d["weak_score"] = _kp_weak_score(len(qs), len(repeat), d["review_count"], d["correct_count"], last_days)
+    d["last_activity_days"] = last_days
+    d["mastered_all"] = mastered_all
+    d["summary"] = None
+    if summ:
+        try:
+            d["summary"] = json.loads(summ["summary_json"] or "{}")
+        except json.JSONDecodeError:
+            d["summary"] = {}
+        d["summary"]["mastery_level"] = summ["mastery_level"]
+        d["summary"]["generated_at"] = summ["generated_at"]
+        try:
+            d["summary"]["evidence_question_ids"] = json.loads(summ["evidence_question_ids"] or "[]")
+        except json.JSONDecodeError:
+            d["summary"]["evidence_question_ids"] = []
+    return d
+
+
+@app.get("/api/knowledge-points/trends")
+def kp_trends(profile: int = Query(...), _user=Depends(current_user)):
+    """每周趋势（简短）：每个知识点本周 vs 上周的新增错题、复习数、做对率。"""
+    with conn() as c:
+        get_profile(c, profile)
+        today_d = date.today()
+        monday = today_d - timedelta(days=today_d.weekday())
+        last_monday = monday - timedelta(days=7)
+        ids = [r[0] for r in c.execute(
+            "SELECT DISTINCT knowledge_point_id FROM question_knowledge_points l "
+            "JOIN questions q ON q.id=l.question_id WHERE q.profile_id=? AND q.deleted_at IS NULL",
+            (profile,))]
+        out = []
+        for kid in ids:
+            kp = c.execute("SELECT * FROM knowledge_points WHERE id=?", (kid,)).fetchone()
+
+            def _counts(since, until):
+                nq = c.execute("""SELECT COUNT(*) FROM questions q JOIN question_knowledge_points l
+                                  ON l.question_id=q.id WHERE q.profile_id=? AND l.knowledge_point_id=?
+                                  AND substr(q.created_at,1,10)>=? AND substr(q.created_at,1,10)<?""",
+                               (profile, kid, since, until)).fetchone()[0]
+                rr = c.execute("""SELECT COUNT(*), COALESCE(SUM(CASE WHEN r.result='correct' THEN 1 ELSE 0 END),0)
+                                  FROM reviews r JOIN question_knowledge_points l ON l.question_id=r.question_id
+                                  WHERE r.profile_id=? AND l.knowledge_point_id=?
+                                  AND r.review_date>=? AND r.review_date<?""",
+                               (profile, kid, since, until)).fetchone()
+                return nq, rr[0], rr[1]
+            nq, nr, ok = _counts(monday.isoformat(), (monday + timedelta(days=7)).isoformat())
+            pq, pr, pok = _counts(last_monday.isoformat(), monday.isoformat())
+            out.append({"knowledge_point_id": kid, "name": kp["name"], "subject": kp["subject"],
+                        "week_new": nq, "last_week_new": pq,
+                        "week_reviews": nr, "week_correct_rate": round(ok / nr, 2) if nr else 0,
+                        "last_week_reviews": pr,
+                        "last_week_correct_rate": round(pok / pr, 2) if pr else 0})
+        return out
+
+
+@app.get("/api/knowledge-points")
+def kp_top10(profile: int = Query(...), _user=Depends(current_user)):
+    """薄弱 Top 10：按综合薄弱度评分排（错题频率 30%+重复错误 30%+重练表现 25%+
+    时间衰减 15%），不按错题数排；已掌握的退出榜；数据不足不硬凑 10 个。"""
+    with conn() as c:
+        get_profile(c, profile)
+        ids = [r[0] for r in c.execute(
+            "SELECT DISTINCT knowledge_point_id FROM question_knowledge_points l "
+            "JOIN questions q ON q.id=l.question_id WHERE q.profile_id=? AND q.deleted_at IS NULL",
+            (profile,))]
+        out = []
+        for kid in ids:
+            d = _kp_detail(c, profile, kid)
+            if not d or d["mastered_all"]:
+                continue
+            if not (d["question_count"] >= 2 or (d["question_count"] == 1 and d["wrong_total"] >= 2)):
+                continue
+            out.append(d)
+        out.sort(key=lambda x: -x["weak_score"])
+        return out[:10]
+
+
+@app.get("/api/knowledge-points/{kp_id}")
+def kp_detail(kp_id: str, profile: int = Query(...), _user=Depends(current_user)):
+    with conn() as c:
+        get_profile(c, profile)
+        d = _kp_detail(c, profile, kp_id)
+        if not d:
+            raise HTTPException(404, "标准库里没有这个知识点")
+        return d
+
+
+@app.post("/api/knowledge-points/{kp_id}/summarize")
+async def kp_summarize(kp_id: str, profile: int = Query(...), _user=Depends(current_user)):
+    """按需更新总结：有变化的知识点才调一次 AI（新增错题/新重练结果/掌握状态变），
+    平时不调；总结四项：要点、常错原因、薄弱环节、掌握四级，带证据题 ID。"""
+    with conn() as c:
+        prof = get_profile(c, profile)
+        d = _kp_detail(c, profile, kp_id)
+        if not d:
+            raise HTTPException(404, "标准库里没有这个知识点")
+        if d["question_count"] == 0:
+            raise HTTPException(400, "这个知识点还没有错题，总结不了")
+        ev_qs = c.execute("""SELECT q.question_text, q.error_reason, q.wrong_count FROM questions q
+                             JOIN question_knowledge_points l ON l.question_id=q.id
+                             WHERE q.profile_id=? AND l.knowledge_point_id=? AND q.deleted_at IS NULL
+                             ORDER BY q.wrong_count DESC LIMIT 5""",
+                          (profile, kp_id)).fetchall()
+        evidence = {"question_count": d["question_count"], "repeat_count": d["repeat_count"],
+                    "review_count": d["review_count"],
+                    "correct_rate": round(d["correct_count"] / d["review_count"], 2) if d["review_count"] else 0,
+                    "questions": [dict(r) for r in ev_qs]}
+        cfg = settings.get_llm_config()
+    if not cfg["api_key"]:
+        raise HTTPException(502, "未配置 API Key，请先在系统设置里填 Key 再生成总结")
+    out = await llm_mod.summarize_knowledge_point(
+        d["name"], subject=d["subject"], grade=prof["grade"], evidence=evidence, config=cfg)
+    if not out:
+        raise HTTPException(502, "总结生成失败（AI 没返回可用内容），可稍后再试")
+    with conn() as c:
+        ids = [r[0] for r in c.execute("""SELECT q.id FROM questions q
+                                          JOIN question_knowledge_points l ON l.question_id=q.id
+                                          WHERE q.profile_id=? AND l.knowledge_point_id=? AND q.deleted_at IS NULL""",
+                                       (profile, kp_id))]
+        c.execute("""INSERT INTO student_knowledge_summaries
+                     (profile_id, knowledge_point_id, summary_json, mastery_level,
+                      evidence_question_ids, generated_at, generated_by)
+                     VALUES (?,?,?,?,?,?,?)""",
+                  (profile, kp_id, json.dumps(out, ensure_ascii=False), out["mastery_level"],
+                   json.dumps(ids, ensure_ascii=False), _now_iso(), "muse"))
+    return {"knowledge_point_id": kp_id, "summary": out, "evidence_question_ids": ids}
+
+
+@app.get("/api/questions/{qid}/knowledge-points")
+def question_kps(qid: int, profile: int = Query(...)):
+    """一道题匹配到的标准知识点（主/辅），一个都没匹配到就是待归类。"""
+    with conn() as c:
+        get_question(c, qid, profile)
+        rows = c.execute("""SELECT k.*, l.is_primary FROM question_knowledge_points l
+                            JOIN knowledge_points k ON k.id=l.knowledge_point_id
+                            WHERE l.question_id=? ORDER BY l.is_primary DESC""", (qid,)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            for k in ("aliases", "grades"):
+                try:
+                    d[k] = json.loads(d.get(k) or "[]")
+                except json.JSONDecodeError:
+                    d[k] = []
+            out.append(d)
+        return {"question_id": qid, "knowledge_points": out,
+                "pending_classification": len(out) == 0}
+
+
+class QuestionKpsBody(BaseModel):
+    knowledge_point_ids: list[str]
+
+
+@app.post("/api/questions/{qid}/knowledge-points")
+def set_question_kps(qid: int, body: QuestionKpsBody, profile: int = Query(...), _user=Depends(current_user)):
+    """维护者手动归类：按标准库 ID 指定（第 1 个为主知识点，最多 3 个）；
+    同时把知识点名写回 questions.knowledge_points，保证之后自动同步不丢。"""
+    if not body.knowledge_point_ids or len(body.knowledge_point_ids) > 3:
+        raise HTTPException(400, "每题 1 个主知识点、最多 2 个辅助（共 1-3 个）")
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        prof = get_profile(c, profile)
+        names = []
+        for kid in body.knowledge_point_ids:
+            row = c.execute("SELECT * FROM knowledge_points WHERE id=? AND subject=?", (kid, q["subject"])).fetchone()
+            if not row:
+                raise HTTPException(400, f"标准库里没有这个知识点（或科目不符）：{kid}")
+            try:
+                _grades = json.loads(row["grades"] or "[]")
+            except (json.JSONDecodeError, TypeError):
+                _grades = []
+            if _grades and prof["grade"] not in _grades:
+                raise HTTPException(400, f"这个知识点不适用该孩子年级：{kid}")
+            names.append(row["name"])
+        c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
+        for i, kid in enumerate(body.knowledge_point_ids):
+            c.execute("""INSERT INTO question_knowledge_points
+                         (question_id, knowledge_point_id, is_primary) VALUES (?,?,?)""",
+                      (qid, kid, 1 if i == 0 else 0))
+        c.execute("UPDATE questions SET knowledge_points=?, kp_manual=1 WHERE id=?",
+                  (json.dumps(names, ensure_ascii=False), qid))
+        for kid in body.knowledge_point_ids:
+            _refresh_kp_stats(c, q["profile_id"], kid)
+        return {"question_id": qid, "knowledge_point_ids": body.knowledge_point_ids}
 
 
 @app.get("/api/health")

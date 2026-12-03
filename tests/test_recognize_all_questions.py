@@ -74,7 +74,8 @@ def test_vision_extract_keeps_explicit_is_wrong(monkeypatch, tmp_path):
 
 
 def test_vision_extract_infers_is_wrong_when_missing(monkeypatch, tmp_path):
-    """没回 is_wrong 时按答案推断：错解≠答案→true，写对了→false，没写→false。"""
+    """没回 is_wrong 默认 true：第一阶段没有正确答案，推断不了是否做错，
+    默认当错题进待审校、用户勾选时再定。"""
     raw = json.dumps({"questions": [
         {"question_text": "第 1 题", "student_answer": "D", "correct_answer": "B",
          "knowledge_points": ["拼音"]},
@@ -83,7 +84,7 @@ def test_vision_extract_infers_is_wrong_when_missing(monkeypatch, tmp_path):
         {"question_text": "第 3 题", "student_answer": "", "correct_answer": "A",
          "knowledge_points": ["字词"]}]}, ensure_ascii=False)
     out = _run_extract(monkeypatch, tmp_path, raw)
-    assert [q["is_wrong"] for q in out["questions"]] == [True, False, False]
+    assert [q["is_wrong"] for q in out["questions"]] == [True, True, True]
 
 
 def test_upload_all_questions_created_with_is_wrong(monkeypatch):

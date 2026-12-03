@@ -143,7 +143,7 @@ def test_upload_429_retries_only_once_and_waits_5s(tmp_path, monkeypatch):
                                   FakeResp(200, GOOD_JSON)])
     out = _run(llm_mod.vision_extract(_img(tmp_path), subject_hint="语文",
                                       config=CFG, upload_mode=True))
-    assert out["correct_answer"] == "B"
+    assert out["correct_answer"] == ""  # 第一阶段只录题目+孩子答案，不输出正确答案
     assert out["vision_model_used"] == "glm-4.6v-flash"
     assert len(client.calls) == 3  # 主模型 2 发 + 备用模型 1 发
     assert [c["model"] for c in client.calls] == [
@@ -159,7 +159,7 @@ def test_upload_429_retry_after_capped_at_5s(tmp_path, monkeypatch):
                                   FakeResp(200, GOOD_JSON)])
     out = _run(llm_mod.vision_extract(_img(tmp_path), subject_hint="语文",
                                       config=CFG, upload_mode=True))
-    assert out["correct_answer"] == "B"
+    assert out["correct_answer"] == ""  # 第一阶段只录题目+孩子答案，不输出正确答案
     assert out["vision_model_used"] == "glm-5.3-flash"
     assert len(client.calls) == 2
     assert sleeps == [5.0]

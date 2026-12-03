@@ -79,27 +79,49 @@ VISION_FIELDS = [
 # 用默认值补：题型空、科目用上传时选的科目、置信度 medium、needs_review true，
 # 错因类字段空——提示词不为这些字段啰嗦。
 
-# 视觉提示词（2026-12-02，Tristan 定的最终版，一字不改）：
-VISION_SYSTEM_PROMPT = """把图片里的每一道题识别出来。
+# 视觉提示词（2026-12-02，Tristan 定：第一阶段只录题目 + 孩子答案）：
+# 只录两样：题目（印刷题干，含印的拼音，手写不进题干）+ 孩子答案
+# （手写答案原样录，含手写拼音）。正确答案、知识点、步骤第一阶段不输出，
+# 后端补空；确认进题库时再补答案。
+VISION_TASK_PROMPT = """把图片里的每一道题识别出来，只录题目和孩子答案。
+题干只认印的字（含印的拼音），手写不进题干；孩子答案原样录（含手写拼音），认不准写空。"""
+
+VISION_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
 只输出合法 JSON，不输出其他内容：{"questions": [...]}。
-每道题只有 5 个字段：question_text、student_answer、correct_answer、knowledge_points、is_wrong。
-认不准的字段写空，不要猜。"""
+每道题只有 3 个字段：question_text、student_answer、is_wrong。"""
 
-QA_SYSTEM_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。回答简短，控制在 200 字以内。"""
+# 组合常量保留：task 在前、format 拼在后面，与拆分前同一组句子（只换了顺序）。
+VISION_SYSTEM_PROMPT = VISION_TASK_PROMPT + "\n" + VISION_FORMAT_PROMPT
 
-VARIANT_SYSTEM_PROMPT = """你是一名严谨的中小学变式题出题助手。任务：把一道已经做错的题改编成一道新的变式题。
+QA_TASK_PROMPT = """你是中小学作业辅导助手，只回答当前这道错题的问题。必须以本题的正确步骤为依据，不得擅自更换题目、条件或答案；用该年级能听懂的语言，分步骤讲，每步只讲一件事；不确定的地方明说，不要编造。"""
+
+QA_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
+回答简短，控制在 200 字以内。"""
+
+QA_SYSTEM_PROMPT = QA_TASK_PROMPT + "\n" + QA_FORMAT_PROMPT
+
+VARIANT_TASK_PROMPT = """你是一名严谨的中小学变式题出题助手。任务：把一道已经做错的题改编成一道新的变式题。
 要求：只改数字或条件，题型和知识点不变，难度与原题相当，适合该年级常规课堂方法；
 变式题必须有唯一确定的正确答案，解题步骤每步逻辑正确，步骤最后一步要能推出正确答案；
-不得照抄原题（题目文本必须与原题不同），不得编造超纲方法，不得留 [?] 占位。
+不得照抄原题（题目文本必须与原题不同），不得编造超纲方法，不得留 [?] 占位。"""
+
+VARIANT_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
 输出格式：只输出合法 JSON，不输出 Markdown 代码块和额外解释。字段：question_text（变式题目文本，数学公式用 LaTeX）、correct_answer（正确答案）、solution_steps（正确解题步骤数组）、difficulty（simple/normal/hard 三档之一）。"""
 
-VARIANT_VERIFY_PROMPT = """你是一名严谨的中小学阅卷助手。任务：检查一道变式题的答案与步骤是否自洽。
-只输出合法 JSON：{"consistent": true/false, "reason": "一句话原因"}。
+VARIANT_SYSTEM_PROMPT = VARIANT_TASK_PROMPT + "\n" + VARIANT_FORMAT_PROMPT
+
+VARIANT_VERIFY_TASK_PROMPT = """你是一名严谨的中小学阅卷助手。任务：检查一道变式题的答案与步骤是否自洽。
 consistent 为 true 当且仅当：按给出的解题步骤能推导出正确答案，且步骤本身每步都正确；
 题目有歧义、答案不唯一、步骤推不出答案、步骤有错时 consistent 为 false。"""
 
-def variant_system_prompt(subject=""):
-    base = VARIANT_SYSTEM_PROMPT
+VARIANT_VERIFY_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
+只输出合法 JSON：{"consistent": true/false, "reason": "一句话原因"}。"""
+
+VARIANT_VERIFY_PROMPT = VARIANT_VERIFY_TASK_PROMPT + "\n" + VARIANT_VERIFY_FORMAT_PROMPT
+
+def variant_system_prompt(subject="", task_instruction=None):
+    cached, _v = _cached_task("variant")
+    base = (task_instruction or "").strip() or cached or VARIANT_TASK_PROMPT
     notes = {"数学": "数学变式：公式用 LaTeX，改数字或条件，题型和知识点不变。",
              "语文": "语文变式：改写句子、词语或情境，考查的知识点（字词/古诗文/阅读/写作）不变，不出超纲的生僻字词。",
              "英语": "英语变式：换单词、时态或句式，考查的知识点（词汇/语法/时态）不变，句子必须语法正确。",
@@ -109,7 +131,8 @@ def variant_system_prompt(subject=""):
              "生物": "生物变式：换情境或数据，考查的概念不变，结论必须唯一确定。",
              "历史": "历史变式：换设问角度，考查的史实和因果不变，年代人物不能编造。",
              "地理": "地理变式：换地区或数据，考查的地理概念不变，地名不能编造。"}
-    return base + ("\n" + notes[subject] if subject in notes else "")
+    task = base + ("\n" + notes[subject] if subject in notes else "")
+    return task + "\n" + OUTPUT_FORMATS["variant"]
 
 
 class LLMUnavailable(Exception):
@@ -367,33 +390,30 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
 
 
 def _normalize_vision_item(item, subject_fallback=""):
-    """把视觉返回的一道题规范化：空题干的丢掉（调用方过滤），字段缺失给
-    默认值，列表字段只接受数组，超长的知识点/步骤截断。返回 None 表示
-    这条不是一道有效的题。
-    删掉的字段由后端补默认值（提示词不再要模型返回）：题型空、科目用上传时
-    选的科目、置信度 medium、needs_review true；错因类字段空。模型如果还
-    按旧格式回了这些字段，显式给的值保留，只在缺失时补默认。"""
+    """把视觉返回的一道题规范化：题干和孩子答案都空的丢掉（调用方过滤），
+    字段缺失给默认值。第一阶段只录题目 + 孩子答案（2026-12-02 Tristan 定）：
+    正确答案、知识点、解题步骤、错因类字段第一阶段不输出——模型就算回了
+    也丢掉，后端补空；确认进题库时人工/第二阶段再补答案。
+    题干允许为空：印的题干认不准时模型只写空，不拿手写字凑；只要孩子答案
+    还在，这道题就保留成草稿、等人工补题干。题干和答案双空的才是真空题，
+    丢掉。删掉的字段由后端补默认值：题型空、科目用上传时选的科目、
+    置信度 medium、needs_review true。
+    is_wrong：模型显式回了就用它的；没回默认 true（第一阶段没有正确答案，
+    推断不了是否做错，默认当错题进待审校、用户勾选时再定）。"""
     if not isinstance(item, dict):
         return None
     qtext = str(item.get("question_text") or "").strip()
-    if not qtext:
+    # 题干空了也保留，只要孩子答案还在（印的题干认不准、只留手写答案的草稿，
+    # 等人工补题干）；题干和答案双空才是真空题，丢掉。
+    if not qtext and not str(item.get("student_answer") or "").strip():
         return None
 
     def _s(k):
         v = item.get(k)
         return str(v).strip() if v is not None else ""
 
-    def _lst(k, limit):
-        v = item.get(k)
-        if isinstance(v, list):
-            return [str(x) for x in v][:limit]
-        return [str(v)][:limit] if v else []
-
     conf = item.get("confidence")
     needs_review = item.get("needs_review")
-    # is_wrong：模型显式回了就用它的；没回就按答案推断——孩子写了答案且与
-    # 正确答案不同就是做错了，没写/写对了就是全对或没做（false）。老格式
-    # （只认错题的时代）没这个字段，错解≠答案时推断为 true。
     raw_wrong = item.get("is_wrong")
     if isinstance(raw_wrong, bool):
         is_wrong = raw_wrong
@@ -402,15 +422,12 @@ def _normalize_vision_item(item, subject_fallback=""):
     elif isinstance(raw_wrong, str):
         is_wrong = raw_wrong.strip().lower() in ("true", "1", "yes", "是", "对")
     else:
-        sa, ca = _s("student_answer"), _s("correct_answer")
-        is_wrong = bool(sa) and bool(ca) and sa != ca
+        is_wrong = True
     return {
         "subject": _s("subject") or subject_fallback, "question_text": qtext,
-        "question_type": _s("question_type"), "student_answer": _s("student_answer"),
-        "correct_answer": _s("correct_answer"), "observed_error": _s("observed_error"),
-        "error_reason": _s("error_reason"),
-        "knowledge_points": _lst("knowledge_points", 2),
-        "solution_steps": _lst("solution_steps", 3),
+        "question_type": "", "student_answer": _s("student_answer"),
+        "correct_answer": "", "observed_error": "", "error_reason": "",
+        "knowledge_points": [], "solution_steps": [],
         "confidence": conf if conf in ("high", "medium", "low") else "medium",
         "needs_review": bool(needs_review) if needs_review is not None else True,
         "is_wrong": is_wrong,
@@ -418,13 +435,15 @@ def _normalize_vision_item(item, subject_fallback=""):
 
 
 async def vision_extract(image_path, grade="", subject_hint="", provider=None, config=None,
-                       upload_mode=False):
-    """拍照 -> 结构化 JSON（第一阶段：只做试卷录入员）。
+                       upload_mode=False, task_instruction=None):
+    """拍照 -> 结构化 JSON（第一阶段：只录题目 + 孩子答案）。
     认图上所有题目（全对/做错/没做都认，每道带 is_wrong，用户自己勾选哪些
-    进题库），只提 5 个字段（题目/孩子答案/正确答案/知识点/is_wrong），不生成
-    解题步骤、不分析错因；
-    步骤由第二阶段 generate_solution_steps 用文本模型异步补（见 app.py 后台任务），
-    失败步骤空、不丢题。config：settings_store.get_llm_config() 的结果（仅内存），
+    进题库），只提 3 个字段（question_text、student_answer、is_wrong），
+    不输出正确答案、知识点、解题步骤、不分析错因；正确答案、知识点第一阶段
+    不输出、后端补空，确认进题库时再补答案；
+    正确答案、错因、知识点、步骤由第二阶段 analyze_question 用文本模型异步
+    分析补（见 app.py 后台任务 _backfill_analysis），失败字段空、不丢题。
+    config：settings_store.get_llm_config() 的结果（仅内存），
     优先于环境变量。视觉走兜底链（见 _vision_with_fallback），成功时 out 带
     vision_model_used。upload_mode=True（上传/重识走 nginx 反代）：总预算 55 秒、
     最多试 2 个模型、429 同一模型只重试 1 次等 5 秒，免得整轮拖到两三分钟、前端
@@ -442,7 +461,7 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     b64 = base64.b64encode(data).decode()
     mime = _image_mime(data)  # 压缩后一般是 JPEG；按文件头核对，不写死
     user_text = "把图片里的每一道题识别出来。"
-    system_prompt = VISION_SYSTEM_PROMPT
+    system_prompt = build_system_prompt("vision", task_instruction)
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": [
@@ -459,16 +478,21 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
                      "vision_model": vision_model}
     # 耗时分段记日志：视觉整轮耗时 + 下面解析耗时（_call 里另记每次调用耗时和 token 数）
     vision_started = time.monotonic()
-    if upload_mode:
-        raw, model_used = await _vision_with_fallback(
-            messages, cfg, UPLOAD_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
-            rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
-            rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
-            rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
-            max_tokens=VISION_MAX_TOKENS)
-    else:
-        raw, model_used = await _vision_with_fallback(messages, cfg, VISION_TIMEOUT,
-                                                      max_tokens=VISION_MAX_TOKENS)
+    try:
+        if upload_mode:
+            raw, model_used = await _vision_with_fallback(
+                messages, cfg, UPLOAD_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
+                rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
+                rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
+                rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
+                max_tokens=VISION_MAX_TOKENS)
+        else:
+            raw, model_used = await _vision_with_fallback(messages, cfg, VISION_TIMEOUT,
+                                                          max_tokens=VISION_MAX_TOKENS)
+    except Exception:
+        _log_prompt_call("vision", cfg.get("vision_model", ""), False)
+        raise
+    _log_prompt_call("vision", model_used, True)
     logger.info("视觉第一阶段耗时 %.1fs（模型 %s）", time.monotonic() - vision_started, model_used)
     parse_started = time.monotonic()
     data = _parse_json(raw)
@@ -505,15 +529,19 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     return out
 
 
-STEP_SYSTEM_PROMPT = """你是一名中小学作业辅导助手，只给一道已经识别出的错题补解题步骤。
-只输出合法 JSON，不输出其他内容：{"solution_steps": [...]}。
+STEP_TASK_PROMPT = """你是一名中小学作业辅导助手，只给一道已经识别出的错题补解题步骤。
 步骤最多 3 步，每步一句话，只按题目和正确答案推导，不编造条件、不改答案。
 语文、几何等步骤依赖原文图形、只看文字推不出来时，solution_steps 为空数组。"""
+
+STEP_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
+只输出合法 JSON，不输出其他内容：{"solution_steps": [...]}。"""
+
+STEP_SYSTEM_PROMPT = STEP_TASK_PROMPT + "\n" + STEP_FORMAT_PROMPT
 
 
 async def generate_solution_steps(question_text, student_answer="", correct_answer="",
                                   knowledge_points=None, subject="", grade="",
-                                  provider=None, config=None):
+                                  provider=None, config=None, task_instruction=None):
     """第二阶段：只对识别出的错题，用文本模型（不传图）补解题步骤，最多 3 步。
     由 app.py 在上传/重识后异步跑，不阻塞第一阶段的草稿展示；失败（超时、
     限流、返回不合法）返回 []，步骤空着后补，题不丢。永不抛异常。"""
@@ -530,21 +558,190 @@ async def generate_solution_steps(question_text, student_answer="", correct_answ
                 f"正确答案：{correct_answer}\n"
                 f"知识点：{', '.join(knowledge_points or []) or '（无）'}")
         raw = await _call(text_model,
-                          [{"role": "system", "content": STEP_SYSTEM_PROMPT},
+                          [{"role": "system", "content": build_system_prompt("steps", task_instruction)},
                            {"role": "user", "content": ctx + "\n请补解题步骤，只输出 JSON。"}],
                           base_url, api_key, timeout=TIMEOUT)
         data = _parse_json(raw)
         steps = data.get("solution_steps")
         if not isinstance(steps, list):
+            _log_prompt_call("steps", text_model, False)
             return []
+        _log_prompt_call("steps", text_model, True)
         return [str(s).strip() for s in steps if str(s).strip()][:3]
     except Exception as e:
         logger.warning("补解题步骤失败（步骤留空后补）：%s", e)
+        _log_prompt_call("steps", "", False)
         return []
 
 
+async def analyze_question(question_text, student_answer="", subject="",
+                           grade="", provider=None, config=None, task_instruction=None,
+                           candidate_kps=None):
+    """第二阶段：每道题单独做 AI 分析（文本模型，不传图），用另一套提示词
+    ANALYZE_SYSTEM_PROMPT。分析出正确答案、错因、知识点、正确步骤（最多 3 步），
+    返回 dict；分析失败（超时、限流、返回不合法）返回全空字段，不丢题、
+    字段留空可后补。永不抛异常。只传已识别的文本（题目、孩子答案），不发图。
+    candidate_kps：后端按年级+学科筛出的标准知识点候选名（只从中选，AI 不能
+    编新词；选不到就留空）。只进 user 消息，不动 system 提示词。"""
+    empty = {"correct_answer": "", "error_reason": "",
+             "knowledge_points": [], "solution_steps": []}
+    try:
+        provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
+        if config:
+            base_url, api_key, text_model = config["base_url"], config["api_key"], config["text_model"]
+        else:
+            base_url, api_key, _, text_model = _provider_cfg(provider)
+        ctx = (f"科目：{subject}\n" if subject else "")
+        if grade:
+            ctx += f"年级：{grade}\n"
+        ctx += f"题目：{question_text}\n孩子答案：{student_answer or '（没写）'}"
+        if candidate_kps:
+            names = [str(x).strip() for x in candidate_kps if str(x).strip()]
+            if names:
+                ctx += ("\n候选知识点（只从下面选 1 个主知识点、最多 2 个辅助；"
+                        "选不到就留空，不要编新词）：" + "、".join(names))
+        raw = await _call(text_model,
+                          [{"role": "system", "content": build_system_prompt("analyze", task_instruction)},
+                           {"role": "user", "content": ctx + "\n请分析这道题，只输出 JSON。"}],
+                          base_url, api_key, timeout=TIMEOUT)
+        data = _parse_json(raw)
+        if not isinstance(data, dict):
+            _log_prompt_call("analyze", text_model, False)
+            return empty
+        kps = data.get("knowledge_points")
+        kps = [str(x).strip() for x in kps if str(x).strip()][:2] if isinstance(kps, list) else []
+        steps = data.get("solution_steps")
+        steps = [str(s).strip() for s in steps if str(s).strip()][:3] if isinstance(steps, list) else []
+        _log_prompt_call("analyze", text_model, True)
+        return {
+            "correct_answer": str(data.get("correct_answer") or "").strip(),
+            "error_reason": str(data.get("error_reason") or "").strip(),
+            "knowledge_points": kps,
+            "solution_steps": steps,
+        }
+    except Exception as e:
+        logger.warning("AI 分析失败（字段留空后补）：%s", e)
+        _log_prompt_call("analyze", "", False)
+        return empty
+
+
+ANALYZE_TASK_PROMPT = """你是中小学作业辅导助手，只分析下面这道已经录入的题目。
+要求：正确答案要能由题目推出；错因只说孩子答案错在哪一步，推不出来写空；知识点最多 2 个；步骤最多 3 步，每步一句话；只看文字推不出来时，对应字段写空或空数组，不要猜。"""
+
+ANALYZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
+只输出合法 JSON，不输出其他内容：{"correct_answer": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...]}。"""
+
+ANALYZE_SYSTEM_PROMPT = ANALYZE_TASK_PROMPT + "\n" + ANALYZE_FORMAT_PROMPT
+
+KP_SUMMARY_TASK_PROMPT = """你是中小学知识点总结助手，只根据下面给出的错题证据归纳这个知识点的总结，不凭空推测。
+初三：简洁专业，重体系和方法；四年级：简单直白，重概念、规则、步骤和例子。
+要点总结只写最重要的 3-5 条；常错原因必须有错题证据，没有证据不写、不推测；
+掌握情况结合错题数、重复错因、重练结果给四级之一。"""
+
+KP_SUMMARY_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
+只输出合法 JSON，不输出其他内容：{"key_points": [...], "common_errors": [...], "weak_areas": [...], "mastery_level": "待观察/薄弱/进步中/已掌握"}。
+key_points 最多 5 条，common_errors 每条都要有错题证据，mastery_level 只能是四级之一。"""
+
+KP_SUMMARY_SYSTEM_PROMPT = KP_SUMMARY_TASK_PROMPT + "\n" + KP_SUMMARY_FORMAT_PROMPT
+
+# 提示词环节注册表（2026-12-02 Tristan 定，两段式，ChatGPT 方案
+# https://chatgpt.com/c/6b103d92-70d4-83ea-9945-663c75022cb9）：
+# 第一段 task_instruction：任务说明，存独立表 ai_prompt_configs（不塞 settings），
+#   家长在设置页改，改完写历史表 ai_prompt_history、版本号+1、更新内存缓存；
+# 第二段 OUTPUT_FORMATS：输出格式，只放代码常量字典，带 OUTPUT_FORMAT_VERSION，
+#   前端只读展示、后端不接受任何覆盖；第二段开头写明固定约束优先级高于第一段。
+# 全系统只留一个 build_system_prompt(prompt_key) 统一拼接：第一段+第二段，
+# 缺任一段就报错，不拼半截提示词。组合常量（如 VISION_SYSTEM_PROMPT）是
+# 默认任务+默认格式的拼合，供旧测试直接用；运行时以 build_system_prompt 为准。
+PROMPT_STAGES = {
+    "vision": "识别",
+    "analyze": "分析",
+    "variant": "变式（出题）",
+    "variant_verify": "变式核验",
+    "steps": "解题步骤",
+    "qa": "问答",
+    "kp_summary": "知识点总结",
+}
+TASK_PROMPTS = {
+    "vision": VISION_TASK_PROMPT,
+    "analyze": ANALYZE_TASK_PROMPT,
+    "variant": VARIANT_TASK_PROMPT,
+    "variant_verify": VARIANT_VERIFY_TASK_PROMPT,
+    "steps": STEP_TASK_PROMPT,
+    "qa": QA_TASK_PROMPT,
+    "kp_summary": KP_SUMMARY_TASK_PROMPT,
+}
+OUTPUT_FORMAT_VERSION = 1
+OUTPUT_FORMATS = {
+    "vision": VISION_FORMAT_PROMPT,
+    "analyze": ANALYZE_FORMAT_PROMPT,
+    "variant": VARIANT_FORMAT_PROMPT,
+    "variant_verify": VARIANT_VERIFY_FORMAT_PROMPT,
+    "steps": STEP_FORMAT_PROMPT,
+    "qa": QA_FORMAT_PROMPT,
+    "kp_summary": KP_SUMMARY_FORMAT_PROMPT,
+}
+# 内存缓存：{prompt_key: {"task_instruction": str, "version": int}}。
+# 启动时由 app.py 从 ai_prompt_configs 表加载（init_db 里做），家长保存后
+# 同步更新；没加载时 build_system_prompt 用代码默认任务说明。
+_PROMPT_CACHE = {}
+
+
+def load_prompt_cache(entries):
+    """加载整份缓存：entries 为 {key: task_instruction str | {"task_instruction", "version"}}。"""
+    _PROMPT_CACHE.clear()
+    for k, v in (entries or {}).items():
+        if isinstance(v, dict):
+            _PROMPT_CACHE[k] = {"task_instruction": v.get("task_instruction") or "",
+                                "version": v.get("version") or 1}
+        else:
+            _PROMPT_CACHE[k] = {"task_instruction": v or "", "version": 1}
+
+
+def set_cached_task_instruction(prompt_key, task_instruction, version=1):
+    _PROMPT_CACHE[prompt_key] = {"task_instruction": task_instruction or "",
+                                 "version": version or 1}
+
+
+def _cached_task(prompt_key):
+    """返回 (task_instruction, version)；缓存里没有返回 (None, None)。"""
+    ent = _PROMPT_CACHE.get(prompt_key)
+    if not ent:
+        return None, None
+    return ent.get("task_instruction") or None, ent.get("version") or 1
+
+
+def build_system_prompt(prompt_key, task_instruction=None):
+    """全系统唯一的拼接入口：第一段（任务说明）+ 第二段（固定输出格式）。
+    任务说明优先用显式传入的（仅提示词试运行用），其次用内存缓存
+    （家长保存的），最后用代码默认；输出格式永远是 OUTPUT_FORMATS 里的
+    这一份，前端传来的格式覆盖一律不认。任一段缺失就报错。"""
+    if task_instruction is not None and task_instruction.strip():
+        task = task_instruction.strip()
+    else:
+        cached, _v = _cached_task(prompt_key)
+        task = cached or TASK_PROMPTS.get(prompt_key)
+    fmt = OUTPUT_FORMATS.get(prompt_key)
+    if not task or not fmt:
+        raise ValueError(f"提示词不完整（环节 {prompt_key} 缺任务说明或输出格式）")
+    return task + "\n" + fmt
+
+
+def _prompt_version(prompt_key):
+    _t, v = _cached_task(prompt_key)
+    return v or 1
+
+
+def _log_prompt_call(prompt_key, model, ok):
+    """AI 调用日志：只记环节、任务版本、格式版本、模型、结果（成功/失败），
+    不存完整 System Prompt、不记 Key、不记调用内容。"""
+    logger.info("AI prompt=%s task_version=%s format_version=%s model=%s result=%s",
+                prompt_key, _prompt_version(prompt_key), OUTPUT_FORMAT_VERSION,
+                model, "success" if ok else "failed")
+
+
 async def question_answer(question_text, correct_steps, student_question,
-                          qa_history=None, provider=None, config=None, subject=""):
+                          qa_history=None, provider=None, config=None, subject="", task_instruction=None):
     """问这道题：只传当前题 + 正确步骤 + 该题最近问答。返回回答文本。"""
     provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
     if config:
@@ -557,22 +754,29 @@ async def question_answer(question_text, correct_steps, student_question,
         ctx += "\n本题之前问答：\n" + "\n".join(
             f"问：{q}\n答：{a}" for q, a in qa_history[-3:])
     messages = [
-        {"role": "system", "content": QA_SYSTEM_PROMPT},
+        {"role": "system", "content": build_system_prompt("qa", task_instruction)},
         {"role": "user", "content": ctx + f"\n孩子现在问：{student_question}"},
     ]
     # 问答不强制 JSON
     if not api_key:
+        _log_prompt_call("qa", text_model, False)
         raise LLMUnavailable("未配置 API Key（请在系统设置里填 Key）")
     url = base_url.rstrip("/") + "/chat/completions"
-    async with httpx.AsyncClient(timeout=TIMEOUT) as client:
-        r = await client.post(url, headers={"Authorization": f"Bearer {api_key}"},
-                              json={"model": text_model, "messages": messages,
-                                    "temperature": 0.3})
-        r.raise_for_status()
-        return r.json()["choices"][0]["message"]["content"].strip()
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            r = await client.post(url, headers={"Authorization": f"Bearer {api_key}"},
+                                  json={"model": text_model, "messages": messages,
+                                        "temperature": 0.3})
+            r.raise_for_status()
+            out = r.json()["choices"][0]["message"]["content"].strip()
+    except Exception:
+        _log_prompt_call("qa", text_model, False)
+        raise
+    _log_prompt_call("qa", text_model, True)
+    return out
 
 
-async def generate_variant(orig, grade="", config=None):
+async def generate_variant(orig, grade="", config=None, task_instruction=None):
     """变式题生成：改数/改条件，题型+知识点不变。返回 dict
     {question_text, correct_answer, solution_steps, difficulty}。
     config：settings_store.get_llm_config() 的结果（仅内存），优先于环境变量。"""
@@ -591,9 +795,14 @@ async def generate_variant(orig, grade="", config=None):
                f"{i+1}. {s}" for i, s in enumerate(orig.get("solution_steps") or [])))
     if grade:
         ctx += f"\n孩子年级：{grade}。"
-    messages = [{"role": "system", "content": variant_system_prompt(orig.get("subject") or "")},
+    messages = [{"role": "system", "content": variant_system_prompt(orig.get("subject") or "", task_instruction)},
                 {"role": "user", "content": ctx + "\n请出一道变式题，只输出 JSON。"}]
-    raw = await _call(text_model, messages, base_url, api_key)
+    try:
+        raw = await _call(text_model, messages, base_url, api_key)
+    except Exception:
+        _log_prompt_call("variant", text_model, False)
+        raise
+    _log_prompt_call("variant", text_model, True)
     data = _parse_json(raw)
     return {
         "question_text": (data.get("question_text") or "").strip(),
@@ -626,7 +835,7 @@ def variant_self_check(orig, variant):
     return issues
 
 
-async def verify_variant(orig, variant, config=None):
+async def verify_variant(orig, variant, config=None, task_instruction=None):
     """LLM 二次核验：答案+步骤是否自洽。返回 (consistent, reason)。
     调用失败时返回 (False, 原因)，由调用方标 needs_review 而不是直接放行。"""
     provider = ((config or {}).get("provider") or PROVIDER).lower()
@@ -640,13 +849,62 @@ async def verify_variant(orig, variant, config=None):
                f"{i+1}. {s}" for i, s in enumerate(variant.get("solution_steps") or [])))
     try:
         raw = await _call(text_model,
-                          [{"role": "system", "content": VARIANT_VERIFY_PROMPT},
+                          [{"role": "system", "content": build_system_prompt("variant_verify", task_instruction)},
                            {"role": "user", "content": ctx}],
                           base_url, api_key)
         data = _parse_json(raw)
+        _log_prompt_call("variant_verify", text_model, True)
         return bool(data.get("consistent")), str(data.get("reason") or "")
     except Exception as e:
+        _log_prompt_call("variant_verify", text_model, False)
         return False, f"自检调用失败：{e}"
+
+
+async def summarize_knowledge_point(kp_name, subject="", grade="", evidence=None,
+                                  config=None, task_instruction=None):
+    """知识点总结（聚合时按需调一次，不逐题调）：根据该知识点的错题证据
+    （题目、错因、复习结果）生成四项总结：要点、常错原因、薄弱环节、掌握四级。
+    年级和学科都进提示词（初三简洁专业、四年级简单直白）。失败返回 {}，
+    不存假总结。只传文本证据，不传图。"""
+    empty = {}
+    try:
+        provider = ((config or {}).get("provider") or PROVIDER).lower()
+        if config:
+            base_url, api_key, text_model = config["base_url"], config["api_key"], config["text_model"]
+        else:
+            base_url, api_key, _, text_model = _provider_cfg(provider)
+        ev = evidence or {}
+        lines = [f"知识点：{kp_name}"]
+        if subject:
+            lines.append(f"科目：{subject}")
+        if grade:
+            lines.append(f"年级：{grade}")
+        lines.append(f"错题数：{ev.get('question_count', 0)}，反复错的题：{ev.get('repeat_count', 0)}，"
+                     f"复习次数：{ev.get('review_count', 0)}，做对率：{ev.get('correct_rate', 0)}")
+        for q in (ev.get("questions") or [])[:5]:
+            lines.append(f"- 错题：{q.get('question_text', '')}｜错因：{q.get('error_reason') or '（未填）'}"
+                         f"｜错 {q.get('wrong_count', 0)} 次")
+        raw = await _call(text_model,
+                          [{"role": "system", "content": build_system_prompt("kp_summary", task_instruction)},
+                           {"role": "user", "content": "\n".join(lines) + "\n请按要求总结，只输出 JSON。"}],
+                          base_url, api_key, timeout=TIMEOUT)
+        data = _parse_json(raw)
+        if not isinstance(data, dict):
+            _log_prompt_call("kp_summary", text_model, False)
+            return empty
+        level = str(data.get("mastery_level") or "").strip()
+        if level not in ("待观察", "薄弱", "进步中", "已掌握"):
+            level = "待观察"
+        _log_prompt_call("kp_summary", text_model, True)
+        return {
+            "key_points": [str(x).strip() for x in (data.get("key_points") or []) if str(x).strip()][:5],
+            "common_errors": [str(x).strip() for x in (data.get("common_errors") or []) if str(x).strip()],
+            "weak_areas": [str(x).strip() for x in (data.get("weak_areas") or []) if str(x).strip()],
+            "mastery_level": level,
+        }
+    except Exception as e:
+        logger.warning("知识点总结失败（不存假总结）：%s", e)
+        return empty
 
 
 async def test_ping(config):
