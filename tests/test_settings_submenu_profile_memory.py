@@ -22,7 +22,7 @@ def _script():
 def test_settings_menu_lists_all_sections():
     """菜单列出全部设置项：LLM、提示词、孩子管理、测试端口、版本，各一项入口。"""
     i = HTML.index('id="settings-menu"')
-    menu = HTML[i:i + 1500]
+    menu = HTML[i:HTML.index('id="settings-back"')]  # 分组标题拉长了菜单，按返回按钮切，不按固定长度切
     for key in ("showSettingsPage('llm')", "showSettingsPage('prompts')",
                 "showSettingsPage('kids')", "showSettingsPage('test')",
                 "showSettingsPage('version')"):

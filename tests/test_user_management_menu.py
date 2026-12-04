@@ -24,14 +24,15 @@ def _script():
 def test_users_menu_item_in_settings_menu():
     """菜单里有「用户管理」一项，默认隐藏（只给管理员看）。"""
     i = HTML.index('id="settings-menu"')
-    menu = HTML[i:i + 1500]
+    menu = HTML[i:HTML.index('id="settings-back"')]  # 分组标题拉长了菜单，按返回按钮切
     assert "用户管理" in menu
     assert "showSettingsPage('users')" in menu
     j = HTML.index('id="settings-menu-users"')
     assert 'style="display:none"' in HTML[j:j + 80]
-    # 菜单顺序：放在知识点库之后、回收站之前（不破坏回收站的位置断言）
+    # 菜单顺序（一期分区：系统与账户区里 回收站 → 错题管理 → 用户管理 → 版本；
+    # 知识点库在学习规则与分类区，仍在用户管理之前）
     assert menu.index("showSettingsPage('knowledge-points')") < menu.index("showSettingsPage('users')")
-    assert menu.index("showSettingsPage('users')") < menu.index("show('trash')")
+    assert menu.index("show('trash')") < menu.index("showSettingsPage('users')")
 
 
 def test_users_card_exists_and_hidden_until_entered():

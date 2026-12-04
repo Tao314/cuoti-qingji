@@ -7,6 +7,8 @@
 不再是 nav 里的直接 flex 项），顶栏只留主入口。
 2026-12-04：顶栏第一排标题左、用户名+登出右端居中对齐；孩子档案选择器
 进导航行、放在科目▾左侧（.aside-meta 已删）。
+2026-12-04 一期：科目▾退出全局导航（JS 保留供学科页内部用），手机端取消
+常驻侧栏改底部固定导航（总览 / 错题重练 / 管理中心），孩子选择放顶栏。
 """
 import os
 import re
@@ -33,20 +35,37 @@ def test_mobile_breakpoint_is_768():
     assert "@media(max-width:720px)" not in css, "old 720px breakpoint left behind"
 
 
-def test_mobile_nav_is_one_horizontal_scroll_row():
+def test_mobile_nav_is_bottom_bar_not_sidebar():
+    """2026-12-04 一期：手机端取消常驻侧栏，改底部固定导航（最多 4 个入口，
+    这里 3 个：总览 / 错题重练 / 管理中心）；主区底部留出安全间距，别挡内容。"""
     _, css = _css()
     block = _mobile_block(css)
-    assert "aside nav{display:flex" in block.replace(" ", "").replace("\n", "") or \
-        re.search(r"aside nav\{[^}]*display:flex", block)
-    assert "overflow-x:auto" in block
-    assert "#subject-nav{display:contents}" not in block.replace(" ", "")
-    assert "white-space:nowrap" in block
-    assert "flex:0 0 auto" in block
+    compact = block.replace(" ", "").replace("\n", "")
+    assert "aside{display:none}" in compact
+    assert "#bottom-nav{display:flex" in compact
+    assert "position:fixed" in block
+    assert "bottom:0" in compact
+    # 主区底部留空 ≥ 底部导航高度，不挡内容和按钮
+    assert "main{padding:12px12px84px" in compact
+    # 底部导航最多 4 个入口
+    html, _ = _css()
+    i = html.index('id="bottom-nav"')
+    nav = html[i:html.index("</nav>", i)]
+    assert nav.count("<a ") <= 4
+    assert nav.count("<a ") == 3
+    for page in ('show(\'home\')', 'show(\'review\')', 'show(\'settings\')'):
+        assert page in nav, page
+    # 桌面端底部导航不显示
+    desktop = css.split("@media")[0]
+    assert "#bottom-nav{display:none}" in desktop.replace(" ", "")
+    # 切页时底部导航高亮跟着走（show 里同步 .on）
+    assert "querySelectorAll('#bottom-nav a')" in html
 
 
 def test_topbar_first_row_user_right_aligned():
-    """顶栏第一排（2026-12-04）：标题在左、用户名+登出在右端，上下居中对齐；
-    孩子档案选择器在导航行里、科目▾左侧。"""
+    """顶栏第一排（2026-12-04）：标题在左、用户名+登出在右端，上下居中对齐。
+    2026-12-04 一期：孩子档案选择器仍在侧栏导航顶部；科目▾退出全局导航，
+    手机端孩子选择放顶栏（#mobile-profile-btn，桌面端隐藏）。"""
     html, css = _css()
     assert 'class="aside-head"' in html
     assert 'class="aside-user"' in html
@@ -55,16 +74,22 @@ def test_topbar_first_row_user_right_aligned():
     # 用户名+登出在 .aside-head 内（标题同一排、右端），不在导航/页面主体里
     head = html.split('class="aside-head"')[1].split("</nav>")[0]
     assert 'id="me-name"' in head and "logout()" in head
-    # 孩子选择器在 nav 内、科目▾之前：和科目▾同一套自定义下拉（a 按钮 +
-    # fixed 菜单），不再是原生 select 输入框样式
+    # 孩子选择器在侧栏 nav 内（自定义下拉 a 按钮 + fixed 菜单），不再是原生 select
     nav = html.split("<nav>")[1].split("</nav>")[0]
     assert 'id="profile-btn"' in nav
-    assert nav.index('id="profile-btn"') < nav.index('id="subject-drop-btn"')
-    assert 'id="subject-drop-btn"' in nav
     assert '<select id="profile"' not in html
     assert 'select#profile' not in css
+    # 科目▾不在导航里了（退出全局导航），但菜单容器和 JS 函数留着供学科页内部用
+    assert 'id="subject-drop-btn"' not in nav
+    assert 'id="subject-drop"' not in nav
+    # 手机端孩子选择放顶栏：按钮在顶栏按钮组里，桌面端隐藏、手机端才显示
+    assert 'id="mobile-profile-btn"' in html
+    assert 'class="topbar-actions"' in html
+    tb = html.split('class="topbar-actions"')[1].split("</div>")[0]
+    assert 'id="mobile-profile-btn"' in tb
+    assert "#mobile-profile-btn{display:none}" in css.replace(" ", "")
     block = _mobile_block(css)
-    assert "aside nav a#profile-btn" in block
+    assert "#mobile-profile-btn{display:inline-flex}" in block.replace(" ", "")
     # 孩子菜单和科目菜单同一套 .nav-drop-menu
     assert 'id="profile-nav" class="nav-drop-menu"' in html
     assert "toggleProfileDrop" in html and "selectProfile" in html
@@ -89,22 +114,28 @@ def test_desktop_sidebar_unchanged():
 
 
 def test_subject_dropdown_menu():
-    """科目下拉：导航里只有一个“科目”入口（subject-drop-btn），学科链接收进
-    #subject-nav 下拉菜单（fixed 定位，不被横滑导航裁掉）；菜单里的链接仍是
-    showSubject 动态生成，不写死科目。"""
+    """科目下拉（2026-12-04 一期）：科目▾退出全局导航，导航里不再有科目入口；
+    但下拉的 JS 一个不删（toggleSubjectDrop / renderSubjectNav / loadSubject /
+    showSubject 都留着），学科页内部筛选还要用；学科页改从首页学科卡片进。"""
     html, css = _css()
-    assert 'id="subject-drop-btn"' in html
-    assert 'toggleSubjectDrop' in html
+    nav = html.split("<nav>")[1].split("</nav>")[0]
+    assert 'id="subject-drop-btn"' not in nav
+    assert 'id="subject-drop"' not in nav
+    for fn in ("function toggleSubjectDrop", "function renderSubjectNav",
+               "function loadSubject", "function showSubject"):
+        assert fn in html, fn
     assert 'id="subject-nav" class="nav-drop-menu"' in html
     assert ".nav-drop-menu{position:fixed" in css.replace(" ", "")
-    assert "showSubject(" in html
+    # 首页各科卡片点得进学科页
+    assert "showSubject('" in html
+    assert "subject-cards" in html
 
 
 def test_title_goes_home_no_home_nav_link():
-    """2026-12-04 Tristan 定：导航里去掉「首页」按钮，点标题回首页。
-    用户名边上不带「管理员」字样，只显示用户名本身。"""
+    """2026-12-04 Tristan 定：点标题回首页；用户名边上不带「管理员」字样。
+    2026-12-04 一期：侧栏学习分组里加「学习总览」（首页）入口，标题回首页保留。"""
     html, css = _css()
-    assert 'data-page="home"' not in html
+    assert 'data-page="home"' in html  # 一期侧栏学习分组：学习总览
     assert "show('home')" in html  # 标题 onclick 回首页
     assert 'onclick="show(\'home\')"' in html
     assert ".aside-head h1{margin:0;cursor:pointer}" in css

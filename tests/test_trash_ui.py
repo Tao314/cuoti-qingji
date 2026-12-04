@@ -23,12 +23,13 @@ def test_trash_nav_entry_single_and_admin_only():
     # 默认隐藏，只有管理员才显示（loadSettings 的 admin 分支里放开）
     assert 'id="settings-menu-trash" style="display:none"' in SRC
     assert "settingsTrashVisible" in SRC
-    # 入口在设置菜单里：错因分类之后、测试端口之前，与其他设置项同一级
+    # 入口在设置菜单里：错因分类之后；一期分区后测试端口在 AI 与识别配置区、
+    # 回收站在系统与账户区，回收站排在测试端口之后
     i = SRC.index('id="settings-menu"')
     menu = SRC[i:i + 2000]
     assert "show('trash')" in menu and "回收站" in menu
     assert menu.index("show('trash')") > menu.index("showSettingsPage('error-types')")
-    assert menu.index("show('trash')") < menu.index("showSettingsPage('test')")
+    assert menu.index("show('trash')") > menu.index("showSettingsPage('test')")
     # 回收站页和错题管理页顶部有“返回设置菜单”，从设置菜单进去后能回得来
     assert "← 返回设置菜单" in SRC and SRC.count("onclick=\"show('settings')\"") >= 2
 

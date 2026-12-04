@@ -30,6 +30,11 @@ aside select{width:100%;padding:8px;border:1px solid #166534;border-radius:8px;b
 .nav-drop-menu a:hover{background:#166534}
 .nav-drop-menu a.on{background:#166534;color:#fff;font-weight:600}
 main{flex:1;padding:18px 20px 40px;max-width:960px;min-width:0}
+/* 手机底部导航（2026-12-04 一期）：桌面端不显示，手机端 fixed 在视口底部 */
+#bottom-nav{display:none}
+#mobile-profile-btn{display:none}
+/* 管理中心分区标题（2026-12-04 一期）：四个区的小标题，只分区不改功能 */
+.settings-group{margin:14px 0 2px;font-size:12px;color:#667085;font-weight:600}
 .topbar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap}
 .topbar h2{margin:0;font-size:20px;color:#14532d}
 .topbar-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
@@ -92,16 +97,13 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
 @media(max-width:768px){
   html,body{overflow-x:hidden}
   body{display:block}
-  aside{width:100%;height:auto;position:static;padding:10px 12px;overflow:visible}
-  .aside-head{margin:0 6px 8px}
-  aside h1{font-size:16px}
-  .aside-user #me-name{max-width:90px}
-  aside nav{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:4px;align-items:center;-webkit-overflow-scrolling:touch;scrollbar-width:none}
-  aside nav::-webkit-scrollbar{display:none}
-  aside nav a{white-space:nowrap;flex:0 0 auto;padding:8px 10px}
-  aside nav a#profile-btn{max-width:120px}
-  aside .sub{display:none}
-  main{padding:12px;width:100%;max-width:none}
+  /* 手机端取消常驻侧栏（2026-12-04 一期）：导航改底部固定栏，孩子选择放顶栏 */
+  aside{display:none}
+  #bottom-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:#14532d;padding:6px 8px calc(6px + env(safe-area-inset-bottom));gap:4px}
+  #bottom-nav a{flex:1;text-align:center;color:#dcfce7;text-decoration:none;padding:10px 4px;border-radius:8px;font-size:14px;white-space:nowrap}
+  #bottom-nav a.on{background:#166534;color:#fff;font-weight:600}
+  #mobile-profile-btn{display:inline-flex}
+  main{padding:12px 12px 84px;width:100%;max-width:none}
   .topbar{gap:8px;margin-bottom:12px}
   .topbar h2{font-size:18px}
   .topbar>div{flex-wrap:wrap;justify-content:flex-end}
@@ -121,13 +123,17 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   <div class="aside-user"><span id="me-name">–</span>
   <button class="sm" style="background:#052e16;color:#dcfce7" onclick="logout()">登出</button></div>
   </div>
+  <!-- 侧栏分组（2026-12-04 一期）：顶部标题点回首页 + 孩子选择；学习分组：
+       学习总览（首页）、错题重练；管理分组：管理中心（系统设置入口）。
+       科目▾不再是全局导航（学科改各页内筛选，学科页从首页学科卡片进）；
+       科目下拉的 JS（toggleSubjectDrop、loadSubject 等）留着，学科页内部筛选还要用。 -->
   <nav>
     <div class="nav-drop" id="profile-drop"><a id="profile-btn" onclick="toggleProfileDrop(event)">孩子 ▾</a></div>
-    <div class="nav-drop" id="subject-drop"><a id="subject-drop-btn" onclick="toggleSubjectDrop(event)">科目 ▾</a></div>
-    <div class="sub">工具</div>
+    <div class="sub">学习</div>
+    <a data-page="home" onclick="show('home')">学习总览</a>
     <a data-page="review" onclick="show('review')">错题重练</a>
-    <div class="sub">家长</div>
-    <a data-page="settings" onclick="show('settings')">系统设置</a>
+    <div class="sub">管理</div>
+    <a data-page="settings" onclick="show('settings')">管理中心</a>
   </nav>
   <div id="profile-nav" class="nav-drop-menu" style="display:none"></div>
   <div id="subject-nav" class="nav-drop-menu" style="display:none"></div>
@@ -136,6 +142,9 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   <div class="topbar">
     <h2 id="page-title">首页总览</h2>
     <div class="topbar-actions">
+      <!-- 手机端孩子选择放顶栏（2026-12-04 一期）：桌面端隐藏，手机端才显示；
+           与侧栏孩子按钮共用 toggleProfileDrop / profile-nav 菜单 -->
+      <button class="ghost sm" id="mobile-profile-btn" onclick="toggleProfileDrop(event)">孩子 ▾</button>
       <input type="file" id="photo" accept="image/*,.pdf,.docx" multiple style="display:none" onchange="upload()">
       <input type="file" id="direct-photo" accept="image/*" style="display:none" onchange="directEntry()">
       <button class="ghost sm" id="btn-direct-entry" style="display:none" onclick="document.getElementById('direct-photo').click()" title="一张图就是一道题：AI 直接读图、判对错、给错因和步骤，不切图；录入后待家长确认">直接录入</button>
@@ -273,16 +282,22 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
 
   <!-- 系统设置（家长） -->
   <section id="sec-settings" style="display:none">
+    <!-- 管理中心分区（2026-12-04 一期）：只改分区和顺序，不改各功能本身、不改权限
+         （用户管理 / 回收站 / 测试端口仍只给管理员看）；每区一项一行，点“进入”进子页。 -->
     <div class="card" id="settings-menu"><h3>系统设置</h3>
-      <div class="kv"><span>LLM 设置</span><button class="ghost sm" onclick="showSettingsPage('llm')">进入</button></div>
-      <div class="kv"><span>提示词设置</span><button class="ghost sm" onclick="showSettingsPage('prompts')">进入</button></div>
+      <h4 class="settings-group">孩子与学习档案</h4>
       <div class="kv"><span>孩子管理</span><button class="ghost sm" onclick="showSettingsPage('kids')">进入</button></div>
+      <h4 class="settings-group">学习规则与分类</h4>
       <div class="kv"><span>错因分类</span><button class="ghost sm" onclick="showSettingsPage('error-types')">进入</button></div>
       <div class="kv"><span>知识点库</span><button class="ghost sm" onclick="showSettingsPage('knowledge-points')">进入</button></div>
-      <div class="kv" id="settings-menu-users" style="display:none"><span>用户管理</span><button class="ghost sm" onclick="showSettingsPage('users')">进入</button></div>
+      <h4 class="settings-group">AI 与识别配置</h4>
+      <div class="kv"><span>LLM 设置</span><button class="ghost sm" onclick="showSettingsPage('llm')">进入</button></div>
+      <div class="kv"><span>提示词设置</span><button class="ghost sm" onclick="showSettingsPage('prompts')">进入</button></div>
+      <div class="kv" id="settings-menu-test" style="display:none"><span>测试端口</span><button class="ghost sm" onclick="showSettingsPage('test')">进入</button></div>
+      <h4 class="settings-group">系统与账户</h4>
       <div class="kv" id="settings-menu-trash" style="display:none"><span>回收站</span><button class="ghost sm" onclick="show('trash')">进入</button></div>
       <div class="kv"><span>错题管理</span><button class="ghost sm" onclick="show('manage')">进入</button></div>
-      <div class="kv" id="settings-menu-test" style="display:none"><span>测试端口</span><button class="ghost sm" onclick="showSettingsPage('test')">进入</button></div>
+      <div class="kv" id="settings-menu-users" style="display:none"><span>用户管理</span><button class="ghost sm" onclick="showSettingsPage('users')">进入</button></div>
       <div class="kv"><span>版本</span><button class="ghost sm" onclick="showSettingsPage('version')">进入</button></div>
     </div>
     <div id="settings-back" style="display:none;margin-bottom:12px"><button class="ghost" onclick="showSettingsMenu()">← 返回设置菜单</button></div>
@@ -386,6 +401,13 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   </section>
   <footer class="muted" id="version-line" style="text-align:center;padding:8px 0 24px">错题轻记 · 加载中…</footer>
 </main>
+<!-- 手机底部导航（2026-12-04 一期）：最多 4 个入口，这里 3 个（总览 / 错题重练 /
+     管理中心）；桌面端 display:none，手机端 fixed 在视口底部 -->
+<nav id="bottom-nav">
+  <a data-page="home" onclick="show('home')">总览</a>
+  <a data-page="review" onclick="show('review')">错题重练</a>
+  <a data-page="settings" onclick="show('settings')">管理中心</a>
+</nav>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -494,14 +516,18 @@ function toggleProfileDrop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation();
   const m=$('profile-nav'); if(!m) return;
   if(m.style.display!=='none'){ m.style.display='none'; return; }
   closeSubjectDrop(); _bindProfileDropOutside();
-  const b=$('profile-btn');
+  // 菜单锚在点开它的按钮下方：桌面端是侧栏 #profile-btn，手机端是顶栏
+  // #mobile-profile-btn（inline handler 里 ev.currentTarget 就是该按钮）。
+  const b=(ev&&ev.currentTarget)||$('profile-btn');
   try{ const r=b.getBoundingClientRect(); const vw=(typeof window!=='undefined'&&window.innerWidth)||1024;
     if(r){ m.style.left=Math.max(8,Math.min(r.left,vw-170))+'px'; m.style.top=(r.bottom+4)+'px'; } }catch(err){}
   if(m) m.style.display='block'; }
 function renderProfileNav(){ $('profile-nav').innerHTML=profiles.map(p=>`<a data-pid="${p.id}" onclick="selectProfile(${p.id})">${esc(p.name)}（${esc(p.grade)}）</a>`).join('');
   updateProfileBtn(); }
 function updateProfileBtn(){ const _cur=profiles.find(x=>x.id===pid);
-  const _pb=$('profile-btn'); if(_pb) _pb.textContent=_cur?(_cur.name+'（'+_cur.grade+'） ▾'):'孩子 ▾';
+  const _label=_cur?(_cur.name+'（'+_cur.grade+'） ▾'):'孩子 ▾';
+  const _pb=$('profile-btn'); if(_pb) _pb.textContent=_label;
+  const _mb=$('mobile-profile-btn'); if(_mb) _mb.textContent=_label; // 手机端顶栏的孩子按钮文案跟着走
   document.querySelectorAll('#profile-nav a').forEach(a=>a.classList.toggle('on',+a.dataset.pid===pid)); }
 function selectProfile(id){ pid=+id; savePid(); closeProfileDrop(); updateProfileBtn(); loadAll(); }
 function setAddBtn(v){ const d=$('btn-direct-entry'); if(d) d.style.display=v?'':'none'; const p=$('btn-paper-entry'); if(p) p.style.display=v?'':'none'; const t=$('btn-text-entry'); if(t) t.style.display=v?'':'none'; const cm=$('btn-camera'); if(cm) cm.style.display=(v&&isMobile())?'':'none'; }
@@ -516,6 +542,7 @@ function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'�
   setSec('sec-manage','none');
   setSec('sec-subject','block'); setTitle(sub);
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
+  document.querySelectorAll('#bottom-nav a').forEach(a=>a.classList.remove('on')); // 学科页不在底部导航里
   loadSubject(sub); window.scrollTo(0,0); }
 function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   closeSubjectDrop(); closeProfileDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent='科目 ▾'; _sb.classList.remove('on'); }
@@ -527,6 +554,7 @@ function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   setSec('sec-manage',s==='manage'?'block':'none');
   setTitle(s==='manage'?'错题管理':(TITLES[s]||''));
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.page===s));
+  document.querySelectorAll('#bottom-nav a').forEach(a=>a.classList.toggle('on',a.dataset.page===s));
   if(s==='home')loadHome(); if(s==='review')loadReview(); if(s==='manage')loadManage();
   if(s==='trash')loadTrash();
   if(s==='settings'){ showSettingsMenu(); loadSettings(); } window.scrollTo(0,0); }
@@ -616,7 +644,9 @@ async function loadHome(){ const [s,t]=await Promise.all([api(`/api/stats?profil
   $('st-total').textContent=s.total; $('st-mastered').textContent=s.mastered;
   $('st-streak').textContent=s.streak; $('st-rate').textContent=Math.round(s.mastery_rate*100)+'%';
   $('ring').innerHTML=ringHTML(s.mastery_rate); $('ring-note').textContent=`今日待复习 ${s.due} 道`;
-  $('subject-cards').innerHTML=(s.by_subject||[]).map(x=>`<div class="kv"><span>${esc(x.subject)} · ${x.total} 道 · 待复习 ${x.due} 道</span><b>${x.mastered} 已掌握</b></div>`).join('')||'<p class="muted">暂无错题。</p>';
+  // 学科页入口：首页各科卡片点得进去（2026-12-04 一期：科目▾退出全局导航后，
+  // 学科页从这里进；重练页仍有自己的科目筛选）。
+  $('subject-cards').innerHTML=(s.by_subject||[]).map(x=>`<div class="kv" style="cursor:pointer" title="进入${esc(x.subject)}学科页" onclick="showSubject('${esc(x.subject)}')"><span>${esc(x.subject)} · ${x.total} 道 · 待复习 ${x.due} 道</span><b>${x.mastered} 已掌握</b></div>`).join('')||'<p class="muted">暂无错题。</p>';
   $('home-due').innerHTML=t.questions.map(q=>qCard(q,true)).join('')||'<p class="muted">今天没有到期题，休息一下吧。</p>';
   tex($('sec-home')); }
 function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><div>${mathHtml(q.student_answer||'（无）')}</div></div><div class="ans-box right"><label>正确答案</label><div>${mathHtml(q.correct_answer||'（无）')}</div></div></div>`; }

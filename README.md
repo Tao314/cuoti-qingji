@@ -161,3 +161,7 @@ uvicorn 绑 127.0.0.1:8100。版本、更新命令、验证项、回滚见 `docs
 服务文件见 `systemd/wrong-question.service`，一键安装见根目录 `install.sh`（以 root 身份跑）。
 
 知识点库来源：xiaoyang111222/cn-math-taxonomy（CC BY-NC 4.0），https://github.com/xiaoyang111222/cn-math-taxonomy
+
+## 待办（长期决定）
+
+- **孩子和家长的账户分开（Tristan 2026-12-04 17:07 定，界面一期里不做，等一期做完再单独做）**：孩子有自己的账号，只能看自己的错题、做重练，看不到设置/管理/删除；家长账号管全部。实施时再改权限、再建孩子账号，现在不改。
