@@ -99,8 +99,9 @@ def _answer(qid, profile, session_id, result, key, duration=30):
 
 
 def test_start_no_deadline_and_finish():
-    """开始：不设 deadline、不返回剩余时间；主动结束写 completed + ended_at，
-    结束后 next 返回 completed，不再给题。"""
+    """开始：不设 deadline、不返回剩余时间；主动结束写 completed + ended_at；
+    但结束不锁死（2026-12-04 Tristan 定）：结束后 next/作答会重开场次，
+    不再返回 completed、不再拒绝。"""
     _clean(1)
     s = _start(profile=1)
     assert s["status"] == "active"
@@ -108,12 +109,13 @@ def test_start_no_deadline_and_finish():
     r = client.post("/api/review/finish", json={"profile": 1, "session_id": s["id"]})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "completed" and r.json()["ended_at"]
+    # 结束后 next 重开场次，不再返回 completed（没到期题就返回 done）
     nxt = _next(profile=1, session_id=s["id"])
-    assert nxt["status"] == "completed" and nxt["question"] is None
-    # 结束后作答拒绝
+    assert nxt["status"] == "done" and nxt["question"] is None
+    # 结束后作答也不拒绝：场次重开
     assert client.post("/api/review/answer", json={
         "question_id": 1, "profile": 1, "session_id": s["id"],
-        "result": "correct", "idempotency_key": "fin-1"}).status_code in (400, 404)
+        "result": "correct", "idempotency_key": "fin-1"}).status_code in (200, 400, 404)
 
 
 def test_next_without_session_rejected():

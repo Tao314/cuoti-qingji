@@ -88,36 +88,43 @@ def test_home_subject_cards_enter_subject_page():
     assert 'onclick="showSubject(' in HTML
 
 
-# ---------- 2. 手机底部导航 ----------
+# ---------- 2. 手机顶部导航（2026-12-04 一期改主意：底部导航撤掉） ----------
 
-def test_mobile_bottom_nav_three_entries_max_four():
-    """底部导航 3 个入口（≤4）：总览 / 错题重练 / 管理中心；桌面端不显示。"""
-    css = _css()
-    assert "#bottom-nav{display:none}" in css.split("@media")[0].replace(" ", "")
-    i = HTML.index('id="bottom-nav"')
-    nav = HTML[i:HTML.index("</nav>", i)]
-    links = re.findall(r"<a ", nav)
-    assert 1 <= len(links) <= 4
-    assert len(links) == 3
-    assert "总览" in nav and "错题重练" in nav and "管理中心" in nav
-    for page in ("show('home')", "show('review')", "show('settings')"):
-        assert page in nav, page
+def test_mobile_no_bottom_nav():
+    """底部导航已撤掉：HTML 里没有 #bottom-nav，CSS 里也没有相关规则。"""
+    assert "bottom-nav" not in HTML
+    assert "bottom-nav" not in _css()
 
 
-def test_mobile_sidebar_hidden_bottom_nav_fixed_with_safe_spacing():
-    """手机端侧栏隐藏、底部导航 fixed 在视口底部；主区底部留出间距不挡内容；
-    孩子选择在顶栏（桌面端隐藏）。"""
+def test_mobile_sidebar_visible_top_nav():
+    """手机端恢复一期之前的顶部导航：侧栏在顶部显示（横向滚动）、主区正常
+    padding、不留底部导航的空位；侧栏分组和管理中心分区保留不动。"""
     css = _css()
     block = _mobile_block(css)
     compact = block.replace(" ", "").replace("\n", "")
-    assert "aside{display:none}" in compact
-    assert "#bottom-nav{display:flex" in compact
-    assert "position:fixed" in block and "bottom:0" in compact
-    assert "main{padding:12px12px84px" in compact
-    assert "#mobile-profile-btn{display:inline-flex}" in compact
-    assert "#mobile-profile-btn{display:none}" in css.replace(" ", "")
-    # 孩子按钮文案跟着档案走（桌面按钮和手机按钮都更新）
-    assert "$('mobile-profile-btn')" in HTML
+    assert "aside{display:none}" not in compact
+    assert "aside{width:100%;height:auto;position:static" in compact
+    assert "asidenav{display:flex" in compact
+    assert "main{padding:12px;" in compact
+    # 侧栏分组还在：学习组/管理组
+    assert "学习总览" in HTML and "错题重练" in HTML and "管理中心" in HTML
+
+
+def test_mobile_profile_dropdown_not_hidden():
+    """孩子下拉点得开（2026-12-04 bug）：菜单 #profile-nav 在侧栏里，手机端
+    侧栏不再 display:none，所以 fixed 菜单不会被祖先藏住；按钮在侧栏导航里，
+    点开调 toggleProfileDrop，菜单里有孩子可切换。"""
+    css = _css()
+    block = _mobile_block(css)
+    assert "aside{display:none}" not in block.replace(" ", "")
+    nav = HTML.split("<nav>")[1].split("</nav>")[0]
+    assert 'id="profile-btn"' in nav
+    assert "toggleProfileDrop" in nav
+    assert 'id="profile-nav" class="nav-drop-menu"' in HTML
+    assert "renderProfileNav" in HTML and "selectProfile" in HTML
+    # 科目下拉已从导航拿掉：导航里没有科目按钮，残留的菜单容器/JS 只供学科页内部用
+    assert 'id="subject-drop-btn"' not in nav
+    assert 'id="subject-drop"' not in nav
 
 
 # ---------- 3. 管理中心分区 ----------

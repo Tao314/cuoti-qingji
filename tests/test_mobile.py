@@ -35,37 +35,25 @@ def test_mobile_breakpoint_is_768():
     assert "@media(max-width:720px)" not in css, "old 720px breakpoint left behind"
 
 
-def test_mobile_nav_is_bottom_bar_not_sidebar():
-    """2026-12-04 一期：手机端取消常驻侧栏，改底部固定导航（最多 4 个入口，
-    这里 3 个：总览 / 错题重练 / 管理中心）；主区底部留出安全间距，别挡内容。"""
-    _, css = _css()
+def test_mobile_nav_is_top_sidebar_not_bottom_bar():
+    """2026-12-04 一期改主意：底部导航撤掉，手机端恢复一期之前的顶部导航——
+    侧栏在顶部显示、横向滚动；HTML/CSS 里不再有底部导航。"""
+    html, css = _css()
+    assert "bottom-nav" not in html
+    assert "bottom-nav" not in css
     block = _mobile_block(css)
     compact = block.replace(" ", "").replace("\n", "")
-    assert "aside{display:none}" in compact
-    assert "#bottom-nav{display:flex" in compact
-    assert "position:fixed" in block
-    assert "bottom:0" in compact
-    # 主区底部留空 ≥ 底部导航高度，不挡内容和按钮
-    assert "main{padding:12px12px84px" in compact
-    # 底部导航最多 4 个入口
-    html, _ = _css()
-    i = html.index('id="bottom-nav"')
-    nav = html[i:html.index("</nav>", i)]
-    assert nav.count("<a ") <= 4
-    assert nav.count("<a ") == 3
-    for page in ('show(\'home\')', 'show(\'review\')', 'show(\'settings\')'):
-        assert page in nav, page
-    # 桌面端底部导航不显示
-    desktop = css.split("@media")[0]
-    assert "#bottom-nav{display:none}" in desktop.replace(" ", "")
-    # 切页时底部导航高亮跟着走（show 里同步 .on）
-    assert "querySelectorAll('#bottom-nav a')" in html
+    assert "aside{display:none}" not in compact
+    assert "aside{width:100%;height:auto;position:static" in compact
+    assert "main{padding:12px;" in compact
+    # 切页时侧栏高亮跟着走（show 里同步 .on）
+    assert "querySelectorAll('aside a')" in html
 
 
 def test_topbar_first_row_user_right_aligned():
     """顶栏第一排（2026-12-04）：标题在左、用户名+登出在右端，上下居中对齐。
-    2026-12-04 一期：孩子档案选择器仍在侧栏导航顶部；科目▾退出全局导航，
-    手机端孩子选择放顶栏（#mobile-profile-btn，桌面端隐藏）。"""
+    2026-12-04 一期改主意：底部导航撤掉，孩子选择回到侧栏导航里（点得开，
+    菜单不再被 display:none 的祖先藏住）。"""
     html, css = _css()
     assert 'class="aside-head"' in html
     assert 'class="aside-user"' in html
@@ -82,14 +70,8 @@ def test_topbar_first_row_user_right_aligned():
     # 科目▾不在导航里了（退出全局导航），但菜单容器和 JS 函数留着供学科页内部用
     assert 'id="subject-drop-btn"' not in nav
     assert 'id="subject-drop"' not in nav
-    # 手机端孩子选择放顶栏：按钮在顶栏按钮组里，桌面端隐藏、手机端才显示
-    assert 'id="mobile-profile-btn"' in html
-    assert 'class="topbar-actions"' in html
-    tb = html.split('class="topbar-actions"')[1].split("</div>")[0]
-    assert 'id="mobile-profile-btn"' in tb
-    assert "#mobile-profile-btn{display:none}" in css.replace(" ", "")
-    block = _mobile_block(css)
-    assert "#mobile-profile-btn{display:inline-flex}" in block.replace(" ", "")
+    # 没有顶栏孩子按钮了（底部导航撤掉时一起撤掉），孩子选择只在侧栏
+    assert 'id="mobile-profile-btn"' not in html
     # 孩子菜单和科目菜单同一套 .nav-drop-menu
     assert 'id="profile-nav" class="nav-drop-menu"' in html
     assert "toggleProfileDrop" in html and "selectProfile" in html

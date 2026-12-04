@@ -30,9 +30,6 @@ aside select{width:100%;padding:8px;border:1px solid #166534;border-radius:8px;b
 .nav-drop-menu a:hover{background:#166534}
 .nav-drop-menu a.on{background:#166534;color:#fff;font-weight:600}
 main{flex:1;padding:18px 20px 40px;max-width:960px;min-width:0}
-/* 手机底部导航（2026-12-04 一期）：桌面端不显示，手机端 fixed 在视口底部 */
-#bottom-nav{display:none}
-#mobile-profile-btn{display:none}
 /* 管理中心分区标题（2026-12-04 一期）：四个区的小标题，只分区不改功能 */
 .settings-group{margin:14px 0 2px;font-size:12px;color:#667085;font-weight:600}
 .topbar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap}
@@ -97,13 +94,17 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
 @media(max-width:768px){
   html,body{overflow-x:hidden}
   body{display:block}
-  /* 手机端取消常驻侧栏（2026-12-04 一期）：导航改底部固定栏，孩子选择放顶栏 */
-  aside{display:none}
-  #bottom-nav{display:flex;position:fixed;left:0;right:0;bottom:0;z-index:60;background:#14532d;padding:6px 8px calc(6px + env(safe-area-inset-bottom));gap:4px}
-  #bottom-nav a{flex:1;text-align:center;color:#dcfce7;text-decoration:none;padding:10px 4px;border-radius:8px;font-size:14px;white-space:nowrap}
-  #bottom-nav a.on{background:#166534;color:#fff;font-weight:600}
-  #mobile-profile-btn{display:inline-flex}
-  main{padding:12px 12px 84px;width:100%;max-width:none}
+  /* 手机端顶部导航（2026-12-04 一期改主意）：底部导航撤掉，恢复一期之前的
+     侧栏/顶栏导航——侧栏放顶部、横向滚动，孩子选择在侧栏里 */
+  aside{width:100%;height:auto;position:static;padding:10px 12px;overflow:visible}
+  .aside-head{margin:0 6px 8px}
+  aside h1{font-size:16px}
+  .aside-user #me-name{max-width:90px}
+  aside nav{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:4px;align-items:center;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  aside nav::-webkit-scrollbar{display:none}
+  aside nav a{white-space:nowrap;flex:0 0 auto;padding:8px 10px}
+  aside .sub{display:none}
+  main{padding:12px;width:100%;max-width:none}
   .topbar{gap:8px;margin-bottom:12px}
   .topbar h2{font-size:18px}
   .topbar>div{flex-wrap:wrap;justify-content:flex-end}
@@ -142,9 +143,6 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   <div class="topbar">
     <h2 id="page-title">首页总览</h2>
     <div class="topbar-actions">
-      <!-- 手机端孩子选择放顶栏（2026-12-04 一期）：桌面端隐藏，手机端才显示；
-           与侧栏孩子按钮共用 toggleProfileDrop / profile-nav 菜单 -->
-      <button class="ghost sm" id="mobile-profile-btn" onclick="toggleProfileDrop(event)">孩子 ▾</button>
       <input type="file" id="photo" accept="image/*,.pdf,.docx" multiple style="display:none" onchange="upload()">
       <input type="file" id="direct-photo" accept="image/*" style="display:none" onchange="directEntry()">
       <button class="ghost sm" id="btn-direct-entry" style="display:none" onclick="document.getElementById('direct-photo').click()" title="一张图就是一道题：AI 直接读图、判对错、给错因和步骤，不切图；录入后待家长确认">直接录入</button>
@@ -401,13 +399,6 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   </section>
   <footer class="muted" id="version-line" style="text-align:center;padding:8px 0 24px">错题轻记 · 加载中…</footer>
 </main>
-<!-- 手机底部导航（2026-12-04 一期）：最多 4 个入口，这里 3 个（总览 / 错题重练 /
-     管理中心）；桌面端 display:none，手机端 fixed 在视口底部 -->
-<nav id="bottom-nav">
-  <a data-page="home" onclick="show('home')">总览</a>
-  <a data-page="review" onclick="show('review')">错题重练</a>
-  <a data-page="settings" onclick="show('settings')">管理中心</a>
-</nav>
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -418,7 +409,7 @@ function savedPid(){ try{ if(typeof localStorage==='undefined') return 0; return
 function savePid(){ try{ if(typeof localStorage==='undefined') return; localStorage.setItem('wq-profile',String(pid)); }catch(e){} }
 let curSubjects=['数学','语文','英语','科学'];
 // 复习场次状态（新版每日复习引擎）：刷新不重置，科目/顺序存在 sessionStorage 里恢复
-let reviewSession=null, reviewQ=null, reviewHintUsed=false, reviewQStart=0, reviewSubmitted=null, reviewSubject='', reviewOrder='created';
+let reviewSession=null, reviewQ=null, reviewHintUsed=false, reviewQStart=0, reviewSubmitted=null, reviewSubject='', reviewOrder='created', reviewPractice=false, reviewPracticeRound=0;
 const SUBJECT_POOL=['数学','语文','英语','科学','物理','化学','生物','历史','地理'];
 function tex(el){ if(window.renderMathInElement){ try{ renderMathInElement(el,{delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}]}); }catch(e){} } }
 function mathHtml(t){ return esc(t); } // KaTeX 由 tex() 对容器统一渲染
@@ -516,8 +507,8 @@ function toggleProfileDrop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation();
   const m=$('profile-nav'); if(!m) return;
   if(m.style.display!=='none'){ m.style.display='none'; return; }
   closeSubjectDrop(); _bindProfileDropOutside();
-  // 菜单锚在点开它的按钮下方：桌面端是侧栏 #profile-btn，手机端是顶栏
-  // #mobile-profile-btn（inline handler 里 ev.currentTarget 就是该按钮）。
+  // 菜单锚在点开它的按钮下方：侧栏 #profile-btn（inline handler 里
+  // ev.currentTarget 就是该按钮）。
   const b=(ev&&ev.currentTarget)||$('profile-btn');
   try{ const r=b.getBoundingClientRect(); const vw=(typeof window!=='undefined'&&window.innerWidth)||1024;
     if(r){ m.style.left=Math.max(8,Math.min(r.left,vw-170))+'px'; m.style.top=(r.bottom+4)+'px'; } }catch(err){}
@@ -527,7 +518,6 @@ function renderProfileNav(){ $('profile-nav').innerHTML=profiles.map(p=>`<a data
 function updateProfileBtn(){ const _cur=profiles.find(x=>x.id===pid);
   const _label=_cur?(_cur.name+'（'+_cur.grade+'） ▾'):'孩子 ▾';
   const _pb=$('profile-btn'); if(_pb) _pb.textContent=_label;
-  const _mb=$('mobile-profile-btn'); if(_mb) _mb.textContent=_label; // 手机端顶栏的孩子按钮文案跟着走
   document.querySelectorAll('#profile-nav a').forEach(a=>a.classList.toggle('on',+a.dataset.pid===pid)); }
 function selectProfile(id){ pid=+id; savePid(); closeProfileDrop(); updateProfileBtn(); loadAll(); }
 function setAddBtn(v){ const d=$('btn-direct-entry'); if(d) d.style.display=v?'':'none'; const p=$('btn-paper-entry'); if(p) p.style.display=v?'':'none'; const t=$('btn-text-entry'); if(t) t.style.display=v?'':'none'; const cm=$('btn-camera'); if(cm) cm.style.display=(v&&isMobile())?'':'none'; }
@@ -542,7 +532,6 @@ function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'�
   setSec('sec-manage','none');
   setSec('sec-subject','block'); setTitle(sub);
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
-  document.querySelectorAll('#bottom-nav a').forEach(a=>a.classList.remove('on')); // 学科页不在底部导航里
   loadSubject(sub); window.scrollTo(0,0); }
 function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   closeSubjectDrop(); closeProfileDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent='科目 ▾'; _sb.classList.remove('on'); }
@@ -554,7 +543,6 @@ function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   setSec('sec-manage',s==='manage'?'block':'none');
   setTitle(s==='manage'?'错题管理':(TITLES[s]||''));
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.page===s));
-  document.querySelectorAll('#bottom-nav a').forEach(a=>a.classList.toggle('on',a.dataset.page===s));
   if(s==='home')loadHome(); if(s==='review')loadReview(); if(s==='manage')loadManage();
   if(s==='trash')loadTrash();
   if(s==='settings'){ showSettingsMenu(); loadSettings(); } window.scrollTo(0,0); }
@@ -1160,7 +1148,7 @@ async function loadManageStats(){
 const REVIEW_PRIO={0:'P0 重点',1:'P1 逾期',2:'P2 新收录',3:'P3 即将到期'};
 function resetReviewState(){ reviewSession=null; reviewQ=null; reviewHintUsed=false; reviewSubmitted=null; const r=$('round'); if(r) r.innerHTML=''; }
 function reviewSetButtons(state){ const st=$('btn-review-start'); if(st) st.style.display=state==='ready'?'':'none'; const fin=$('btn-review-finish'); if(fin) fin.style.display=state==='active'?'':'none'; const pk=$('review-picker'); if(pk) pk.style.display=state==='ready'?'':'none'; }
-function reviewNextUrl(){ let u=`/api/review/next?profile=${pid}&session_id=${reviewSession.id}&order=${encodeURIComponent(reviewOrder||'created')}`; if(reviewSubject) u+=`&subject=${encodeURIComponent(reviewSubject)}`; return u; }
+function reviewNextUrl(){ let u=`/api/review/next?profile=${pid}&session_id=${reviewSession.id}&order=${encodeURIComponent(reviewOrder||'created')}`; if(reviewSubject) u+=`&subject=${encodeURIComponent(reviewSubject)}`; if(reviewPractice) u+=`&practice=1&practice_round=${reviewPracticeRound}`; return u; }
 async function loadReview(){
   // 档案切换后旧的重练科目可能不在新档案学科里（sessionStorage 是全局的，
   // 不按档案分）：先校验，不在就重置为全部，不拿旧学科去取题（否则新档案
@@ -1186,15 +1174,20 @@ async function loadReview(){
     const st=$('review-status-line'); if(st) st.textContent=`复习进行中：${reviewSubject||'全部科目'} · ${reviewOrder==='random'?'随机顺序':'按录入顺序'} · 刷新不重置场次。`;
     await fetchNextReview(); return;
   }
-  reviewSetButtons('done'); renderReviewDone('completed');
+  reviewSetButtons('ready');
+  // 2026-12-04 Tristan 定：重练不要“今日已结束就锁死”——上次已结束的场次
+  // 进来不是死路，照样能点开始继续复习（后端 start 会重开该场次）。
+  const st2=$('review-status-line'); if(st2) st2.textContent='上次已结束，点“开始今日复习”继续复习。';
+  const r2=$('round'); if(r2) r2.innerHTML='<p class="muted">上次已结束，点“开始今日复习”继续复习。</p>';
 }
 async function startReview(){ const sel=$('review-subj'); reviewSubject=sel?sel.value:''; const ord=$('review-order'); reviewOrder=ord?ord.value:'created'; if(reviewOrder!=='created'&&reviewOrder!=='random') reviewOrder='created';
+  reviewPractice=false;
   try{ sessionStorage.setItem('wq-review-subject',reviewSubject); sessionStorage.setItem('wq-review-order',reviewOrder); }catch(e){}
   await withBtn($('btn-review-start'),async()=>{ const s=await api('/api/review/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid})}); reviewSession=s; reviewSetButtons('active'); const st=$('review-status-line'); if(st) st.textContent=`复习进行中：${reviewSubject||'全部科目'} · ${reviewOrder==='random'?'随机顺序':'按录入顺序'} · 刷新不重置场次。`; await fetchNextReview(); }); }
 async function fetchNextReview(){ if(!reviewSession) return;
   reviewSubmitted=null; reviewQ=null; reviewHintUsed=false;
   let d; try{ d=await api(reviewNextUrl()); }catch(e){ const r=$('round'); if(r) r.innerHTML='<p class="warn">取题失败：'+esc(e.message||e)+'</p>'; return; }
-  if(!d.question){ if(d.status==='completed') renderReviewDone('completed'); else renderReviewDone('done'); loadReviewHistory(); return; }
+  if(!d.question){ renderReviewDone(d.practice?'practice-done':'done'); loadReviewHistory(); return; }
   renderReviewQuestion(d.question); }
 // 做题视图（提交前）：只出识别出的题干文本 + 选项文本（cleanHtml：印刷选项 +
 // 题目配图）；单题原图不显示（2026-12-03 Tristan 定：原图只在审阅视图核对
@@ -1218,24 +1211,27 @@ async function reviewHint(id,btn){ if(reviewHintUsed||!reviewSession) return; if
 async function submitReview(id,res,btn){ if(!reviewSession||reviewSubmitted) return;
   const dur=Math.max(0,Math.round((Date.now()-reviewQStart)/1000));
   await withBtn(btn,async()=>{ let d;
-    try{ d=await api('/api/review/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question_id:id,profile:pid,session_id:reviewSession.id,result:res,duration_seconds:dur,idempotency_key:crypto.randomUUID(),answer_text:''})}); }
-    catch(e){ if(/已结束/.test(e.message||'')){ renderReviewDone('completed'); loadReviewHistory(); } else { alert(e.message); } return; }
+    try{ d=await api('/api/review/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question_id:id,profile:pid,session_id:reviewSession.id,result:res,duration_seconds:dur,idempotency_key:(reviewPractice?`practice-${reviewPracticeRound}-`:'')+crypto.randomUUID(),answer_text:'',practice:reviewPractice})}); }
+    catch(e){ alert(e.message); return; }
     reviewSubmitted=d;
     renderReviewResult(d,res); loadReviewHistory(); }); }
 function renderReviewResult(d,res){ const box=$('review-result'); if(!box) return;
   const rv=d.review||{}; const hinted=rv.hint_used?1:0;
-  const note=res==='correct' ? (hinted?'提示后答对：不进档、不清连续答错，不算独立掌握。':(rv.independent_correct?'独立答对：进一档。':'答对了。')) : '答错：回第 1 档，明天再来。';
+  const note=reviewPractice?'再练一轮：只记一次，不推进阶段、不改下次复习时间。':(res==='correct' ? (hinted?'提示后答对：不进档、不清连续答错，不算独立掌握。':(rv.independent_correct?'独立答对：进一档。':'答对了。')) : '答错：回第 1 档，明天再来。');
   const diff=d.difficult?'<p class="warn">连续答错 3 次，已标记持续困难，暂停机械重复。</p>':'';
   const row=$('review-actions-row'); if(row) row.style.display='none';
   box.innerHTML=`<p><b>${res==='correct'?'做对了':'做错了'}</b> · ${esc(note)}${rv.stage_before!=null?` 第 ${rv.stage_before+1} 档 → 第 ${rv.stage_after+1} 档。`:''}</p>${ansPair(d)}${(d.solution_steps||[]).length?`<ol class="steps">${d.solution_steps.map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`:''}${errLine(d)}${kpHtml(d)}${d.next_review_date?`<p class="muted">下次复习 ${esc(d.next_review_date)}</p>`:''}${diff}<div style="display:flex;gap:8px;margin-top:10px"><button onclick="fetchNextReview()">下一题</button></div>`;
   tex(box); }
 async function finishReview(btn){ if(!reviewSession) return;
-  await withBtn(btn,async()=>{ await api('/api/review/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,session_id:reviewSession.id})}); reviewSession=null; renderReviewDone('completed'); loadReviewHistory(); }); }
+  await withBtn(btn,async()=>{ await api('/api/review/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,session_id:reviewSession.id})}); reviewSession=null; reviewPractice=false; reviewSetButtons('ready'); const st=$('review-status-line'); if(st) st.textContent='已结束，点“开始今日复习”可以继续复习。'; const r=$('round'); if(r) r.innerHTML='<p class="muted">已结束，点“开始今日复习”可以继续复习。</p>'; loadReviewHistory(); }); }
 function renderReviewDone(reason){ reviewSetButtons('done');
-  const msg=reason==='completed'?'今日复习已结束。':'今天没有要复习的题了，好好休息。';
+  // 2026-12-04 Tristan 定：重练没有“做完就锁死”——到期题做完只显示
+  // “做完了”，随时可以再练一轮；已结束那句旧文案已删掉。
+  const msg=reason==='practice-done'?'再练一轮也做完了，好好休息。':'今天的到期题都做完了。';
   const el=$('review-status-line'); if(el) el.textContent=msg;
-  const r=$('round'); if(r) r.innerHTML=`<p>${esc(msg)}</p>`;
+  const r=$('round'); if(r) r.innerHTML=`<p>${esc(msg)}</p><div style="display:flex;gap:8px;margin-top:10px"><button onclick="startPracticeRound()">再练一轮（今天做过的题）</button></div>`;
   reviewQ=null; reviewSubmitted=null; }
+async function startPracticeRound(){ if(!reviewSession) return; reviewPractice=true; reviewPracticeRound=(reviewPracticeRound||0)+1; reviewSetButtons('active'); const st=$('review-status-line'); if(st) st.textContent='再练一轮：今天做过的题，只记一次，不推进阶段。'; await fetchNextReview(); }
 async function loadReviewHistory(){ const box=$('review-history'); if(!box) return;
   try{ const h=await api(`/api/review/history?profile=${pid}&limit=20`); const list=Array.isArray(h)?h:[];
     box.innerHTML=list.map(r=>`<div class="kv"><span>${esc((r.question_text||'').slice(0,24))} · ${esc(r.subject||'')}</span><span>${esc(r.review_date||'')} · ${r.result==='correct'?'做对':'做错'}${r.hint_used?' · 用过提示':''}</span></div>`).join('')||'<p class="muted">暂无复习记录。</p>';

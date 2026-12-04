@@ -65,9 +65,11 @@ def _today_s():
 # ---------- 生命周期服务：复习结果唯一入口 ----------
 def apply_review_result(c, q, result, hint_used=False, session_id=None,
                         duration_seconds=0, idempotency_key=None, answer_text="",
-                        strict=False):
+                        strict=False, practice=False):
     """复习结果唯一入口：复习结果+阶段+下次时间+连续答错+掌握/归档同一事务提交，
     各接口不许各自直接改 stage/review_status。
+    practice=True 是“再练一轮”：只记一条复习记录，不推进阶段、不改下次复习
+    时间、不清/不加连续答错（2026-12-04 Tristan 定：做完到期题不锁死）。
     返回 (is_duplicate, review_dict, question_dict)。"""
     if idempotency_key:
         dup = c.execute("SELECT * FROM reviews WHERE idempotency_key=?", (idempotency_key,)).fetchone()
@@ -79,6 +81,18 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
         raise HTTPException(400, "还没家长确认收录，先确认再复习")
     if (q["review_status"] or "pending") != "pending":
         raise HTTPException(400, "这道题已归档或在回收站，不能再复习")
+    if practice:
+        # 再练一轮：只记记录，不动阶段/下次时间/连续答错
+        today_s = _today_s()
+        cur = c.execute("""INSERT INTO reviews (question_id, profile_id, review_date, result,
+                         duration_seconds, idempotency_key, session_id, stage_before, stage_after,
+                         hint_used, independent_correct, answer_text, reviewed_at)
+                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                      (q["id"], q["profile_id"], today_s, result, max(0, duration_seconds),
+                       idempotency_key, session_id, q["interval_stage"], q["interval_stage"],
+                       1 if hint_used else 0, 0, answer_text or "", _now_iso()))
+        review = dict(c.execute("SELECT * FROM reviews WHERE id=?", (cur.lastrowid,)).fetchone())
+        return False, review, dict(q)
     if strict:
         # 分析不卡复习（2026-12-03 Tristan 定）：确认收录即能练，分析中/失败
         # 也放行，步骤补上后自动显示；strict 只留“持续困难暂停机械重复”这一道。
@@ -850,7 +864,6 @@ def _review_candidates(c, profile_id, today_s):
                         AND difficult=0 AND deleted_at IS NULL AND screen_status='include'""",
                      (profile_id,)).fetchall()
     tomorrow_s = (date.today() + timedelta(days=1)).isoformat()
-    two_days_ago = (date.today() - timedelta(days=2)).isoformat()
     out = []
     for r in rows:
         q = dict(r)
@@ -860,8 +873,11 @@ def _review_candidates(c, profile_id, today_s):
             prio, key2 = 1, q["next_review_date"]
         elif (q["collection_status"] == "collected"
               and q["interval_stage"] == 0 and (q["consecutive_wrong"] or 0) == 0
-              and (q["created_at"] or "")[:10] >= two_days_ago):
-            prio, key2 = 2, q["created_at"] or ""
+              and q["next_review_date"] and q["next_review_date"] >= today_s):
+            # 新收录：刚确认入库的题当天就能练（2026-12-04 修：以前按 created_at
+            # 算两天内，草稿放久了才确认的题当天进不了复习；现在按确认后定的
+            # next_review_date（确认当天+1 天）认，刚确认的 stage 0 题都算新收录）
+            prio, key2 = 2, q["next_review_date"]
         elif q["next_review_date"] and q["next_review_date"] <= tomorrow_s:
             prio, key2 = 3, q["next_review_date"]
         else:
@@ -881,6 +897,12 @@ def _session_public(row):
     if d.get("status") == "expired":
         d["status"] = "active"
     return d
+
+
+def _reopen_session(c, sess_id):
+    """重开已结束的场次：2026-12-04 Tristan 定——重练不要有“今日已结束就锁死”
+    的限制；点过“结束”之后再点开始，同一场次直接重开，不锁死、不另开新场次。"""
+    c.execute("UPDATE review_sessions SET status='active', ended_at='' WHERE id=?", (sess_id,))
 
 
 def _get_today_session(c, profile_id):
@@ -5279,6 +5301,10 @@ def review_start(body: ReviewStartBody):
         get_profile(c, body.profile)
         existing = _get_today_session(c, body.profile)
         if existing:
+            # 已结束的场次点开始就重开，不锁死（2026-12-04 Tristan 定：去掉限制）
+            if existing["status"] == "completed":
+                _reopen_session(c, existing["id"])
+                return _get_today_session(c, body.profile)
             return existing
         return _start_session(body.profile)
 
@@ -5315,12 +5341,15 @@ def review_finish(body: ReviewFinishBody):
 
 @app.get("/api/review/next")
 def review_next(profile: int = Query(...), session_id: int | None = None,
-                subject: str | None = None, order: str | None = None):
+                subject: str | None = None, order: str | None = None,
+                practice: int = 0, practice_round: int = 1):
     """取下一题：每次调用重新算优先级，不开场固定列表；不限时（没有超时过期）；
     默认跨学科混排（P0＞P1＞P2＞P3），subject 传了只练这一科（可选项）。
     返回题时只给题干，不给答案/错因/步骤。order 只改场次内出题顺序、不改取题池：
     priority=默认优先级序，created=按录入顺序，random=按场次 id 定种子洗牌
-    （同一场次刷新不乱序）。"""
+    （同一场次刷新不乱序）。
+    practice=1 是“再练一轮”：到期题做完后不锁死，拿今天本场次已做过的题
+    再练一遍；这一轮的作答只记一条复习记录，不推进阶段、不改下次复习时间。"""
     if order is None:
         order = "priority"
     if order not in ("priority", "created", "random"):
@@ -5339,7 +5368,36 @@ def review_next(profile: int = Query(...), session_id: int | None = None,
         if not sess:
             raise HTTPException(400, "请先开始今日复习")
         if sess["status"] == "completed":
-            return {"status": "completed", "question": None, "session": sess}
+            # 已结束的场次再要题就重开，不锁死（2026-12-04 Tristan 定：去掉限制）
+            _reopen_session(c, row["id"])
+            sess = _get_today_session(c, profile)
+        if practice:
+            # 再练一轮：今天本场次已做过的题（按录入顺序），跳过本轮已练过的
+            # （practice 作答的 idempotency_key 以 practice-<轮次>- 开头，可识别；
+            # 轮次不同可再开一轮，不锁死）
+            done_ids = [r["question_id"] for r in c.execute(
+                """SELECT DISTINCT question_id FROM reviews WHERE session_id=?
+                   AND idempotency_key LIKE ?""", (sess["id"], f"practice-{practice_round}-%")).fetchall()]
+            answered = [r["question_id"] for r in c.execute(
+                """SELECT DISTINCT question_id FROM reviews WHERE session_id=?
+                   AND (idempotency_key IS NULL OR idempotency_key NOT LIKE 'practice-%')""",
+                (sess["id"],)).fetchall()]
+            cands = []
+            for qid in answered:
+                if qid in done_ids:
+                    continue
+                q = c.execute("SELECT * FROM questions WHERE id=? AND profile_id=? AND deleted_at IS NULL"
+                              " AND recognition_status='confirmed' AND mastery_status='learning'"
+                              " AND review_status='pending' AND collection_status='collected'"
+                              " AND difficult=0", (qid, profile)).fetchone()
+                if q and (not subject or q["subject"] == subject):
+                    cands.append(dict(q))
+            cands.sort(key=lambda q: (q.get("created_at") or "", q["id"]))
+            if not cands:
+                return {"status": "done", "question": None, "session": sess, "practice": True}
+            q = cands[0]
+            return {"status": "active", "question": _public_review_question(q),
+                    "session": sess, "practice": True}
         cands = _review_candidates(c, profile, _today_s())
         if subject:
             cands = [q for q in cands if q["subject"] == subject]
@@ -5348,7 +5406,8 @@ def review_next(profile: int = Query(...), session_id: int | None = None,
         elif order == "random":
             random.Random(sess["id"]).shuffle(cands)
         done = c.execute("""SELECT question_id, result, COUNT(*) n FROM reviews
-                            WHERE session_id=? GROUP BY question_id, result""", (sess["id"],)).fetchall()
+                            WHERE session_id=? AND (idempotency_key IS NULL OR idempotency_key NOT LIKE 'practice-%')
+                            GROUP BY question_id, result""", (sess["id"],)).fetchall()
         wrong_n, correct_ids = {}, set()
         for r in done:
             if r["result"] == "correct":
@@ -5373,6 +5432,7 @@ class ReviewAnswerBody(BaseModel):
     duration_seconds: int = 0
     idempotency_key: str | None = None
     answer_text: str = ""
+    practice: bool = False
 
 
 @app.post("/api/review/answer")
@@ -5390,13 +5450,15 @@ def review_answer(body: ReviewAnswerBody):
             raise HTTPException(400, "不是该孩子今天的场次")
         sess = _session_public(row)
         if sess["status"] == "completed":
-            raise HTTPException(400, "本场已结束")
+            # 已结束的场次再提交就重开，不锁死（2026-12-04 Tristan 定：去掉限制）
+            _reopen_session(c, body.session_id)
+            sess = _get_today_session(c, body.profile)
         hint = c.execute("SELECT 1 FROM review_hints WHERE session_id=? AND question_id=?",
                          (body.session_id, body.question_id)).fetchone()
         dup, review, q2 = apply_review_result(
             c, q, body.result, hint_used=bool(hint), session_id=body.session_id,
             duration_seconds=body.duration_seconds, idempotency_key=body.idempotency_key,
-            answer_text=body.answer_text, strict=True)
+            answer_text=body.answer_text, strict=True, practice=bool(body.practice))
         out = row2dict(q2)
         out["review"] = review
         out["duplicate"] = dup
@@ -5421,7 +5483,8 @@ def review_hint(body: ReviewHintBody):
             raise HTTPException(400, "不是该孩子今天的场次")
         sess = _session_public(row)
         if sess["status"] != "active":
-            raise HTTPException(400, "本场已结束，不能再要提示")
+            # 已结束的场次再要提示就重开，不锁死（2026-12-04 Tristan 定：去掉限制）
+            _reopen_session(c, body.session_id)
         c.execute("INSERT OR IGNORE INTO review_hints (session_id, question_id, profile_id) VALUES (?,?,?)",
                   (body.session_id, body.question_id, body.profile))
         steps = json.loads(q["solution_steps"] or "[]")
