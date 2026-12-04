@@ -98,3 +98,36 @@ def test_subject_dropdown_menu():
     assert 'id="subject-nav" class="nav-drop-menu"' in html
     assert ".nav-drop-menu{position:fixed" in css.replace(" ", "")
     assert "showSubject(" in html
+
+
+def test_title_goes_home_no_home_nav_link():
+    """2026-12-04 Tristan 定：导航里去掉「首页」按钮，点标题回首页。
+    用户名边上不带「管理员」字样，只显示用户名本身。"""
+    html, css = _css()
+    assert 'data-page="home"' not in html
+    assert "show('home')" in html  # 标题 onclick 回首页
+    assert 'onclick="show(\'home\')"' in html
+    assert ".aside-head h1{margin:0;cursor:pointer}" in css
+    assert "$('me-name').textContent=me.username;" in html
+    assert "me.username+'（'" not in html
+
+
+def test_subject_entry_buttons_same_row_and_ghost_sm():
+    """2026-12-04 Tristan 定：学科页四个录入按钮和学科名同一排（学科名左、
+    按钮右、上下居中），手机端放不下自动换行不溢出；按钮按全站统一规范走
+    次按钮 ghost 样式，四个同尺寸（.sm 32px，密集行小按钮）、同圆角、
+    同字号、同间距，不再是浅灰大块。"""
+    html, css = _css()
+    compact = css.replace(" ", "")
+    # 顶栏同一行：学科名左、按钮组右、上下居中、可换行
+    assert ".topbar{display:flex" in compact
+    assert "align-items:center" in compact
+    assert "justify-content:space-between" in compact
+    assert ".topbar-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}" in compact
+    assert 'class="topbar-actions"' in html
+    # 四个按钮都在顶栏按钮组里、统一 ghost sm
+    for bid in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry", "btn-camera"):
+        assert f'class="ghost sm" id="{bid}"' in html
+    assert html.count('class="ghost sm" id="btn-') == 4
+    # 手机端按钮组可换行，不横向溢出
+    assert ".topbar>div{flex-wrap:wrap" in compact

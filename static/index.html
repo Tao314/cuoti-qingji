@@ -13,7 +13,7 @@ aside{width:216px;background:#14532d;color:#dcfce7;padding:18px 14px;flex-shrink
 aside h1{font-size:17px;margin:2px 0;color:#f0fdf4;white-space:nowrap}
 /* 顶栏第一排（2026-12-04）：标题左、用户名+登出右端，上下居中对齐 */
 .aside-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 6px 18px;min-width:0}
-.aside-head h1{margin:0}
+.aside-head h1{margin:0;cursor:pointer}
 .aside-user{display:flex;align-items:center;gap:6px;min-width:0;flex-shrink:0}
 .aside-user #me-name{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px}
 /* 导航行里的孩子档案选择器（2026-12-04：和科目▾同一套自定义下拉，
@@ -32,6 +32,7 @@ aside select{width:100%;padding:8px;border:1px solid #166534;border-radius:8px;b
 main{flex:1;padding:18px 20px 40px;max-width:960px;min-width:0}
 .topbar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap}
 .topbar h2{margin:0;font-size:20px;color:#14532d}
+.topbar-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .card{background:#fff;border:1px solid #E7E5D9;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(20,83,45,.04)}
 .card h3{margin:0 0 10px;font-size:15px;color:#14532d}
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
@@ -111,12 +112,11 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
 </style></head><body>
 <aside>
 <div class="aside-head">
-  <h1>📗 学霸错题本</h1>
+  <h1 onclick="show('home')" title="回到首页">📗 学霸错题本</h1>
   <div class="aside-user"><span id="me-name">–</span>
   <button class="sm" style="background:#052e16;color:#dcfce7" onclick="logout()">登出</button></div>
   </div>
   <nav>
-    <a class="on" data-page="home" onclick="show('home')">首页</a>
     <div class="nav-drop" id="profile-drop"><a id="profile-btn" onclick="toggleProfileDrop(event)">孩子 ▾</a></div>
     <div class="nav-drop" id="subject-drop"><a id="subject-drop-btn" onclick="toggleSubjectDrop(event)">科目 ▾</a></div>
     <div class="sub">工具</div>
@@ -130,15 +130,15 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
 <main>
   <div class="topbar">
     <h2 id="page-title">首页总览</h2>
-    <div style="display:flex;gap:8px;align-items:center">
+    <div class="topbar-actions">
       <input type="file" id="photo" accept="image/*,.pdf,.docx" multiple style="display:none" onchange="upload()">
       <input type="file" id="direct-photo" accept="image/*" style="display:none" onchange="directEntry()">
-      <button class="ghost" id="btn-direct-entry" style="display:none" onclick="document.getElementById('direct-photo').click()" title="一张图就是一道题：AI 直接读图、判对错、给错因和步骤，不切图；录入后待家长确认">直接录入</button>
+      <button class="ghost sm" id="btn-direct-entry" style="display:none" onclick="document.getElementById('direct-photo').click()" title="一张图就是一道题：AI 直接读图、判对错、给错因和步骤，不切图；录入后待家长确认">直接录入</button>
       <input type="file" id="paper-photo" accept="image/*" style="display:none" onchange="paperEntry()">
-      <button class="ghost" id="btn-paper-entry" style="display:none" onclick="document.getElementById('paper-photo').click()" title="一张整页试卷图：AI 直接读整页、一次最多认出 50 道题，不切图、不存整页图；先预览确认，确认无误再开始识别；每道待家长确认；有配图的题只留题目自己的配图">试卷录入</button>
-      <button class="ghost" id="btn-text-entry" style="display:none" onclick="showTextEntry()" title="粘贴 DeepSeek 按格式回的文本全文，后端按“题号：”拆成草稿卡；拆完待家长逐张核对确认，不直接入库">文本录入</button>
+      <button class="ghost sm" id="btn-paper-entry" style="display:none" onclick="document.getElementById('paper-photo').click()" title="一张整页试卷图：AI 直接读整页、一次最多认出 50 道题，不切图、不存整页图；先预览确认，确认无误再开始识别；每道待家长确认；有配图的题只留题目自己的配图">试卷录入</button>
+      <button class="ghost sm" id="btn-text-entry" style="display:none" onclick="showTextEntry()" title="粘贴 DeepSeek 按格式回的文本全文，后端按“题号：”拆成草稿卡；拆完待家长逐张核对确认，不直接入库">文本录入</button>
       <input type="file" id="camera-photo" accept="image/*" capture="environment" style="display:none" onchange="cameraPhoto()">
-      <button class="ghost" id="btn-camera" style="display:none" onclick="document.getElementById('camera-photo').click()" title="手机拍照录入：点开直接调相机，拍完先预览确认，选这是单题还是整页试卷，确认无误再开始识别">拍照录入</button>
+      <button class="ghost sm" id="btn-camera" style="display:none" onclick="document.getElementById('camera-photo').click()" title="手机拍照录入：点开直接调相机，拍完先预览确认，选这是单题还是整页试卷，确认无误再开始识别">拍照录入</button>
     </div>
   </div>
   <!-- 首页总览 -->
@@ -516,7 +516,7 @@ function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   if(s==='trash')loadTrash();
   if(s==='settings'){ showSettingsMenu(); loadSettings(); } window.scrollTo(0,0); }
 async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
-  $('me-name').textContent=me.username+'（'+(me.role==='admin'?'管理员':'普通用户')+'）';
+  $('me-name').textContent=me.username;
   // 2026-12-03 Tristan 定：设置页只留 LLM 设置 + 提示词设置；孩子管理入口
   // 曾隐藏（卡片和 loadKids/saveKid 等函数都留着；2026-12-03 23:13 Tristan
   // 让找回来：卡片恢复显示，loadSettings 里调 loadKids；用户管理入口仍隐藏）。
