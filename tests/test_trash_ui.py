@@ -1,4 +1,5 @@
-"""回收站前端入口：家长区导航里唯一一个“回收站”入口（仅管理员可见），
+"""回收站前端入口（2026-12-04 Tristan 定：左导航不再放回收站/错题管理，
+改到系统设置二级菜单里）：设置菜单里唯一一个“回收站”入口（仅管理员可见），
 点开列出已删的题（题干、学科、删除时间、删除前状态），每道题有
 “恢复”和“彻底删除”两个按钮，彻底删除前确认一次；只接现有后端接口，
 不改后端删除/恢复逻辑、不改权限。
@@ -15,15 +16,33 @@ SRC = open(HTML, encoding="utf-8").read()
 
 
 def test_trash_nav_entry_single_and_admin_only():
-    # 入口只有一个：导航里仅一处 data-page="trash"
-    assert SRC.count('data-page="trash"') == 1
-    assert 'id="nav-trash"' in SRC
-    # 默认隐藏，只有管理员才显示（loadMe 的 admin 分支里放开）
-    assert 'id="nav-trash" style="display:none"' in SRC
-    assert "if(nt) nt.style.display=''" in SRC
-    # 入口在家长区：错题重练之后、系统设置之前（待审校页已删，未确认题改在学科页处理）
-    assert SRC.index('data-page="review"') < SRC.index('data-page="trash"') \
-        < SRC.index('data-page="settings"')
+    # 入口只有一个：设置菜单里仅一处 show('trash')，左导航不再放回收站
+    assert SRC.count("show('trash')") == 1
+    assert 'data-page="trash"' not in SRC and 'id="nav-trash"' not in SRC
+    assert 'id="settings-menu-trash"' in SRC
+    # 默认隐藏，只有管理员才显示（loadSettings 的 admin 分支里放开）
+    assert 'id="settings-menu-trash" style="display:none"' in SRC
+    assert "settingsTrashVisible" in SRC
+    # 入口在设置菜单里：错因分类之后、测试端口之前，与其他设置项同一级
+    i = SRC.index('id="settings-menu"')
+    menu = SRC[i:i + 2000]
+    assert "show('trash')" in menu and "回收站" in menu
+    assert menu.index("show('trash')") > menu.index("showSettingsPage('error-types')")
+    assert menu.index("show('trash')") < menu.index("showSettingsPage('test')")
+    # 回收站页和错题管理页顶部有“返回设置菜单”，从设置菜单进去后能回得来
+    assert "← 返回设置菜单" in SRC and SRC.count("onclick=\"show('settings')\"") >= 2
+
+
+def test_manage_entry_moved_to_settings_menu():
+    # 错题管理同样从左导航搬进设置菜单（2026-12-04 Tristan 定），与回收站同一级
+    assert 'data-page="manage"' not in SRC
+    assert SRC.count("show('manage')") == 1
+    i = SRC.index('id="settings-menu"')
+    menu = SRC[i:i + 2000]
+    assert "show('manage')" in menu and "错题管理" in menu
+    # 错题管理页本身不动：section、总览卡片、加载函数都在，顶部能返回设置菜单
+    assert 'id="sec-manage"' in SRC and "loadManage()" in SRC
+    assert SRC.index('id="sec-manage"') < SRC.index("← 返回设置菜单")
 
 
 def test_trash_section_shows_fields_and_two_buttons():
@@ -40,9 +59,11 @@ def test_trash_section_shows_fields_and_two_buttons():
 
 
 def test_trash_ui_wires_real_backend_endpoints():
-    """按 app.py 实际接口接线：GET /api/admin/trash?profile=、
-    POST /api/admin/trash/{qid}/restore、POST /api/admin/trash/{qid}/purge。"""
-    assert "api(`/api/admin/trash?profile=${pid}`)" in SRC
+    """按 app.py 实际接口接线：GET /api/admin/trash（按孩子筛选时带 ?profile=，
+    选“全部”时不带）、POST /api/admin/trash/{qid}/restore、
+    POST /api/admin/trash/{qid}/purge。"""
+    assert "api(`/api/admin/trash${q}`)" in SRC
+    assert "const q=trashProfileFilter==='all'?'':`?profile=${trashProfileFilter}`" in SRC
     assert "api(`/api/admin/trash/${id}/restore`,{method:'POST'})" in SRC
     assert "api(`/api/admin/trash/${id}/purge`,{method:'POST'})" in SRC
     # 彻底删除前确认一次
@@ -59,20 +80,23 @@ def test_trash_batch_select_and_purge():
     assert 'class="trash-batch-cb"' in SRC
     assert "toggleTrashBatch(" in SRC and "toggleTrashBatchAll(" in SRC
     assert "batchPurgeTrash(" in SRC and ">批量彻底删除</button>" in SRC
-    # 批量彻底删除先确认一次，确认后一次调批量接口（2026-12-04 修卡死：以前逐个
-    # 串行调单删接口，117 道 = 117 次请求，页面卡约半分钟）
-    assert "confirm(`确定彻底删除选中的 ${ids.length} 道题吗？删后无法恢复。`)" in SRC
+    # 批量彻底删除先确认一次（说清范围），确认后调批量接口（2026-12-04 修卡死：
+    # 以前逐个串行调单删接口，117 道 = 117 次请求，页面卡约半分钟）；
+    # 批量和清空共用 purgeTrashIds 分批调接口（单次上限 200 道）。
+    assert "confirm(`确定彻底删除选中的 ${ids.length} 道题吗？范围：${trashScopeLabel()}。删后无法恢复。`)" in SRC
+    assert "purgeTrashIds(" in SRC and "batchPurgeTrash" in SRC and "clearTrash" in SRC
     assert "api('/api/admin/trash/purge-batch'" in SRC
     assert "正在删除…" in SRC
-    assert SRC.count("api('/api/admin/trash/purge-batch'") >= 2  # 批量 + 清空各一次
+    assert SRC.count("await purgeTrashIds(ids)") == 1 and SRC.count("await purgeTrashIds(trashQs.map(q=>q.id))") == 1
     assert SRC.count("loadTrash();") >= 2
 
 
 def test_trash_clear_all():
-    # 清空回收站按钮 + 确认一次（说清数量、不可恢复），一次调批量接口删全部
+    # 清空回收站按钮 + 确认一次（说清范围与数量、不可恢复），调批量接口删当前
+    # 筛选范围内的全部题（选“全部”就删两个孩子的，选某孩子就只删该孩子的）
     assert 'id="trash-clear-btn"' in SRC
     assert "clearTrash(" in SRC and ">清空回收站</button>" in SRC
-    assert "confirm(`确定清空回收站吗？当前共 ${n} 道题，全部彻底删除，不可恢复。`)" in SRC
+    assert "confirm(`确定清空回收站吗？范围：${trashScopeLabel()}，当前共 ${n} 道题，全部彻底删除，不可恢复。`)" in SRC
     assert "api('/api/admin/trash/purge-batch'" in SRC
     assert "正在清空…" in SRC
     assert "for(const q of [...trashQs])" not in SRC  # 不再逐个串行调单删接口

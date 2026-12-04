@@ -414,9 +414,10 @@ def test_manual_link_grade_check(monkeypatch):
 
 
 def test_library_meta_records_source_version():
-    """知识点库来源许可和数据版本记在系统里（第一期 seed-1，453 点是第二期目标）。"""
+    """知识点库来源许可和数据版本记在系统里（阶段二 seed-2，453 点是阶段三目标）。"""
     meta = client.get("/api/knowledge-points/library/meta").json()
-    assert meta["version"] == "seed-1"
+    assert meta["version"] == "seed-2"
+    assert meta["phase"] == "2"
     assert meta["target_points"] == "453"
     assert "35" in meta["source"]
     assert "CC BY-NC" in meta["license"]

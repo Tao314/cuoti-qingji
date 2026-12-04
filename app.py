@@ -354,7 +354,8 @@ def _match_kp_id(c, subject, kp_name, grade=None):
     norm = _norm_kp_name(kp_name)
     if not norm:
         return None
-    rows = c.execute("SELECT id, name, aliases, grades FROM knowledge_points WHERE subject=?", (subject,)).fetchall()
+    rows = c.execute("SELECT id, name, aliases, grades FROM knowledge_points"
+                     " WHERE subject=? AND is_active=1", (subject,)).fetchall()
     for r in rows:
         if grade:
             try:
@@ -671,10 +672,60 @@ def _resolve_ai_error_type_secondary(c, et2_raw, primary):
     return ""
 
 
+def _kp_row_out(row):
+    """知识点库行出参：aliases/grades 从 JSON 文本还原；parent_id/is_active
+    原样带出（is_active 0=停用，默认 1）。"""
+    d = dict(row)
+    for k in ("aliases", "grades"):
+        try:
+            d[k] = json.loads(d.get(k) or "[]")
+        except json.JSONDecodeError:
+            d[k] = []
+    d["parent_id"] = row["parent_id"] if "parent_id" in row.keys() else None
+    d["is_active"] = int(row["is_active"]) if "is_active" in row.keys() else 1
+    return d
+
+
+def _validate_kp_parent(c, kp_id, parent_id, subject):
+    """父子层级校验：上级必须存在、同学科、启用中；不能是自己、不能成环
+    （沿上级链往上走，走到自己就说明成环）。返回归一后的 parent_id。"""
+    if not parent_id:
+        return None
+    parent_id = parent_id.strip()
+    if not parent_id:
+        return None
+    if kp_id and parent_id == kp_id:
+        raise HTTPException(400, "上级知识点不能是自己")
+    prow = c.execute("SELECT * FROM knowledge_points WHERE id=?", (parent_id,)).fetchone()
+    if not prow:
+        raise HTTPException(400, f"上级知识点不存在：{parent_id}")
+    if prow["subject"] != subject:
+        raise HTTPException(400, "上级知识点必须与本知识点同学科")
+    if int(prow["is_active"] or 0) == 0:
+        raise HTTPException(400, "上级知识点已停用，不能挂在它下面")
+    seen = {parent_id}
+    cur = prow["parent_id"]
+    while cur:
+        if kp_id and cur == kp_id:
+            raise HTTPException(400, "上级知识点成环：不能把祖先设成自己的上级")
+        if cur in seen:
+            raise HTTPException(400, "上级知识点链本身已成环")
+        seen.add(cur)
+        nxt = c.execute("SELECT parent_id FROM knowledge_points WHERE id=?", (cur,)).fetchone()
+        cur = nxt["parent_id"] if nxt else None
+    return parent_id
+
+
+def _kp_active_children(c, kp_id):
+    return c.execute("SELECT id FROM knowledge_points WHERE parent_id=? AND is_active=1",
+                     (kp_id,)).fetchall()
+
+
 def _kp_candidates(c, subject, grade):
     """后端先按年级+学科筛候选：只给种子库里该科该年级的点（第一期 35 点种子，
-    453 点全量导入是第二期）。返回 [(id, name)]，供 AI 从中选。"""
-    rows = c.execute("SELECT * FROM knowledge_points WHERE subject=? ORDER BY domain, name",
+    453 点全量导入是第二期）。返回 [(id, name)]，供 AI 从中选。
+    停用的点不进候选（is_active=0 的不返回）。"""
+    rows = c.execute("SELECT * FROM knowledge_points WHERE subject=? AND is_active=1 ORDER BY domain, name",
                      (subject,)).fetchall()
     out = []
     for r in rows:
@@ -819,6 +870,16 @@ INTERVALS = [1, 2, 4, 7, 15, 30]  # 天
 # 学科池（2026-12-02 Tristan 定：每个孩子从池子里勾选，至少 1 科；
 # 以后加新科只往 SUBJECT_POOL 里加，不改表、不改接口）。
 SUBJECT_POOL = ["数学", "语文", "英语", "科学", "物理", "化学", "生物", "历史", "地理"]
+# 年级白名单（2026-12-04 Tristan 定：按学段分 12 个值；初中仍用“初一/初二/初三”
+# 写法，与现有数据兼容；现有两个孩子「小学四年级」「初三」不动、不用迁移）。
+GRADE_GROUPS = {"小学": ["小学一年级", "小学二年级", "小学三年级", "小学四年级", "小学五年级", "小学六年级"],
+                "初中": ["初一", "初二", "初三"],
+                "高中": ["高一", "高二", "高三"]}
+GRADES = [g for _grp in GRADE_GROUPS.values() for g in _grp]
+# 年级优先顺序（2026-12-04 Tristan 定：目前只用得到小学四年级和初三，
+# 年级下拉/筛选里这两个排前面，其他年级收在后面；架子 12 个年级都在）。
+PRIORITY_GRADES = ["小学四年级", "初三"]
+GRADE_ORDER = PRIORITY_GRADES + [g for g in GRADES if g not in PRIORITY_GRADES]
 # 年级 -> 新建孩子时的默认推荐科目（不再是硬性映射，各孩子可自选）。
 GRADE_SUBJECTS = {"初三": ["数学", "语文", "英语", "科学"],
                   "小学四年级": ["数学", "语文", "英语", "科学"]}
@@ -1058,10 +1119,14 @@ CREATE TABLE IF NOT EXISTS ai_prompt_history (
   changed_by TEXT NOT NULL DEFAULT '', change_note TEXT DEFAULT ''
 );
 -- 知识点标准库（三级：学科→领域→具体知识点；唯一 ID + 别名 + 适用年级）
+-- 阶段一（2026-12-04）：parent_id 父子层级（NULL=顶级点）、is_active 停用
+-- （停用只退候选/匹配，不删关联；删除仍走删接口、有关联题须先归类）。
 CREATE TABLE IF NOT EXISTS knowledge_points (
   id TEXT PRIMARY KEY, subject TEXT NOT NULL, domain TEXT NOT NULL DEFAULT '',
   name TEXT NOT NULL, aliases TEXT NOT NULL DEFAULT '[]',
   grades TEXT NOT NULL DEFAULT '[]',
+  parent_id TEXT REFERENCES knowledge_points(id),
+  is_active INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS question_knowledge_points (
@@ -1232,6 +1297,13 @@ def init_db():
         # 旧库 is_wrong 列 NOT NULL 改可空（AI 没判时存 NULL=待判断），见
         # _migrate_is_wrong_nullable；新库已是可空，直接跳过。
         _migrate_is_wrong_nullable(c)
+        # 知识点库阶段一：父子层级 parent_id + 停用 is_active（2026-12-04）
+        kpcols = {r[1] for r in c.execute("PRAGMA table_info(knowledge_points)")}
+        for col, ddl in (
+                ("parent_id", "ALTER TABLE knowledge_points ADD COLUMN parent_id TEXT REFERENCES knowledge_points(id)"),
+                ("is_active", "ALTER TABLE knowledge_points ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1")):
+            if col not in kpcols:
+                c.execute(ddl)
         # 老行切图回填（2026-12-03 真机 bug：切图功能上线前上传的题，
         # original_image 里是整张试卷，不是切片；original_sliced /
         # needs_manual_crop 列默认值 0，老行没被回填，前端就把它当单题图
@@ -1315,10 +1387,20 @@ def init_db():
         _seed_prompt_configs(c)
         _seed_kp_library(c)
         _seed_error_types(c)
-        c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('source', '内置种子：九个学科常用知识点（手工整理，35 点）')")
-        c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('license', '内置种子为手工整理，无第三方许可；cn-math-taxonomy（CC BY-NC 4.0）453 点导入是第二期，导入时署名')")
-        c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('version', 'seed-1')")
-        c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('target_points', '453')")
+        # 知识点库元信息：INSERT OR IGNORE 只在新库生效，老库用 upsert 跟进
+        # 版本（阶段二 seed-2：35 点基础 + 四年级/初三 59 个核心点，共 94 点）。
+        for _k, _v in (
+                ("source", "内置种子：手工整理，35 点基础 + 阶段二四年级/初三核心点（共 94 点）"),
+                ("license", "内置种子为手工整理，无第三方许可；cn-math-taxonomy（CC BY-NC 4.0）453 点导入是阶段三，导入时署名"),
+                ("version", "seed-2"),
+                ("target_points", "453"),
+                ("phase", "2"),
+                ("priority_grades", json.dumps(PRIORITY_GRADES, ensure_ascii=False)),
+                ("phase3", "阶段三：外部库导入扩充（先研究 cn-math-taxonomy 453 点子集再导，CC BY-NC 4.0 家用可用、要署名），只留接口、未实做"),
+                ("phase4", "阶段四：知识图谱能力（前置查询、薄弱分析等），只留接口、未实做")):
+            c.execute("INSERT INTO kp_library_meta (key, value) VALUES (?, ?)"
+                      " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                      (_k, _v))
         # 新列上的索引：必须在 ALTER 加列之后建；放 SCHEMA 里会在旧库升级时先跑、
         # 列还没加上就报 no such column，服务起不来。
         c.executescript("""
@@ -1409,12 +1491,91 @@ KP_SEED = [
 ]
 
 
+# ---------- 知识点库阶段二种子（2026-12-04 Tristan 定：只建四年级和初三
+# 实际用的点；其他年级架子留着、不填数据。每科先放少量核心知识点做示例，
+# 量不够以后再补，不编造大批量凑数。7 元组比基础多种一个 parent_id（可空）。
+# 计数：数学 7+7、语文 6+6、英语 6+6、科学 6、物理 7、化学 8，共 59 点；
+# 加基础 35 点，库共 94 点。来源：人教版四年级上下册 / 九年级上下册目录核心点。
+KP_SEED_PHASE2 = [
+    # 四年级数学（现有 5 → 12）
+    ("math-num-mult2", "数学", "数与运算", "三位数乘两位数", ["三位数乘两位数", "两位数乘法"], ["小学四年级"]),
+    ("math-num-div2", "数学", "数与运算", "除数是两位数的除法", ["试商", "调商", "除数是两位数"], ["小学四年级"]),
+    ("math-geo-angle", "数学", "几何", "角的度量", ["量角器", "角的分类", "平角周角"], ["小学四年级"]),
+    ("math-geo-parallel", "数学", "几何", "平行四边形和梯形", ["平行", "垂直", "梯形", "平行四边形"], ["小学四年级"]),
+    ("math-num-decimal-mul", "数学", "数与运算", "小数乘法", ["小数乘整数", "小数乘小数"], ["小学四年级"], "math-num-decimal"),
+    ("math-num-decimal-div", "数学", "数与运算", "小数除法", ["除数是整数的小数除法", "除数是小数"], ["小学四年级"], "math-num-decimal"),
+    ("math-num-op-law", "数学", "数与运算", "运算律与简便计算", ["加法交换律", "乘法分配律简算", "简便运算"], ["小学四年级"]),
+    # 初三数学（现有 8 → 15）
+    ("math-func-quadratic", "数学", "函数", "二次函数", ["抛物线", "二次函数图像", "顶点式"], ["初三"]),
+    ("math-func-inverse", "数学", "函数", "反比例函数", ["反比例图像", "k的几何意义"], ["初三"]),
+    ("math-geo-circle", "数学", "几何", "圆", ["圆周角", "切线", "垂径定理"], ["初三"]),
+    ("math-geo-rotation", "数学", "几何", "旋转", ["中心对称", "旋转作图"], ["初三"]),
+    ("math-num-discriminant", "数学", "代数", "一元二次方程根的判别式", ["判别式", "根的情况"], ["初三"], "math-alg-quadratic"),
+    ("math-trig", "数学", "几何", "锐角三角函数", ["正弦", "余弦", "正切", "解直角三角形"], ["初三"]),
+    ("math-stat-prob", "数学", "统计与概率", "概率初步", ["树状图", "列表法", "频率估计概率"], ["初三"]),
+    # 四年级语文（现有 5 → 11）
+    ("chi-word-syn", "语文", "字词", "近义词与反义词", ["近义词", "反义词", "词语辨析"], ["小学四年级"]),
+    ("chi-rhetoric", "语文", "语言运用", "修辞手法", ["比喻", "拟人", "排比", "夸张"], ["小学四年级"]),
+    ("chi-punct", "语文", "语言运用", "标点符号", ["逗号句号", "引号", "冒号"], ["小学四年级"]),
+    ("chi-sentence", "语文", "语言运用", "仿写句子与扩句", ["仿写句子", "扩句", "缩句"], ["小学四年级"]),
+    ("chi-write-scene", "语文", "写作", "写景作文", ["写景", "观察顺序", "游记"], ["小学四年级"], "chi-writing"),
+    ("chi-read-summary", "语文", "阅读", "概括段意与主要内容", ["段意", "主要内容", "归纳"], ["小学四年级"]),
+    # 初三语文（现有 5 → 11）
+    ("chi-classical-wenyan", "语文", "古诗文", "文言实词与虚词", ["实词", "虚词", "文言翻译"], ["初三"]),
+    ("chi-read-argument", "语文", "阅读", "议论文阅读", ["论点论据", "论证方法", "议论文结构"], ["初三"]),
+    ("chi-read-expository", "语文", "阅读", "说明文阅读", ["说明方法", "说明顺序", "说明文语言"], ["初三"]),
+    ("chi-read-narrative", "语文", "阅读", "记叙文阅读", ["记叙线索", "人物描写", "环境描写"], ["初三"]),
+    ("chi-write-narrative", "语文", "写作", "记叙文写作", ["记叙文", "选材", "细节描写"], ["初三"], "chi-writing"),
+    ("chi-classics", "语文", "阅读", "名著阅读", ["名著", "水浒传", "西游记", "人物情节"], ["初三"]),
+    # 四年级英语（现有 5 → 11）
+    ("eng-be", "英语", "语法", "be动词用法", ["am is are", "be动词"], ["小学四年级"]),
+    ("eng-question", "英语", "句型", "一般疑问句与特殊疑问句", ["一般疑问句", "特殊疑问句", "Yes/No问句"], ["小学四年级"]),
+    ("eng-prep", "英语", "语法", "介词 in/on/at", ["介词", "时间介词", "地点介词"], ["小学四年级"]),
+    ("eng-ordinal", "英语", "词汇", "序数词与日期", ["序数词", "first second", "日期表达"], ["小学四年级"]),
+    ("eng-plural", "英语", "词汇", "名词复数", ["名词复数", "复数规则", "不规则复数"], ["小学四年级"]),
+    ("eng-possessive", "英语", "语法", "物主代词", ["my your his her", "物主代词"], ["小学四年级"]),
+    # 初三英语（现有 5 → 11）
+    ("eng-perfect", "英语", "语法", "现在完成时", ["现在完成时", "have done", "since for"], ["初三"]),
+    ("eng-passive", "英语", "语法", "被动语态", ["被动语态", "be done"], ["初三"]),
+    ("eng-attributive", "英语", "语法", "定语从句", ["定语从句", "who which that"], ["初三"]),
+    ("eng-object-clause", "英语", "语法", "宾语从句", ["宾语从句", "宾语从句语序"], ["初三"]),
+    ("eng-modal", "英语", "语法", "情态动词", ["情态动词", "can may must", "have to"], ["初三"]),
+    ("eng-nonfinite", "英语", "语法", "非谓语动词", ["不定式", "动名词", "现在分词"], ["初三"]),
+    # 四年级科学（现有 4 → 10）
+    ("sci-sound", "科学", "声音", "声音的产生与传播", ["声音", "振动", "声速"], ["小学四年级"]),
+    ("sci-circuit", "科学", "电", "简单电路", ["电路", "电池灯泡", "开关"], ["小学四年级"]),
+    ("sci-force", "科学", "运动", "运动和力", ["力", "摩擦力", "运动快慢"], ["小学四年级"]),
+    ("sci-plant", "科学", "生命", "植物的生长", ["植物生长", "种子发芽", "光合作用"], ["小学四年级"]),
+    ("sci-weather", "科学", "地球与天气", "天气与观测", ["天气", "气温", "天气预报"], ["小学四年级"]),
+    ("sci-rock", "科学", "地球与天气", "岩石与矿物", ["岩石", "矿物", "风化"], ["小学四年级"]),
+    # 初三物理（现有 3 → 10）
+    ("phy-force", "物理", "力学", "力与牛顿第一定律", ["惯性", "二力平衡", "牛顿第一定律"], ["初三"]),
+    ("phy-buoyancy", "物理", "力学", "浮力", ["浮力", "阿基米德原理", "物体浮沉"], ["初三"]),
+    ("phy-work", "物理", "力学", "功和功率", ["功", "功率", "机械效率"], ["初三"]),
+    ("phy-energy", "物理", "能量", "机械能与内能", ["动能势能", "内能", "比热容"], ["初三"]),
+    ("phy-power", "物理", "电学", "电功率", ["电功率", "电能", "焦耳定律"], ["初三"]),
+    ("phy-magnet", "物理", "电学", "电与磁", ["磁场", "电磁铁", "电动机"], ["初三"]),
+    ("phy-optics", "物理", "光学", "光现象", ["光的反射", "折射", "凸透镜成像"], ["初三"]),
+    # 初三化学（现有 2 → 10）
+    ("che-air", "化学", "物质构成", "空气与氧气", ["空气成分", "氧气性质", "氧气制取"], ["初三"]),
+    ("che-water", "化学", "物质构成", "水的组成与净化", ["水的组成", "电解水", "水的净化"], ["初三"]),
+    ("che-atom", "化学", "物质构成", "分子与原子", ["分子", "原子"], ["初三"]),
+    ("che-element", "化学", "化学用语", "元素与元素周期表", ["元素", "元素符号", "元素周期表"], ["初三"]),
+    ("che-reaction-type", "化学", "化学变化", "化学反应的类型", ["化合反应", "分解反应", "置换反应", "复分解反应"], ["初三"]),
+    ("che-acid-base", "化学", "化学变化", "酸和碱", ["酸", "碱", "指示剂", "中和反应"], ["初三"]),
+    ("che-metal", "化学", "物质构成", "金属与金属材料", ["金属活动性", "金属锈蚀", "合金"], ["初三"]),
+    ("che-formula-write", "化学", "化学用语", "化学式书写", ["化学式", "书写化学式"], ["初三"], "che-valence"),
+]
+
+
 def _seed_kp_library(c):
-    for kid, subj, dom, name, aliases, grades in KP_SEED:
+    for entry in list(KP_SEED) + list(KP_SEED_PHASE2):
+        kid, subj, dom, name, aliases, grades = entry[:6]
+        parent = entry[6] if len(entry) > 6 else None
         c.execute("INSERT OR IGNORE INTO knowledge_points "
-                  "(id, subject, domain, name, aliases, grades) VALUES (?,?,?,?,?,?)",
+                  "(id, subject, domain, name, aliases, grades, parent_id) VALUES (?,?,?,?,?,?,?)",
                   (kid, subj, dom, name, json.dumps(aliases, ensure_ascii=False),
-                   json.dumps(grades, ensure_ascii=False)))
+                   json.dumps(grades, ensure_ascii=False), parent))
 
 
 init_db()
@@ -2161,8 +2322,8 @@ def _check_profile_fields(name=None, grade=None):
     重练不限量不限时），老数据列保留在库里，但任何地方不再读写它做限制。"""
     if name is not None and not (1 <= len(name.strip()) <= 20):
         raise HTTPException(400, "孩子名字 1-20 个字符")
-    if grade is not None and not (1 <= len(grade.strip()) <= 20):
-        raise HTTPException(400, "年级 1-20 个字符")
+    if grade is not None and grade.strip() not in GRADES:
+        raise HTTPException(400, "年级不在可选范围（小学一年级～六年级、初一～初三、高一～高三）")
 
 
 class ProfileCreate(BaseModel):
@@ -5202,6 +5363,7 @@ def _hard_delete_question(c, qid):
 
 @app.get("/api/admin/trash")
 def list_trash(profile: int | None = None, _admin=Depends(require_admin)):
+    # profile 为空 = 全部孩子（回收站“全部”筛选），指定则只列该孩子。
     with conn() as c:
         sql = "SELECT * FROM questions WHERE deleted_at IS NOT NULL"
         args = []
@@ -5278,26 +5440,38 @@ def _unlink_orphan_files(rels):
         (UPLOAD_DIR / rel).unlink(missing_ok=True)
 
 
+class PurgeBatchBody(BaseModel):
+    # profile 为空 = 全部孩子（回收站“全部”筛选下的批量删/清空），以后端校验为准；
+    # 只给回收站批量彻底删除用，/api/questions/batch-delete 仍用 profile 必填的 BatchDeleteBody。
+    profile: int | None = None
+    ids: list[int]
+
+
 @app.post("/api/admin/trash/purge-batch")
-def purge_trash_batch(body: BatchDeleteBody, _admin=Depends(require_admin)):
+def purge_trash_batch(body: PurgeBatchBody, _admin=Depends(require_admin)):
     """批量彻底删除（2026-12-04 修清空回收站卡死）：一次请求删一批回收站里的题。
 
     根因：前端清空/批量彻底删除曾逐个串行调单删接口，117 道题 = 117 次往返 +
     117 次事务，页面卡约半分钟。现一次请求、同一事务里全部硬删（含变式题、
-    子表），再删掉已无题引用的附件文件。先校验全部 id 都属于该档案且在回收站，
-    任一道对不上就整批拒绝、不删半截；仅管理员能删，普通用户 403。
-    清空回收站 = 前端把当前孩子回收站全部 id 一次发过来。"""
+    子表），再删掉已无题引用的附件文件。先校验全部 id 都在回收站里（指定孩子
+    时还须属于该孩子），任一道对不上就整批拒绝、不删半截；仅管理员能删，
+    普通用户 403。清空回收站 = 前端把当前筛选范围内的全部 id 一次发过来
+    （超过 200 道分多次发，后端单次上限 200）。"""
     ids = list(dict.fromkeys(body.ids))
     if not ids:
         raise HTTPException(400, "请先勾选要彻底删除的题")
     if len(ids) > 200:
         raise HTTPException(400, "一次最多批量彻底删除 200 道题")
     with conn() as c:
-        get_profile(c, body.profile)
+        # profile 指定孩子时只认该孩子的题；profile 为空 = 全部孩子，只认在回收站里。
+        prof_sql, prof_args = (" AND profile_id=?", [body.profile]) if body.profile is not None \
+            else ("", [])
+        if body.profile is not None:
+            get_profile(c, body.profile)
         rows = c.execute(
-            f"""SELECT id FROM questions WHERE profile_id=? AND deleted_at IS NOT NULL
+            f"""SELECT id FROM questions WHERE deleted_at IS NOT NULL{prof_sql}
                  AND id IN ({','.join('?' * len(ids))})""",
-            (body.profile, *ids)).fetchall()
+            (*prof_args, *ids)).fetchall()
         found = {r["id"] for r in rows}
         missing = [i for i in ids if i not in found]
         if missing:
@@ -5667,8 +5841,16 @@ def admin_prompt_history(prompt_key: str | None = None, limit: int = 50,
 
 # ---------- 知识点标准库 + 聚合 + 总结 ----------
 @app.get("/api/knowledge-points/library")
-def kp_library(subject: str | None = None, _user=Depends(current_user)):
-    """标准知识点库（三级：学科→领域→具体知识点）。"""
+def kp_library(subject: str | None = None, grade: str | None = None,
+               parent_id: str | None = None, include_inactive: bool = False,
+               _user=Depends(current_user)):
+    """标准知识点库（三级：学科→领域→具体知识点）。
+    grade 筛选：某年级 → 该年级适用 + 未分年级（grades 为空，适用全部）；
+    grade=未分年级 → 只列未标年级的点。
+    默认只列启用中的点（is_active=1）；include_inactive=1 时停用的也列出。
+    parent_id 给了只列该上级的子知识点。"""
+    if grade is not None and grade != "未分年级" and grade not in GRADES:
+        raise HTTPException(400, f"年级不在 12 个年级里：{grade}")
     with conn() as c:
         if subject:
             rows = c.execute("SELECT * FROM knowledge_points WHERE subject=? ORDER BY domain, name", (subject,))
@@ -5676,20 +5858,50 @@ def kp_library(subject: str | None = None, _user=Depends(current_user)):
             rows = c.execute("SELECT * FROM knowledge_points ORDER BY subject, domain, name")
         out = []
         for r in rows:
-            d = dict(r)
-            for k in ("aliases", "grades"):
-                try:
-                    d[k] = json.loads(d.get(k) or "[]")
-                except json.JSONDecodeError:
-                    d[k] = []
+            d = _kp_row_out(r)
+            if not include_inactive and d["is_active"] == 0:
+                continue
+            if parent_id is not None and d["parent_id"] != parent_id:
+                continue
+            if grade is not None:
+                if grade == "未分年级":
+                    if d["grades"]:
+                        continue
+                elif d["grades"] and grade not in d["grades"]:
+                    continue
             out.append(d)
         return out
 
 
+@app.get("/api/knowledge-points/library/import-sources")
+def kp_library_import_sources(_user=Depends(current_user)):
+    """阶段三存根（只留接口、不实做）：外部库导入扩充的候选来源。
+    先研究 cn-math-taxonomy 的 453 点子集再导；CC BY-NC 4.0，家用可用、导入时要署名。
+    这次不导：没有导入动作，只有来源说明。"""
+    return {"status": "planned",
+            "note": "阶段三再导，这次不导；导入前先研究 453 点子集的覆盖与口径",
+            "sources": [{"id": "cn-math-taxonomy", "name": "cn-math-taxonomy",
+                         "points": 453, "license": "CC BY-NC 4.0",
+                         "attribution_required": True, "status": "planned"}]}
+
+
+@app.get("/api/knowledge-points/{kp_id}/prerequisites")
+def kp_prerequisites(kp_id: str, _user=Depends(current_user)):
+    """阶段四存根（只留接口、不实做）：知识图谱能力——前置知识点查询。
+    薄弱分析等图谱能力以后再做，这里只返回规划状态，不返回假图谱。"""
+    with conn() as c:
+        row = c.execute("SELECT id FROM knowledge_points WHERE id=?", (kp_id,)).fetchone()
+        if not row:
+            raise HTTPException(404, "标准库里没有这个知识点")
+    return {"knowledge_point_id": kp_id, "prerequisites": [],
+            "status": "planned", "note": "阶段四知识图谱能力，待做"}
+
+
 @app.get("/api/knowledge-points/library/meta")
 def kp_library_meta(_user=Depends(current_user)):
-    """知识点库来源许可和数据版本：第一期是手工整理的 35 点种子（seed-1）；
-    cn-math-taxonomy（CC BY-NC 4.0）453 点全量导入是第二期，导入时再署名。"""
+    """知识点库来源许可和数据版本：阶段二 seed-2（35 点基础 + 四年级/初三
+    59 个核心点，共 94 点）；cn-math-taxonomy（CC BY-NC 4.0）453 点全量导入
+    是阶段三，导入时再署名；阶段四知识图谱只留接口。"""
     with conn() as c:
         rows = c.execute("SELECT key, value FROM kp_library_meta").fetchall()
         return {r["key"]: r["value"] for r in rows}
@@ -5705,6 +5917,8 @@ class KpLibraryCreateBody(BaseModel):
     name: str
     aliases: list[str] = []
     grades: list[str] = []
+    parent_id: str | None = None
+    is_active: int = 1
 
 
 class KpLibraryUpdateBody(BaseModel):
@@ -5713,6 +5927,9 @@ class KpLibraryUpdateBody(BaseModel):
     name: str | None = None
     aliases: list[str] | None = None
     grades: list[str] | None = None
+    # parent_id：None=不动，""=清掉上级，值=改上级；is_active：None=不动，0=停用，1=启用
+    parent_id: str | None = None
+    is_active: int | None = None
 
 
 def _kp_linked_count(c, kp_id):
@@ -5722,13 +5939,31 @@ def _kp_linked_count(c, kp_id):
                      (kp_id,)).fetchone()[0]
 
 
+def _validate_kp_grades(grades):
+    """知识点关联年级校验：只认 12 个年级值（GRADES），去重后按年级优先顺序
+    （GRADE_ORDER：小学四年级、初三在前）排；空列表 = 未分年级（适用全部年级，
+    不丢数据）。非法值 400。"""
+    if grades is None:
+        return None
+    if not isinstance(grades, list):
+        raise HTTPException(400, "grades 必须是年级列表")
+    bad = [g for g in grades if g not in GRADES]
+    if bad:
+        raise HTTPException(400, f"年级不在 12 个年级里：{', '.join(bad)}")
+    return [g for g in GRADE_ORDER if g in grades]
+
+
 @app.post("/api/knowledge-points/library")
 def kp_library_create(body: KpLibraryCreateBody, _admin=Depends(require_admin)):
-    """新增知识点：id 不给则自动生成 custom-…；同学科同模块下重名拒绝。"""
+    """新增知识点：id 不给则自动生成 custom-…；同学科同模块下重名拒绝。
+    parent_id 可挂上级（同学科、启用中）；is_active=0 可直接建停用点。"""
     if not (body.subject or "").strip() or not (body.name or "").strip():
         raise HTTPException(400, "学科和知识点名必填")
     if body.subject not in SUBJECT_POOL:
         raise HTTPException(400, f"学科不在学科池：{body.subject}")
+    if body.is_active not in (0, 1):
+        raise HTTPException(400, "is_active 只能是 0（停用）或 1（启用）")
+    grades = _validate_kp_grades(body.grades)
     kid = (body.id or "").strip() or ("custom-" + uuid.uuid4().hex[:12])
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]*", kid):
         raise HTTPException(400, "知识点 ID 只能是字母/数字/下划线/横线")
@@ -5739,23 +5974,22 @@ def kp_library_create(body: KpLibraryCreateBody, _admin=Depends(require_admin)):
                         (body.subject, body.domain or "", body.name.strip())).fetchone()
         if dup:
             raise HTTPException(400, "该学科该模块下已有同名知识点")
-        c.execute("""INSERT INTO knowledge_points (id, subject, domain, name, aliases, grades)
-                     VALUES (?,?,?,?,?,?)""",
+        parent_id = _validate_kp_parent(c, kid, body.parent_id, body.subject)
+        c.execute("""INSERT INTO knowledge_points (id, subject, domain, name, aliases, grades, parent_id, is_active)
+                     VALUES (?,?,?,?,?,?,?,?)""",
                   (kid, body.subject, body.domain or "", body.name.strip(),
                    json.dumps(body.aliases or [], ensure_ascii=False),
-                   json.dumps(body.grades or [], ensure_ascii=False)))
+                   json.dumps(grades or [], ensure_ascii=False), parent_id, body.is_active))
         row = c.execute("SELECT * FROM knowledge_points WHERE id=?", (kid,)).fetchone()
-        d = dict(row)
-        for k in ("aliases", "grades"):
-            d[k] = json.loads(d.get(k) or "[]")
-        return d
+        return _kp_row_out(row)
 
 
 @app.put("/api/knowledge-points/library/{kp_id}")
 def kp_library_update(kp_id: str, body: KpLibraryUpdateBody, _admin=Depends(require_admin)):
-    """改知识点：改名 / 调模块（domain）/ 改别名与适用年级；改名时旧名自动进
-    别名、已关联题的知识点名同步改新名，不断关联。改学科时有关联题拒绝
-    （先把题重新归类到目标学科的点，再改）。"""
+    """改知识点：改名 / 调模块（domain）/ 改别名与适用年级 / 挂上级 / 停用启用；
+    改名时旧名自动进别名、已关联题的知识点名同步改新名，不断关联。改学科时
+    有关联题拒绝（先把题重新归类到目标学科的点，再改）。停用时有启用中的
+    子知识点拒绝（先停用或改走子知识点）；停用不删关联，只退候选/匹配。"""
     with conn() as c:
         row = c.execute("SELECT * FROM knowledge_points WHERE id=?", (kp_id,)).fetchone()
         if not row:
@@ -5779,13 +6013,27 @@ def kp_library_update(kp_id: str, body: KpLibraryUpdateBody, _admin=Depends(requ
         aliases = body.aliases if body.aliases is not None else json.loads(row["aliases"] or "[]")
         if new_name != old_name and old_name not in aliases:
             aliases = [*aliases, old_name]
-        c.execute("""UPDATE knowledge_points SET subject=?, domain=?, name=?, aliases=?, grades=?
-                     WHERE id=?""",
+        new_grades = _validate_kp_grades(body.grades) if body.grades is not None \
+            else json.loads(row["grades"] or "[]")
+        # 上级：None=不动，""=清掉，值=改上级（同学科、启用中、不成环）
+        if body.parent_id is None:
+            new_parent = row["parent_id"]
+        elif body.parent_id == "":
+            new_parent = None
+        else:
+            new_parent = _validate_kp_parent(c, kp_id, body.parent_id, new_subject)
+        new_active = int(row["is_active"]) if body.is_active is None else body.is_active
+        if body.is_active is not None and body.is_active not in (0, 1):
+            raise HTTPException(400, "is_active 只能是 0（停用）或 1（启用）")
+        if new_active == 0 and int(row["is_active"]) == 1 and _kp_active_children(c, kp_id):
+            raise HTTPException(400, "这个知识点还有启用中的子知识点，不能直接停用：先停用或改走子知识点")
+        c.execute("""UPDATE knowledge_points SET subject=?, domain=?, name=?, aliases=?, grades=?,
+                     parent_id=?, is_active=? WHERE id=?""",
                   (new_subject,
                    body.domain if body.domain is not None else row["domain"],
                    new_name, json.dumps(aliases, ensure_ascii=False),
-                   json.dumps(body.grades if body.grades is not None
-                              else json.loads(row["grades"] or "[]"), ensure_ascii=False),
+                   json.dumps(new_grades, ensure_ascii=False),
+                   new_parent, new_active,
                    kp_id))
         if new_name != old_name:
             # 已关联题的自由文本知识点名同步改名，不断关联
@@ -5802,10 +6050,7 @@ def kp_library_update(kp_id: str, body: KpLibraryUpdateBody, _admin=Depends(requ
                     c.execute("UPDATE questions SET knowledge_points=? WHERE id=?",
                               (json.dumps(names, ensure_ascii=False), r["id"]))
         row2 = c.execute("SELECT * FROM knowledge_points WHERE id=?", (kp_id,)).fetchone()
-        d = dict(row2)
-        for k in ("aliases", "grades"):
-            d[k] = json.loads(d.get(k) or "[]")
-        return d
+        return _kp_row_out(row2)
 
 
 @app.delete("/api/knowledge-points/library/{kp_id}")
@@ -5813,11 +6058,16 @@ def kp_library_delete(kp_id: str, reassign_to: str | None = None,
                       _admin=Depends(require_admin)):
     """删知识点：有关联题时必须先重新归类——传 reassign_to（同科目另一点）
     一次把关联全挪过去，不直接丢关联；不传则 400 并报关联题数。
+    有子知识点时先改走/删除子知识点再删（不级联删）。
     无关联直接删（连同该点的学生统计/总结一起清）。"""
     with conn() as c:
         row = c.execute("SELECT * FROM knowledge_points WHERE id=?", (kp_id,)).fetchone()
         if not row:
             raise HTTPException(404, "标准库里没有这个知识点")
+        kids = c.execute("SELECT id, name FROM knowledge_points WHERE parent_id=?", (kp_id,)).fetchall()
+        if kids:
+            raise HTTPException(400, "这个知识点还有子知识点（{}），不能直接删：先改走或删除子知识点".format(
+                "、".join(k["name"] for k in kids)))
         linked = c.execute("""SELECT q.id, q.profile_id, q.knowledge_points, l.is_primary
                               FROM question_knowledge_points l
                               JOIN questions q ON q.id=l.question_id
@@ -6415,14 +6665,20 @@ def manage_stats(profile: int = Query(...), _user=Depends(current_user)):
 
 
 @app.get("/api/admin/manage/knowledge-points")
-def manage_kp_tree(profile: int = Query(...), _user=Depends(current_user)):
-    """知识点管理树（学科→模块 domain→知识点）：每点带该孩子的错题数/
-    已掌握/待复习/最近出错时间；另附未归类题数（已确认但无标准库关联）。"""
+def manage_kp_tree(profile: int | None = Query(None), _user=Depends(current_user)):
+    """知识点管理树（学科→模块 domain→知识点）：知识点库是全局库，不按孩子分
+    （2026-12-04 Tristan 定：设置页本身不按孩子切分，库按年级+学科分，
+    家长在里面按年级筛选查看）。不传 profile 时每点带全部孩子的错题数/
+    已掌握/待复习/最近出错时间，未归类也是全部孩子；传 profile 时只算
+    该孩子的（兼容旧调用）。"""
     with conn() as c:
-        get_profile(c, profile)
+        if profile is not None:
+            get_profile(c, profile)
+        prof_where = "q.profile_id=? AND " if profile is not None else ""
+        prof_args = (profile,) if profile is not None else ()
         agg = {}
         for r in c.execute(
-                """SELECT l.knowledge_point_id kid, COUNT(*) n,
+                f"""SELECT l.knowledge_point_id kid, COUNT(*) n,
                           COALESCE(SUM(CASE WHEN q.mastery_status='mastered'
                                             OR q.review_status='archived' THEN 1 ELSE 0 END),0) m,
                           COALESCE(SUM(CASE WHEN q.interval_stage=0
@@ -6430,28 +6686,26 @@ def manage_kp_tree(profile: int = Query(...), _user=Depends(current_user)):
                           MAX(substr(q.created_at,1,10)) last_at
                    FROM question_knowledge_points l
                    JOIN questions q ON q.id=l.question_id
-                   WHERE q.profile_id=? AND q.deleted_at IS NULL
+                   WHERE {prof_where}q.deleted_at IS NULL
                      AND q.recognition_status IN ('confirmed','mastered')
                      AND q.collection_status='collected'
-                   GROUP BY l.knowledge_point_id""", (profile,)).fetchall():
+                   GROUP BY l.knowledge_point_id""", prof_args).fetchall():
             agg[r["kid"]] = {"question_count": r["n"], "mastered": r["m"],
                              "pending_review": r["p"], "last_wrong_at": r["last_at"]}
         tree = {}
         for r in c.execute("SELECT * FROM knowledge_points ORDER BY subject, domain, name").fetchall():
-            d = dict(r)
-            for k in ("aliases", "grades"):
-                try:
-                    d[k] = json.loads(d.get(k) or "[]")
-                except json.JSONDecodeError:
-                    d[k] = []
+            d = _kp_row_out(r)
             d.update(agg.get(r["id"], {"question_count": 0, "mastered": 0,
                                        "pending_review": 0, "last_wrong_at": None}))
             tree.setdefault(r["subject"], {}).setdefault(r["domain"] or "未分组", []).append(d)
+        unclassified_where = _MANAGE_WHERE if profile is not None else \
+            ("deleted_at IS NULL AND recognition_status IN ('confirmed','mastered')"
+             " AND collection_status='collected'")
         unclassified = c.execute(
-            f"""SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE}
+            f"""SELECT COUNT(*) FROM questions WHERE {unclassified_where}
                  AND NOT EXISTS (SELECT 1 FROM question_knowledge_points l
                                  WHERE l.question_id=questions.id)""",
-            (profile,)).fetchone()[0]
+            prof_args).fetchone()[0]
         return {"profile": profile, "tree": tree, "unclassified": unclassified}
 
 

@@ -60,6 +60,52 @@ def _db_questions(profile):
     return n
 
 
+def test_grade_whitelist_twelve_values():
+    """年级按学段分 12 个值（2026-12-04 Tristan 定）：小学一年级～六年级、
+    初一～初三、高一～高三；新建/编辑都接受，其他值拒绝。现有两娃不动。"""
+    import app as _app
+    assert _app.GRADES == ["小学一年级", "小学二年级", "小学三年级", "小学四年级",
+                           "小学五年级", "小学六年级", "初一", "初二", "初三",
+                           "高一", "高二", "高三"]
+    for g in _app.GRADES:
+        kid = _mk_child(grade=g)
+        assert kid["grade"] == g and kid["subjects"] == FOUR
+        assert client.put(f"/api/profiles/{kid['id']}", json={"grade": g}).status_code == 200
+    for bad in ["四年级", "初四", "大学一年级", "幼儿园大班", "高四", "", "  ", "小学七年级"]:
+        r = client.post("/api/profiles", json={"name": "x", "grade": bad})
+        assert r.status_code == 400, (bad, r.text)
+    kid = _mk_child()
+    r = client.put(f"/api/profiles/{kid['id']}", json={"grade": "大学一年级"})
+    assert r.status_code == 400, r.text
+    # 种子两娃年级仍是初三/小学四年级
+    ps = client.get("/api/profiles?include_inactive=1").json()
+    assert {p["grade"] for p in ps if p["id"] in (1, 2)} == {"初三", "小学四年级"}
+
+
+def test_frontend_grade_select_grouped_by_stage():
+    """新建/编辑孩子年级下拉按学段分组（小学/初中/高中 optgroup），12 个选项；
+    新建时年级必填：默认是“请选择年级”占位（空值），不选就提交被 saveKid 拦住；
+    编辑共用同一个下拉（editKid 回填年级），取消编辑后回到占位。"""
+    import os as _os
+    import re as _re
+    html = open(_os.path.join(_os.path.dirname(_os.path.dirname(__file__)),
+                              "static", "index.html"), encoding="utf-8").read()
+    m = _re.search(r'<select id="k-grade"[^>]*>(.*?)</select>', html, _re.S)
+    assert m, "孩子管理表单里没有 #k-grade 下拉"
+    sel = m.group(0)
+    assert 'required' in sel
+    assert '<option value="" selected disabled>请选择年级</option>' in sel
+    for label in ("小学", "初中", "高中"):
+        assert f'<optgroup label="{label}">' in sel
+    for g in ["小学一年级", "小学六年级", "初一", "初三", "高一", "高三"]:
+        assert f"<option>{g}</option>" in sel
+    assert sel.count("<option>") == 12  # 只有 12 个年级选项，占位不计
+    # 新建/编辑共用同一表单：saveKid 先校验年级再提交，editKid 回填年级
+    assert "if(!b.grade){ alert('请选择年级'); return; }" in html
+    assert "$('k-grade').value=kid.grade" in html
+    assert "$('k-grade').value=''" in html  # 取消编辑后回到占位，下次新建仍须选
+
+
 def test_create_child_default_subjects_by_grade():
     kid = _mk_child()
     assert kid["subjects"] == FOUR

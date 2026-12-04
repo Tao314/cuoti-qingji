@@ -113,8 +113,6 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div class="sub">工具</div>
     <a data-page="review" onclick="show('review')">错题重练</a>
     <div class="sub">家长</div>
-    <a data-page="trash" id="nav-trash" style="display:none" onclick="show('trash')">回收站</a>
-    <a data-page="manage" onclick="show('manage')">错题管理</a>
     <a data-page="settings" onclick="show('settings')">系统设置</a>
   </nav>
   <div id="subject-nav" class="nav-drop-menu" style="display:none"></div>
@@ -211,9 +209,10 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div class="card"><h3>复习历史</h3><div id="review-history"><p class="muted">加载中…</p></div></div>
   </section>
 
-  <!-- 错题管理 P0：总览 + 搜/筛/排 + 批量改 + 知识点树 + 统计；只含已确认题，
+  <!-- 错题管理 P0：总览 + 搜/筛/排 + 批量改 + 统计；只含已确认题，
        草稿不在这里，待确认的题回学科页处理；详情里的复习记录与编辑留痕只读。 -->
   <section id="sec-manage" style="display:none">
+    <div style="margin-bottom:12px"><button class="ghost" onclick="show('settings')">← 返回设置菜单</button></div>
     <div class="grid4">
       <div class="card stat" style="cursor:pointer" title="点进查看全部错题" onclick="mgOpenCard('total')"><b id="mg-total">–</b><span>错题总量</span></div>
       <div class="card stat" style="cursor:pointer" title="点进查看待确认的题，可直接确认/删除" onclick="mgOpenCard('pending')"><b id="mg-pending-confirm">–</b><span>待确认</span></div>
@@ -247,25 +246,16 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div id="mg-list" style="margin-top:8px"><p class="muted">加载中…</p></div>
       <div id="mg-detail" style="margin-top:8px"></div>
     </div>
-    <div class="card"><h3>知识点管理</h3>
-      <p class="muted">学科 → 模块 → 知识点；每点显示该孩子的错题数 / 已掌握 / 待复习 / 最近出错。改名、调模块在行内改；删有关联题的点必须先选接收点重新归类，不直接丢关联；单题归类在详情/学科页编辑里做。</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
-        <select id="mg-kp-subj" style="width:auto"></select>
-        <input id="mg-kp-domain" placeholder="模块，如：代数" style="width:140px">
-        <input id="mg-kp-name" placeholder="新知识点名" style="flex:1;min-width:140px">
-        <button onclick="mgKpAdd(this)">新增知识点</button>
-        <span class="muted" id="mg-kp-unclassified"></span>
-      </div>
-      <div id="mg-kp-tree"><p class="muted">加载中…</p></div>
-    </div>
     <div class="card"><h3>基础统计</h3><div id="mg-stats"><p class="muted">加载中…</p></div></div>
   </section>
 
   <!-- 回收站（家长，仅管理员；只接现有后端接口，不改删除/恢复逻辑） -->
   <section id="sec-trash" style="display:none">
+    <div style="margin-bottom:12px"><button class="ghost" onclick="show('settings')">← 返回设置菜单</button></div>
     <div class="card"><h3>回收站</h3>
       <p class="muted">删除的错题先放这里，恢复后回到删除前的状态；彻底删除后无法恢复。</p>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span class="muted" id="trash-count"></span>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><label style="display:flex;align-items:center;gap:4px">孩子 <select id="trash-profile-filter" style="width:auto" onchange="setTrashProfileFilter(this.value)"><option value="all">全部</option></select></label>
+      <span class="muted" id="trash-count"></span>
       <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="trash-batch-all" style="width:auto" onchange="toggleTrashBatchAll(this)"> 全选</label>
       <span id="trash-batch-count" class="muted"></span>
       <button class="ghost danger" id="trash-batch-purge-btn" disabled onclick="batchPurgeTrash(this)">批量彻底删除</button>
@@ -280,6 +270,9 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div class="kv"><span>提示词设置</span><button class="ghost sm" onclick="showSettingsPage('prompts')">进入</button></div>
       <div class="kv"><span>孩子管理</span><button class="ghost sm" onclick="showSettingsPage('kids')">进入</button></div>
       <div class="kv"><span>错因分类</span><button class="ghost sm" onclick="showSettingsPage('error-types')">进入</button></div>
+      <div class="kv"><span>知识点库</span><button class="ghost sm" onclick="showSettingsPage('knowledge-points')">进入</button></div>
+      <div class="kv" id="settings-menu-trash" style="display:none"><span>回收站</span><button class="ghost sm" onclick="show('trash')">进入</button></div>
+      <div class="kv"><span>错题管理</span><button class="ghost sm" onclick="show('manage')">进入</button></div>
       <div class="kv" id="settings-menu-test" style="display:none"><span>测试端口</span><button class="ghost sm" onclick="showSettingsPage('test')">进入</button></div>
       <div class="kv"><span>版本</span><button class="ghost sm" onclick="showSettingsPage('version')">进入</button></div>
     </div>
@@ -339,7 +332,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <p class="muted">每个孩子单独设学科：从学科池里勾选，至少 1 科；名字、年级也可改。删除默认只停用档案，错题保留、可再启用；勾选“同时彻底删除错题”才会连题一起删。</p>
       <div id="kids-list"></div>
       <label>孩子名字</label><input id="k-name" placeholder="如：初三孩子">
-      <label>年级</label><select id="k-grade"><option>初三</option><option>小学四年级</option></select>
+      <label>年级</label><select id="k-grade" required><option value="" selected disabled>请选择年级</option><optgroup label="小学"><option>小学一年级</option><option>小学二年级</option><option>小学三年级</option><option>小学四年级</option><option>小学五年级</option><option>小学六年级</option></optgroup><optgroup label="初中"><option>初一</option><option>初二</option><option>初三</option></optgroup><optgroup label="高中"><option>高一</option><option>高二</option><option>高三</option></optgroup></select>
       <label>学科（至少选 1 科）</label><div id="k-subjects" style="display:flex;flex-wrap:wrap;gap:4px 12px;margin:4px 0 8px"></div>
       <input type="hidden" id="k-edit-id">
       <button id="btn-save-kid" onclick="saveKid()">新增孩子</button>
@@ -354,6 +347,20 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <label>典型案例（数学 / 语文 / 英语 / 科学各一个）</label><textarea id="et-new-ex" rows="3" placeholder="如：数学：把题目里的 12 抄成 21；语文：抄写课文漏了一行；英语：抄单词漏了一个字母；科学：实验数据抄错一位小数"></textarea>
       <button onclick="addErrorType()">新增分类</button>
       <p id="errortypes-status" class="muted"></p>
+    </div>
+    <div class="card" id="settings-card-kp" style="display:none"><h3>知识点库</h3>
+      <p class="muted">全局库，不按孩子分，按年级+学科筛选查看；学科 → 模块 → 知识点；每点显示全部孩子的错题数 / 已掌握 / 待复习 / 最近出错。改名、改年级、调模块在行内改；子知识点可挂上级（新增时选上级）；停用后不再进候选/匹配、关联题保留，可再启用；删有关联题的点必须先选接收点重新归类，不直接丢关联；单题归类在详情/学科页编辑里做。没标年级的点显示“未分年级”，录入/分析时对所有年级都适用。</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px">
+        <select id="mg-kp-grade-filter" style="width:auto" onchange="mgKpRenderTree()"></select>
+        <select id="mg-kp-subj" style="width:auto"></select>
+        <select id="mg-kp-parent" style="width:auto"><option value="">无上级知识点</option></select>
+        <input id="mg-kp-domain" placeholder="模块，如：代数" style="width:140px">
+        <input id="mg-kp-name" placeholder="新知识点名" style="flex:1;min-width:140px">
+        <button onclick="mgKpAdd(this)">新增知识点</button>
+        <span class="muted" id="mg-kp-unclassified"></span>
+      </div>
+      <div id="mg-kp-add-grades" style="display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span class="muted">适用年级（可多选，不选为未分年级）：</span></div>
+      <div id="mg-kp-tree"><p class="muted">加载中…</p></div>
     </div>
     <div class="card" id="settings-card-version" style="display:none"><h3>版本</h3>
       <p class="muted" id="version-line-settings">错题轻记 · 加载中…</p>
@@ -395,18 +402,23 @@ async function loadErrorTypesAdmin(){ const box=$('errortypes-list'); if(!box) r
   try{ const list=await api('/api/error-types');
     box.innerHTML=list.map(t=>{ const pend=!!t.is_pending;
       return `<div style="border-top:1px solid #EAECF0;padding:10px 0">
-      <div class="kv"><span><b>${esc(t.name)}</b>${pend?' · 待判断（兜底）':''}</span><span class="muted">${t.used_count||0} 道题在用</span></div>
+      <div class="kv"><span><b>${esc(t.name)}</b>${pend?' · 待判断（兜底）':''} ${pend?'':`<button class="ghost sm" id="et-edit-btn-${t.id}" onclick="toggleErrorTypeEdit(${t.id})">编辑</button> <button class="ghost danger sm" onclick="showErrorTypeDel(${t.id},${t.used_count||0},this)">删除…</button>`}</span><span class="muted">${t.used_count||0} 道题在用</span></div>
       <p class="muted">含义：${esc(t.description||'（未填）')}</p>
       <p class="muted">案例：${esc(t.example||'（未填）')}</p>
       ${pend?'<p class="muted">兜底分类，不可改名、不可删除。</p>':`
+      <div id="et-edit-${t.id}" style="display:none">
       <label>改名</label><input id="et-name-${t.id}" value="${esc(t.name)}" maxlength="20">
       <label>解释（含义）</label><input id="et-desc-${t.id}" value="${esc(t.description||'')}">
       <label>典型案例（数学 / 语文 / 英语 / 科学各一个）</label><textarea id="et-ex-${t.id}" rows="3">${esc(t.example||'')}</textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="ghost sm" onclick="saveErrorType(${t.id},this)">保存</button>
-      <button class="ghost danger sm" onclick="showErrorTypeDel(${t.id},${t.used_count||0},this)">删除…</button></div>
+      <button class="ghost sm" onclick="toggleErrorTypeEdit(${t.id})">取消</button></div></div>
       <div id="et-del-${t.id}"></div>`}</div>`; }).join('')||'<p class="muted">暂无分类。</p>';
   }catch(e){ box.innerHTML='<p class="muted">加载失败：'+esc(e.message||e)+'</p>'; } }
+function toggleErrorTypeEdit(id){ const f=$('et-edit-'+id); if(!f) return;
+  const open=(f?.style.display||'none')!=='none'; if(f) f.style.display=open?'none':'block';
+  const b=$('et-edit-btn-'+id); if(b) b.textContent=open?'编辑':'收起';
+  if(!open){ const d=$('et-del-'+id); if(d) d.innerHTML=''; } }
 async function addErrorType(){ const st=$('errortypes-status');
   const name=$('et-new-name').value.trim(); if(!name){ if(st) st.textContent='先填分类名。'; return; }
   try{ await api('/api/error-types',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,description:$('et-new-desc').value.trim(),example:$('et-new-ex').value.trim()})});
@@ -482,7 +494,7 @@ async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
   // 2026-12-03 Tristan 定：设置页只留 LLM 设置 + 提示词设置；孩子管理入口
   // 曾隐藏（卡片和 loadKids/saveKid 等函数都留着；2026-12-03 23:13 Tristan
   // 让找回来：卡片恢复显示，loadSettings 里调 loadKids；用户管理入口仍隐藏）。
-  if(me.role==='admin'){ const nt=$('nav-trash'); if(nt) nt.style.display=''; } }  // 回收站入口只给管理员看，后端接口同样只认管理员；用户管理入口已隐藏（只留收集+重练）
+  }  // 回收站入口在系统设置菜单里、只给管理员看（loadSettings 按角色放开），后端接口同样只认管理员；用户管理入口已隐藏（只留收集+重练）
 async function logout(){ await api('/api/auth/logout',{method:'POST'}); location.href='/login'; }
 async function loadUsers(){ const us=await api('/api/admin/users');
   $('users-list').innerHTML=us.map(u=>`<div class="kv"><span>${esc(u.username)} · ${u.role==='admin'?'管理员':'普通用户'} · ${u.active?'启用':'已停用'}</span>
@@ -522,7 +534,8 @@ async function reloadCurrentPage(){ const sec=visibleSection();
   else if(sec==='review'){ resetReviewState(); await loadReview(); }
   else if(sec==='trash') await loadTrash();
   else if(sec==='settings') await loadSettings(); }
-async function loadAll(){ pid=+$('profile').value; savePid(); const p=profiles.find(x=>x.id===pid); if(!p) return;
+async function loadAll(){ pid=+$('profile').value; savePid(); trashProfileFilter=pid; // 切档案后回收站筛选回到新当前孩子
+  const p=profiles.find(x=>x.id===pid); if(!p) return;
   const ec=$('edit-card'); if(ec) ec.style.display='none';  // 正在编辑的是上个孩子的题
   const fb=$('subject-feedback'); if(fb) fb.innerHTML='';  // 上个孩子的上传反馈/切题源图卡不带到新档案
   resetReviewState();  // 切档案清掉上个孩子的在练场次状态（场次本身按档案隔离，后端只认当天本孩子场次）
@@ -541,6 +554,7 @@ async function loadKids(){ const ks=await api('/api/profiles?include_inactive=1'
 function kidSubjects(){ return [...document.querySelectorAll('#k-subjects input:checked')].map(x=>x.value); }
 async function saveKid(){ const id=$('k-edit-id').value;
   const b={name:$('k-name').value.trim(),grade:$('k-grade').value,subjects:kidSubjects()};
+  if(!b.grade){ alert('请选择年级'); return; }
   await withBtn($('btn-save-kid'),async()=>{ if(id){ await api(`/api/profiles/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); }
     else { await api('/api/profiles',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); }
     cancelKidEdit(); loadKids(); loadProfiles().then(loadAll); }); }
@@ -548,7 +562,7 @@ function editKid(id,btn){ const k=profiles.find(x=>x.id===id); api('/api/profile
   $('k-edit-id').value=kid.id; $('k-name').value=kid.name; $('k-grade').value=kid.grade;
   document.querySelectorAll('#k-subjects input').forEach(x=>{ x.checked=(kid.subjects||[]).includes(x.value); });
   $('btn-save-kid').textContent='保存修改'; const cb=$('btn-cancel-kid'); if(cb) cb.style.display=''; }); }
-function cancelKidEdit(){ $('k-edit-id').value=''; $('k-name').value='';
+function cancelKidEdit(){ $('k-edit-id').value=''; $('k-name').value=''; $('k-grade').value='';
   $('btn-save-kid').textContent='新增孩子'; const cb=$('btn-cancel-kid'); if(cb) cb.style.display='none'; loadKids(); }
 async function toggleKid(id,active,btn){ await withBtn(btn,async()=>{ await api(`/api/profiles/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!!active})}); loadKids(); loadProfiles().then(loadAll); }); }
 async function delKid(id,btn){ const withQ=$('k-del-questions').checked;
@@ -780,19 +794,40 @@ async function saveEdit(){ const b={question_text:$('e-q').value,student_answer:
   next_review_date:$('e-next').value||undefined};
   await withBtn($('btn-save-edit'),async()=>{ await api(`/api/questions/${editId}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   const ec=$('edit-card'); if(ec) ec.style.display='none'; loadSubject(curSubject); }); }
-// ---------- P0 错题管理：总览 + 搜/筛/排 + 批量改 + 知识点树 + 统计 ----------
+// ---------- P0 错题管理：总览 + 搜/筛/排 + 批量改 + 统计 ----------
 // 管理库：列表走 /api/admin/manage/questions，详情走同前缀单题接口；单题全文
 // 编辑仍在学科页 edit-card（openEdit），删除走现有软删接口进回收站；复习记录
 // 与编辑留痕只读展示，不提供改口。顶部四个数字卡片点得进去（mgOpenCard）：
 // 总量=全部未删除的题，待确认=还没正式收录的题（含学科已移除的孤儿题），
 // 待复习=到期的已确认题，已掌握=已掌握的题；点卡片即按该范围筛列表。
-let mgQs=[], mgSel=new Set(), mgKpLib=[];
+let mgQs=[], mgSel=new Set(), mgKpLib=[], mgKpTree=null;
+// 知识点库年级：12 个值，与后端 GRADES 一致（小学一年级～六年级、初一～初三、高一～高三）
+const KP_GRADE_GROUPS={"小学":["小学一年级","小学二年级","小学三年级","小学四年级","小学五年级","小学六年级"],"初中":["初一","初二","初三"],"高中":["高一","高二","高三"]};
+const KP_PRIORITY_GRADES=["小学四年级","初三"]; // 常用年级排前面（与后端 PRIORITY_GRADES 同值）
+function kpGradeGroupsOrdered(){ return [["常用年级",KP_PRIORITY_GRADES]].concat(Object.entries(KP_GRADE_GROUPS).map(([grp,gs])=>[grp,gs.filter(g=>!KP_PRIORITY_GRADES.includes(g))])); }
+function mgKpGradeLabel(grades){ const g=grades||[]; return g.length?g.join('、'):'未分年级'; }
+function mgKpGradeMatch(grades,filter){
+  if(!filter) return true;
+  const g=grades||[];
+  return filter==='未分年级'?!g.length:(!g.length||g.includes(filter));
+}
 const MG_STATUS_LABEL={pending:'待复习',reviewing:'复习中',consolidating:'待巩固',mastered:'已掌握'};
 const MG_DIFF_LABEL={simple:'简单',normal:'中等',hard:'困难'};
 function mgFillSelects(){
   $('mg-subj').innerHTML='<option value="">全部学科</option>'+(curSubjects||[]).map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('');
   $('mg-error').innerHTML='<option value="">全部错因</option>'+ERR_TYPES.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join('');
-  $('mg-kp-subj').innerHTML=(curSubjects||[]).map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('');
+  // 知识点库是全局库：新增学科下拉给全量 9 科，不按当前孩子的学科切
+  $('mg-kp-subj').innerHTML=SUBJECT_POOL.map(s=>`<option value="${esc(s)}">${esc(s)}</option>`).join('');
+  $('mg-kp-subj').onchange=mgKpFillParents;
+  // 知识点库年级筛选（12 个年级 + 未分年级，与后端 GRADES 同值；常用年级排前面）
+  const gf=$('mg-kp-grade-filter');
+  if(gf&&!gf.options.length){
+    gf.innerHTML='<option value="">全部年级</option><option value="未分年级">未分年级</option>'+kpGradeGroupsOrdered().map(([grp,gs])=>`<optgroup label="${esc(grp)}">`+gs.map(g=>`<option value="${esc(g)}">${esc(g)}</option>`).join('')+'</optgroup>').join('');
+  }
+  const ag=$('mg-kp-add-grades');
+  if(ag&&!ag.querySelector('input')){
+    ag.insertAdjacentHTML('beforeend',kpGradeGroupsOrdered().map(([grp,gs])=>`<span class="muted">${esc(grp)}</span>`+gs.map(g=>`<label style="width:auto;display:inline-flex;align-items:center;gap:2px"><input type="checkbox" style="width:auto" value="${esc(g)}">${esc(g)}</label>`).join('')).join(''));
+  }
 }
 async function loadManage(){
   mgFillSelects();
@@ -808,7 +843,7 @@ async function loadManage(){
     $('mg-status-line').innerHTML=['pending','reviewing','consolidating','mastered'].map(k=>`<div class="kv"><span>${MG_STATUS_LABEL[k]}</span><b>${bs[k]||0} 道</b></div>`).join('');
     $('mg-weakest').textContent=ov.weakest_knowledge_point?`最薄弱知识点：${ov.weakest_knowledge_point.knowledge_point}（${ov.weakest_knowledge_point.score} 分）`:'暂无薄弱知识点。';
   }catch(e){ $('mg-status-line').innerHTML='<p class="muted">总览加载失败：'+esc(e.message||e)+'</p>'; }
-  await Promise.all([loadManageList(), loadManageKp(), loadManageStats()]);
+  await Promise.all([loadManageList(), loadManageStats()]);
 }
 // 管理页数字卡片点进筛选（2026-12-04 Tristan 定：卡片不再只是数字展示）。
 let mgCardFilter=null;
@@ -889,17 +924,70 @@ async function mgSaveQuick(id,btn){
   const b={profile:pid,ids:[id],difficulty:$('mg-d-diff').value,review_status:$('mg-d-status').value};
   await withBtn(btn,async()=>{ await api('/api/admin/manage/questions/batch-update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); alert('已保存'); loadManage(); mgShowDetail(id); });
 }
+// 知识点库（设置页子页，2026-12-04 从错题管理页搬出）：树/增删改逻辑原样，
+// 只改入口位置；改名同步、删点须指定接收点等行为不变，后端接口不动。
+// 2026-12-04 知识点库独立建库+关联年级：树按年级筛选（未分年级的点对所有年级
+// 都适用）、新增时年级可多选、行内改关联年级；缺年级的点标“未分年级”。
 async function loadManageKp(){
+  // 知识点库是全局库，不按孩子分（2026-12-04 Tristan 定）：树不传 profile，
+  // 每点显示全部孩子的题数；切孩子不重拉，家长按年级筛选查看。
   try{
-    const r=await api(`/api/admin/manage/knowledge-points?profile=${pid}`);
+    const r=await api('/api/admin/manage/knowledge-points');
     $('mg-kp-unclassified').textContent=r.unclassified?`未归类 ${r.unclassified} 道`:'';
-    $('mg-kp-tree').innerHTML=Object.entries(r.tree||{}).map(([sub,doms])=>`<h3>${esc(sub)}</h3>`+Object.entries(doms).map(([dom,kps])=>`<p><b>${esc(dom)}</b></p>`+kps.map(k=>`<div class="kv"><span>${esc(k.name)} · ${k.question_count} 道 · ${k.mastered} 已掌握 · ${k.pending_review} 待复习${k.last_wrong_at?` · 最近 ${esc(k.last_wrong_at)}`:''}</span><span><button class="ghost sm" onclick="mgKpRename('${esc(k.id)}','${esc(k.name)}',this)">改名</button> <button class="ghost danger sm" onclick="mgKpDelete('${esc(k.id)}','${esc(k.name)}',${k.question_count},'${esc(k.subject)}',this)">删除</button></span></div><div id="mg-kp-del-${esc(k.id)}"></div>`).join('')).join('')).join('')||'<p class="muted">暂无知识点。</p>';
+    mgKpTree=r.tree||{};
+    mgKpRenderTree();
+    mgKpFillParents();
   }catch(e){ $('mg-kp-tree').innerHTML='<p class="muted">知识点树加载失败：'+esc(e.message||e)+'</p>'; }
 }
+function mgKpRenderTree(){
+  const filter=$('mg-kp-grade-filter')?$('mg-kp-grade-filter').value:'';
+  $('mg-kp-tree').innerHTML=Object.entries(mgKpTree||{}).map(([sub,doms])=>{
+    const domHtml=Object.entries(doms).map(([dom,kps])=>{
+      const shown=kps.filter(k=>mgKpGradeMatch(k.grades,filter));
+      if(!shown.length) return '';
+      return `<p><b>${esc(dom)}</b></p>`+shown.map(k=>{ const pn=k.parent_id?((mgKpFindInTree(k.parent_id)||{}).name||k.parent_id):''; return `<div class="kv"><span>${esc(k.name)}${k.is_active===0?' <b>（已停用）</b>':''} · ${k.question_count} 道 · ${k.mastered} 已掌握 · ${k.pending_review} 待复习${k.last_wrong_at?` · 最近 ${esc(k.last_wrong_at)}`:''} · <span class="muted">${esc(mgKpGradeLabel(k.grades))}${pn?` · 上级：${esc(pn)}`:''}</span></span><span><button class="ghost sm" onclick="mgKpRename('${esc(k.id)}','${esc(k.name)}',this)">改名</button> <button class="ghost sm" onclick="mgKpEditGrades('${esc(k.id)}',this)">改年级</button> <button class="ghost sm" onclick="mgKpToggleActive('${esc(k.id)}',${k.is_active?1:0},this)">${k.is_active?'停用':'启用'}</button> <button class="ghost danger sm" onclick="mgKpDelete('${esc(k.id)}','${esc(k.name)}',${k.question_count},'${esc(k.subject)}',this)">删除</button></span></div><div id="mg-kp-grade-${esc(k.id)}"></div><div id="mg-kp-del-${esc(k.id)}"></div>`; }).join('');
+    }).join('');
+    return domHtml?`<h3>${esc(sub)}</h3>`+domHtml:'';
+  }).join('')||'<p class="muted">暂无符合条件的知识点。</p>';
+}
+function mgKpFindInTree(kid){
+  for(const doms of Object.values(mgKpTree||{})) for(const kps of Object.values(doms)){
+    const k=kps.find(x=>x.id===kid); if(k) return k;
+  }
+  return null;
+}
+function mgKpGradeBoxesHTML(checked){
+  const sel=new Set(checked||[]);
+  return kpGradeGroupsOrdered().map(([grp,gs])=>`<span class="muted">${esc(grp)}</span>`+gs.map(g=>`<label style="width:auto;display:inline-flex;align-items:center;gap:2px"><input type="checkbox" style="width:auto" value="${esc(g)}" ${sel.has(g)?'checked':''}>${esc(g)}</label>`).join('')).join('');
+}
+// 新增知识点时的上级下拉：只列本科启用中的点；切学科时重填
+async function mgKpFillParents(){
+  const sel=$('mg-kp-parent'); if(!sel) return;
+  if(!mgKpLib.length){ try{ mgKpLib=await api('/api/knowledge-points/library'); }catch(e){ mgKpLib=[]; } }
+  const sub=$('mg-kp-subj').value, cur=sel.value;
+  sel.innerHTML='<option value="">无上级知识点</option>'+(mgKpLib||[]).filter(k=>k.subject===sub&&k.is_active!==0).map(k=>`<option value="${esc(k.id)}">${esc(k.name)}</option>`).join('');
+  if(cur) sel.value=cur;
+}
+async function mgKpToggleActive(kid,active,btn){
+  await withBtn(btn,async()=>{ await api(`/api/knowledge-points/library/${encodeURIComponent(kid)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({is_active:active?0:1})}); loadManageKp(); });
+}
+function mgKpCheckedGrades(container){
+  return [...(container.querySelectorAll('input[type=checkbox]:checked')||[])].map(el=>el.value);
+}
 async function mgKpAdd(btn){
-  const b={subject:$('mg-kp-subj').value,domain:$('mg-kp-domain').value.trim(),name:$('mg-kp-name').value.trim()};
+  const b={subject:$('mg-kp-subj').value,domain:$('mg-kp-domain').value.trim(),name:$('mg-kp-name').value.trim(),grades:mgKpCheckedGrades($('mg-kp-add-grades')),parent_id:$('mg-kp-parent').value||null};
   if(!b.name){ alert('请先填知识点名'); return; }
-  await withBtn(btn,async()=>{ await api('/api/knowledge-points/library',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); $('mg-kp-domain').value=''; $('mg-kp-name').value=''; loadManageKp(); });
+  await withBtn(btn,async()=>{ await api('/api/knowledge-points/library',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); $('mg-kp-domain').value=''; $('mg-kp-name').value=''; $('mg-kp-parent').value=''; $('mg-kp-add-grades').querySelectorAll('input[type=checkbox]').forEach(el=>{ el.checked=false; }); loadManageKp(); });
+}
+function mgKpEditGrades(kid,btn){
+  const box=$('mg-kp-grade-'+kid); if(!box) return;
+  const k=mgKpFindInTree(kid);
+  box.innerHTML=`<div style="display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center;margin:4px 0"><span class="muted">适用年级（可多选，全不选为未分年级）：</span>${mgKpGradeBoxesHTML(k?k.grades:[])}<button class="ghost sm" onclick="mgKpSaveGrades('${esc(kid)}',this)">保存年级</button><button class="ghost sm" onclick="this.closest('div').parentElement.innerHTML=''">取消</button></div>`;
+}
+async function mgKpSaveGrades(kid,btn){
+  const box=$('mg-kp-grade-'+kid); if(!box) return;
+  const grades=mgKpCheckedGrades(box);
+  await withBtn(btn,async()=>{ await api(`/api/knowledge-points/library/${encodeURIComponent(kid)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({grades})}); loadManageKp(); });
 }
 async function mgKpRename(kid,oldName,btn){
   const name=prompt('知识点改名（旧名自动进别名，已关联的题同步改名）：',oldName);
@@ -1025,11 +1113,30 @@ async function loadReviewHistory(){ const box=$('review-history'); if(!box) retu
 // 列表按当前孩子过滤（?profile=pid），每项显示题干、学科、删除时间、删除前状态。
 const PREV_STATUS={pending:'待确认',reviewing:'审校中',archived:'已归档'};
 let trashSel=new Set(); let trashQs=[];
+// 回收站按孩子筛选（2026-12-04）：只是内容筛选，不是设置分孩子——设置项
+// （错因分类/知识点库/LLM/提示词）本身全局、不按孩子切分。默认当前孩子，
+// 切顶栏档案后回到新当前孩子；选“全部”就列两个孩子的题。
+// 档案名是“初三孩子/四年级孩子”，筛选项显示孩子小名：初三=彤彤、四年级=灿灿。
+let trashProfileFilter=null; // null=未初始化，跟当前孩子；'all'=全部；数字=档案 id
+function trashProfileName(p){ if(!p) return ''; const g=p.grade||'';
+  if(g.includes('初三')) return '彤彤'; if(g.includes('四年级')) return '灿灿'; return p.name; }
+function trashScopeLabel(){ if(trashProfileFilter==='all') return '全部孩子';
+  const p=profiles.find(x=>x.id===trashProfileFilter); return p?trashProfileName(p):'当前孩子'; }
+function renderTrashFilter(){ const sel=$('trash-profile-filter'); if(!sel) return;
+  if(trashProfileFilter===null) trashProfileFilter=pid;
+  if(trashProfileFilter!=='all'&&!profiles.find(x=>x.id===trashProfileFilter)) trashProfileFilter=pid;
+  sel.innerHTML='<option value="all">全部</option>'+profiles.map(p=>`<option value="${p.id}">${esc(trashProfileName(p))}</option>`).join('');
+  sel.value=String(trashProfileFilter); }
+function setTrashProfileFilter(v){ trashProfileFilter=(v==='all')?'all':+v; loadTrash(); }
+// 批量彻底删除一次最多 200 道（后端上限）：超了分多次发，范围以后端筛选为准。
+async function purgeTrashIds(ids){ const profile=trashProfileFilter==='all'?null:trashProfileFilter;
+  for(let i=0;i<ids.length;i+=200){ await api('/api/admin/trash/purge-batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile,ids:ids.slice(i,i+200)})}); } }
 // 2026-12-03：两按钮一直显示、用 disabled 灰掉，不再 display:none 藏起来——
 // 回收站为空用户也看得到“清空回收站”这个功能；没选题时批量按钮点不了。
 function updateTrashBatchBar(){ const n=trashSel.size; const c=$('trash-batch-count'); if(c) c.textContent=n?`已选 ${n} 道`:'';
-  const b=$('trash-batch-purge-btn'); if(b){ b.disabled=n===0; b.textContent=n?`批量彻底删除（${n} 道）`:'批量彻底删除'; }
-  const cl=$('trash-clear-btn'); if(cl) cl.disabled=trashQs.length===0;
+  const scope=trashScopeLabel();
+  const b=$('trash-batch-purge-btn'); if(b){ b.disabled=n===0; b.textContent=n?`批量彻底删除（${n} 道 · ${scope}）`:`批量彻底删除（${scope}）`; }
+  const cl=$('trash-clear-btn'); if(cl){ cl.disabled=trashQs.length===0; cl.textContent=`清空回收站（${scope}）`; }
   const a=$('trash-batch-all'); if(a) a.checked=trashQs.length>0&&trashQs.every(q=>trashSel.has(q.id)); }
 function toggleTrashBatch(id,checked){ if(checked) trashSel.add(id); else trashSel.delete(id); updateTrashBatchBar(); }
 function toggleTrashBatchAll(cb){ if(cb.checked) trashQs.forEach(q=>trashSel.add(q.id)); else trashSel.clear();
@@ -1038,30 +1145,33 @@ function toggleTrashBatchAll(cb){ if(cb.checked) trashQs.forEach(q=>trashSel.add
 // 单删接口，117 道 = 117 次请求，页面卡约半分钟；现一次请求全部删完）。
 // 操作时两按钮都灰掉、显示进度，删完刷新列表。
 async function batchPurgeTrash(btn){ const ids=[...trashSel]; if(!ids.length) return;
-  if(!confirm(`确定彻底删除选中的 ${ids.length} 道题吗？删后无法恢复。`))return;
+  if(!confirm(`确定彻底删除选中的 ${ids.length} 道题吗？范围：${trashScopeLabel()}。删后无法恢复。`))return;
   await withBtn(btn,async()=>{ const cl=$('trash-clear-btn'); if(cl) cl.disabled=true;
     const old=btn.textContent; btn.textContent=`正在删除…（${ids.length} 道）`;
-    try{ await api('/api/admin/trash/purge-batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,ids})}); trashSel.clear(); }
+    try{ await purgeTrashIds(ids); trashSel.clear(); }
     catch(e){ alert(e.message); }
     finally{ btn.textContent=old; if(cl) cl.disabled=false; }
     await loadTrash(); });
   updateTrashBatchBar(); }  // withBtn finally 会把 disabled 改回 false，删完按最新状态重算一次
-// 清空回收站：确认一次（说清数量、不可恢复）后一次调批量接口删掉当前孩子回收站里的全部题。
+// 清空回收站：确认一次（说清范围与数量、不可恢复）后调批量接口删掉当前筛选
+// 范围内的全部题（选“全部”就删两个孩子的，选某孩子就只删该孩子的）。
 async function clearTrash(btn){ const n=trashQs.length; if(!n) return;
-  if(!confirm(`确定清空回收站吗？当前共 ${n} 道题，全部彻底删除，不可恢复。`))return;
+  if(!confirm(`确定清空回收站吗？范围：${trashScopeLabel()}，当前共 ${n} 道题，全部彻底删除，不可恢复。`))return;
   await withBtn(btn,async()=>{ const bp=$('trash-batch-purge-btn'); if(bp) bp.disabled=true;
     const old=btn.textContent; btn.textContent=`正在清空…（${n} 道）`;
-    try{ await api('/api/admin/trash/purge-batch',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,ids:trashQs.map(q=>q.id)})}); trashSel.clear(); }
+    try{ await purgeTrashIds(trashQs.map(q=>q.id)); trashSel.clear(); }
     catch(e){ alert(e.message); }
     finally{ btn.textContent=old; if(bp) bp.disabled=false; }
     await loadTrash(); });
   updateTrashBatchBar(); }  // 同上：withBtn finally 改回 disabled=false 后按空回收站重算灰掉
 async function loadTrash(){
   const list=$('trash-list'); const cnt=$('trash-count');
+  renderTrashFilter();
   try{
-    const qs=await api(`/api/admin/trash?profile=${pid}`);
+    const q=trashProfileFilter==='all'?'':`?profile=${trashProfileFilter}`;
+    const qs=await api(`/api/admin/trash${q}`);
     trashQs=qs; trashSel.clear(); updateTrashBatchBar();
-    if(cnt) cnt.textContent=`共 ${qs.length} 道已删除的题`;
+    if(cnt) cnt.textContent=`共 ${qs.length} 道已删除的题（${trashScopeLabel()}）`;
     list.innerHTML=qs.map(q=>`<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" class="trash-batch-cb" style="width:auto" ${trashSel.has(q.id)?'checked':''} onchange="toggleTrashBatch(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
     ${cleanHtml(q)}${sliceImgHtml(q)}${errLine(q)}${kpHtml(q)}
     ${metaLine(q,{stage:true,created:true,extra:[`删除于 ${esc(q.deleted_at||'')}`,`删除前：${esc(PREV_STATUS[q.prev_review_status]||q.prev_review_status||'待确认')}`]})}<br>
@@ -1076,20 +1186,22 @@ async function purgeTrash(id,btn){ if(!confirm('确定彻底删除这道题？�
   await withBtn(btn,async()=>{ await api(`/api/admin/trash/${id}/purge`,{method:'POST'}); loadTrash(); }); }
 // 设置二级菜单（2026-12-04：设置页先列菜单项，点一项再进该项的设置页，返回回菜单；
 // 后端 API 不动，只改前端组织方式；进设置页先回菜单，保存后留在当前子页）。
-let settingsPage=null, settingsTestVisible=false;
-const SETTINGS_PAGES={llm:'settings-card-llm',prompts:'settings-card-prompts',kids:'kids-card',test:'test-panel-card',version:'settings-card-version','error-types':'settings-card-errortypes'};
+let settingsPage=null, settingsTestVisible=false, settingsTrashVisible=false;
+const SETTINGS_PAGES={llm:'settings-card-llm',prompts:'settings-card-prompts',kids:'kids-card',test:'test-panel-card',version:'settings-card-version','error-types':'settings-card-errortypes','knowledge-points':'settings-card-kp'};
 function showSettingsMenu(){ settingsPage=null;
   const m=$('settings-menu'); if(m) m.style.display='';
   const b=$('settings-back'); if(b) b.style.display='none';
   for(const id of Object.values(SETTINGS_PAGES)){ const el=$(id); if(el) el.style.display='none'; }
-  const t=$('settings-menu-test'); if(t) t.style.display=settingsTestVisible?'':'none'; }
+  const t=$('settings-menu-test'); if(t) t.style.display=settingsTestVisible?'':'none';
+  const tr=$('settings-menu-trash'); if(tr) tr.style.display=settingsTrashVisible?'':'none'; }
 function showSettingsPage(key){ const id=SETTINGS_PAGES[key]; if(!id) return;
   if(key==='test'&&!settingsTestVisible) return;
   settingsPage=key;
   const m=$('settings-menu'); if(m) m.style.display='none';
   const b=$('settings-back'); if(b) b.style.display='';
   for(const [k,v] of Object.entries(SETTINGS_PAGES)){ const el=$(v); if(el) el.style.display=(k===key?'':'none'); }
-  if(key==='error-types') loadErrorTypesAdmin(); }
+  if(key==='error-types') loadErrorTypesAdmin();
+  if(key==='knowledge-points'){ mgFillSelects(); loadManageKp(); } }
 async function loadSettings(){ const s=await api('/api/settings');
   $('s-provider').value=s.llm_provider||'glm';
   $('s-glm-key').placeholder=s.glm_api_key||'未填；已填会显示掩码，留空=不改';
@@ -1107,7 +1219,13 @@ async function loadSettings(){ const s=await api('/api/settings');
   settingsTestVisible=!!(window.ME&&window.ME.role==='admin');
   const tm=$('settings-menu-test'); if(tm) tm.style.display=settingsTestVisible?'':'none';
   if(settingsPage==='test'&&!settingsTestVisible) showSettingsMenu();
+  // 回收站只给管理员看（后端接口同样只认管理员）：只决定菜单项显不显，
+  // 不直接改回收站页的显示（页显隐归 show 管）。
+  settingsTrashVisible=!!(window.ME&&window.ME.role==='admin');
+  const tr=$('settings-menu-trash'); if(tr) tr.style.display=settingsTrashVisible?'':'none';
   loadPrompts(); loadKids(); }  // 孩子管理在设置页恢复：进设置页即拉孩子列表（新增/改名/改学科/停用/删除）
+  // 设置页是全局的，不按孩子切分（2026-12-04 Tristan 定）：切孩子不重拉
+  // 知识点库树（树本身就是全部孩子的汇总）。
 async function loadPrompts(){ const box=$('prompts-list'); if(!box) return;
   try{ const d=await api('/api/prompts'); const stages=d.stages||[];
     if(!stages.length){ box.innerHTML='<p class="muted">暂无提示词环节。</p>'; return; }

@@ -82,15 +82,16 @@ def _mk(profile=1, text="2(x+3)=14，x=?", subject="数学", kps=None):
 
 
 def test_library_seed_and_subject_filter():
-    """标准库种子：35 条九个学科；按学科筛数学 9 条，每条有唯一 ID + 别名 + 年级。"""
+    """标准库种子：94 条九个学科（35 点基础 + 阶段二四年级/初三 59 点）；
+    按学科筛数学 23 条，每条有唯一 ID + 别名 + 年级。"""
     lib = client.get("/api/knowledge-points/library").json()
-    assert len(lib) == 35
+    assert len(lib) == 94
     by_id = {k["id"]: k for k in lib}
     assert by_id["math-alg-distributive"]["name"] == "去括号与分配律"
     assert "去括号" in by_id["math-alg-distributive"]["aliases"]
     assert "初三" in by_id["math-alg-distributive"]["grades"]
     math_lib = client.get("/api/knowledge-points/library", params={"subject": "数学"}).json()
-    assert len(math_lib) == 9
+    assert len(math_lib) == 23
     assert all(k["subject"] == "数学" for k in math_lib)
 
 
