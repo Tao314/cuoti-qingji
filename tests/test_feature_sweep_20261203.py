@@ -214,9 +214,11 @@ def test_direct_and_paper_entry_reject_subject_outside_child():
 
 # ---------- 前端：孩子管理恢复 / 档案保留 / 重练旧学科 / 分析任务传 profile ----------
 def test_frontend_kids_management_restored():
-    """设置页孩子管理入口找回来：卡片显示（不再 display:none），进设置页调
-    loadKids；新增/改名/改学科/停用/删除的入口和函数都在。"""
-    assert '<div class="card" id="kids-card">' in HTML
+    """设置页孩子管理入口找回来：进设置页调 loadKids；新增/改名/改学科/停用/删除
+    的入口和函数都在。2026-12-04 起设置页改二级菜单，卡片默认隐藏，点菜单
+    “孩子管理”才显示（showSettingsPage('kids')）。"""
+    assert 'id="kids-card"' in HTML
+    assert "showSettingsPage('kids')" in HTML
     assert "loadPrompts(); loadKids();" in HTML
     assert "loadKids()" in HTML and "saveKid()" in HTML
     assert "editKid(" in HTML and "toggleKid(" in HTML and "delKid(" in HTML
@@ -226,12 +228,14 @@ def test_frontend_kids_management_restored():
 
 def test_frontend_load_profiles_keeps_current_profile():
     """档案切换走查修掉的：loadProfiles 重拉后当前档案还在就保留，
-    不在了才回落第一个；下拉框的值跟着 pid 走。"""
+    不在了才回落第一个；按钮文案/菜单当前项跟着 pid 走（自定义下拉，
+    不再是原生 select 的 value）。"""
     body = _fn("loadProfiles")
     assert "if(!profiles.find(x=>x.id===pid)) pid=profiles[0].id;" in body
-    assert "$('profile').value=pid;" in body
+    assert "renderProfileNav();" in body
     assert "pid=profiles[0].id;" not in body.replace(
         "if(!profiles.find(x=>x.id===pid)) pid=profiles[0].id;", "")
+    assert "$('profile').value" not in HTML  # 原生 select 已去掉
 
 
 def test_frontend_review_subject_guard_and_analysis_profile():

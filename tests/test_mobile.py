@@ -55,13 +55,19 @@ def test_topbar_first_row_user_right_aligned():
     # 用户名+登出在 .aside-head 内（标题同一排、右端），不在导航/页面主体里
     head = html.split('class="aside-head"')[1].split("</nav>")[0]
     assert 'id="me-name"' in head and "logout()" in head
-    # 孩子选择器在 nav 内、科目▾之前
+    # 孩子选择器在 nav 内、科目▾之前：和科目▾同一套自定义下拉（a 按钮 +
+    # fixed 菜单），不再是原生 select 输入框样式
     nav = html.split("<nav>")[1].split("</nav>")[0]
-    assert 'id="profile"' in nav
-    assert nav.index('id="profile"') < nav.index('id="subject-drop-btn"')
+    assert 'id="profile-btn"' in nav
+    assert nav.index('id="profile-btn"') < nav.index('id="subject-drop-btn"')
     assert 'id="subject-drop-btn"' in nav
+    assert '<select id="profile"' not in html
+    assert 'select#profile' not in css
     block = _mobile_block(css)
-    assert "aside nav select#profile" in block
+    assert "aside nav a#profile-btn" in block
+    # 孩子菜单和科目菜单同一套 .nav-drop-menu
+    assert 'id="profile-nav" class="nav-drop-menu"' in html
+    assert "toggleProfileDrop" in html and "selectProfile" in html
 
 
 def test_mobile_grids_and_no_horizontal_overflow():

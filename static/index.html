@@ -16,8 +16,9 @@ aside h1{font-size:17px;margin:2px 0;color:#f0fdf4;white-space:nowrap}
 .aside-head h1{margin:0}
 .aside-user{display:flex;align-items:center;gap:6px;min-width:0;flex-shrink:0}
 .aside-user #me-name{font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px}
-/* 导航行里的孩子档案选择器（2026-12-04：放在科目▾左侧） */
-aside nav select#profile{width:auto;max-width:150px;margin:0;padding:8px 10px;border:1px solid #166534;border-radius:8px;background:#052e16;color:#dcfce7;flex:0 0 auto;font-size:14px}
+/* 导航行里的孩子档案选择器（2026-12-04：和科目▾同一套自定义下拉，
+   不再是原生 select 输入框样式；按钮走 aside a 的导航链接样式） */
+aside nav a#profile-btn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px;flex:0 0 auto}
 aside .sub{font-size:12px;color:#86efac;margin:14px 6px 6px}
 aside a{display:block;color:#dcfce7;text-decoration:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
 aside a:hover{background:#166534}
@@ -92,7 +93,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   aside nav{display:flex;flex-wrap:nowrap;overflow-x:auto;gap:4px;align-items:center;-webkit-overflow-scrolling:touch;scrollbar-width:none}
   aside nav::-webkit-scrollbar{display:none}
   aside nav a{white-space:nowrap;flex:0 0 auto;padding:8px 10px}
-  aside nav select#profile{max-width:120px;padding:8px}
+  aside nav a#profile-btn{max-width:120px}
   aside .sub{display:none}
   main{padding:12px;width:100%;max-width:none}
   .topbar{gap:8px;margin-bottom:12px}
@@ -116,13 +117,14 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   </div>
   <nav>
     <a class="on" data-page="home" onclick="show('home')">首页</a>
-    <select id="profile" aria-label="孩子档案" title="孩子档案" onchange="loadAll()"></select>
+    <div class="nav-drop" id="profile-drop"><a id="profile-btn" onclick="toggleProfileDrop(event)">孩子 ▾</a></div>
     <div class="nav-drop" id="subject-drop"><a id="subject-drop-btn" onclick="toggleSubjectDrop(event)">科目 ▾</a></div>
     <div class="sub">工具</div>
     <a data-page="review" onclick="show('review')">错题重练</a>
     <div class="sub">家长</div>
     <a data-page="settings" onclick="show('settings')">系统设置</a>
   </nav>
+  <div id="profile-nav" class="nav-drop-menu" style="display:none"></div>
   <div id="subject-nav" class="nav-drop-menu" style="display:none"></div>
 </aside>
 <main>
@@ -457,20 +459,43 @@ function _bindSubjectDropOutside(){ if(_subjDropBound) return; _subjDropBound=tr
 function toggleSubjectDrop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation();
   const m=$('subject-nav'); if(!m) return;
   if(m.style.display!=='none'){ m.style.display='none'; return; }
-  _bindSubjectDropOutside();
+  closeProfileDrop(); _bindSubjectDropOutside();
   const b=$('subject-drop-btn');
   try{ const r=b.getBoundingClientRect(); const vw=(typeof window!=='undefined'&&window.innerWidth)||1024;
     if(r){ m.style.left=Math.max(8,Math.min(r.left,vw-170))+'px'; m.style.top=(r.bottom+4)+'px'; } }catch(err){}
   if(m) m.style.display='block'; }
 function renderSubjectNav(){ $('subject-nav').innerHTML=curSubjects.map(s=>`<a data-subject="${esc(s)}" onclick="showSubject('${esc(s)}')">${esc(s)}</a>`).join('');
   document.querySelectorAll('#subject-nav a').forEach(a=>a.classList.toggle('on',a.dataset.subject===curSubject)); }
+// 孩子档案下拉（2026-12-04：和科目▾同一套自定义下拉——按钮走 aside a 的
+// 导航链接样式，点开是 fixed 菜单；原生 select 输入框样式已去掉）。
+let _profDropBound=false;
+function closeProfileDrop(){ const m=$('profile-nav'); if(m) m.style.display='none'; }
+function _bindProfileDropOutside(){ if(_profDropBound) return; _profDropBound=true;
+  try{ document.addEventListener('click',e=>{ const m=$('profile-nav');
+    if(m&&m.style.display!=='none'&&!m.contains(e.target)){ const b=$('profile-btn');
+      if(e.target!==b&&!(b&&b.contains(e.target))) closeProfileDrop(); } });
+    window.addEventListener('resize',closeProfileDrop); }catch(err){} }
+function toggleProfileDrop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation();
+  const m=$('profile-nav'); if(!m) return;
+  if(m.style.display!=='none'){ m.style.display='none'; return; }
+  closeSubjectDrop(); _bindProfileDropOutside();
+  const b=$('profile-btn');
+  try{ const r=b.getBoundingClientRect(); const vw=(typeof window!=='undefined'&&window.innerWidth)||1024;
+    if(r){ m.style.left=Math.max(8,Math.min(r.left,vw-170))+'px'; m.style.top=(r.bottom+4)+'px'; } }catch(err){}
+  if(m) m.style.display='block'; }
+function renderProfileNav(){ $('profile-nav').innerHTML=profiles.map(p=>`<a data-pid="${p.id}" onclick="selectProfile(${p.id})">${esc(p.name)}（${esc(p.grade)}）</a>`).join('');
+  updateProfileBtn(); }
+function updateProfileBtn(){ const _cur=profiles.find(x=>x.id===pid);
+  const _pb=$('profile-btn'); if(_pb) _pb.textContent=_cur?(_cur.name+'（'+_cur.grade+'） ▾'):'孩子 ▾';
+  document.querySelectorAll('#profile-nav a').forEach(a=>a.classList.toggle('on',+a.dataset.pid===pid)); }
+function selectProfile(id){ pid=+id; savePid(); closeProfileDrop(); updateProfileBtn(); loadAll(); }
 function setAddBtn(v){ const d=$('btn-direct-entry'); if(d) d.style.display=v?'':'none'; const p=$('btn-paper-entry'); if(p) p.style.display=v?'':'none'; const t=$('btn-text-entry'); if(t) t.style.display=v?'':'none'; const cm=$('btn-camera'); if(cm) cm.style.display=(v&&isMobile())?'':'none'; }
 // 拍照录入只在移动端出现：粗指针（触屏手机/平板）才显示，桌面端没有这个按钮，上传入口不变。
 function isMobile(){ return !!(window.matchMedia&&window.matchMedia('(pointer: coarse)').matches); }
 // 录入入口只在学科页出现：首页、工具区（重练/分析/变式/计划）、
 // 家长区（设置）一律不留，学科页是唯一入口。
 function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'数学'; curSubject=sub;
-  closeSubjectDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent=sub+' ▾'; _sb.classList.add('on'); }
+  closeSubjectDrop(); closeProfileDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent=sub+' ▾'; _sb.classList.add('on'); }
   setAddBtn(true);
   for(const x of Object.keys(TITLES)) setSec('sec-'+x,'none');
   setSec('sec-manage','none');
@@ -478,7 +503,7 @@ function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'�
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
   loadSubject(sub); window.scrollTo(0,0); }
 function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
-  closeSubjectDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent='科目 ▾'; _sb.classList.remove('on'); }
+  closeSubjectDrop(); closeProfileDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent='科目 ▾'; _sb.classList.remove('on'); }
   setAddBtn(false);
   // 2026-12-03：未确认草稿只在学科页错题列表里出现（loadSubject 按当前学科渲染）；
   // 首页/重练/回收站/设置不显示草稿，各页只显示自己该显示的题。
@@ -509,7 +534,6 @@ async function setUserPass(id,btn){ const v=$('pw-'+id).value; if(!v) return;
   await withBtn(btn,async()=>{ await api(`/api/admin/users/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:v})}); alert('密码已改'); }); }
 async function toggleUser(id,active,btn){ await withBtn(btn,async()=>{ await api(`/api/admin/users/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({active:!!active})}); loadUsers(); }); }
 async function loadProfiles(){ profiles=await api('/api/profiles');
-  $('profile').innerHTML=profiles.map(p=>`<option value="${p.id}">${esc(p.name)}（${esc(p.grade)}）</option>`).join('');
   // 档案切换/孩子管理后重拉档案列表：当前档案还在就留在当前档案，不被弹回第一个
   // （以前无条件 pid=profiles[0].id，设置页停用/删除一个孩子会把正在看的孩子换掉）；
   // 当前档案不在了（停用/删除）才回落到第一个；下拉框的值跟着 pid 走。
@@ -517,7 +541,7 @@ async function loadProfiles(){ profiles=await api('/api/profiles');
   if(_saved&&profiles.find(x=>x.id===_saved)) pid=_saved;
   else if(!profiles.find(x=>x.id===pid)) pid=profiles[0].id;
   savePid();
-  $('profile').value=pid;
+  renderProfileNav(); // 按钮文案 + 菜单当前项跟着 pid 走（自定义下拉，无原生 select）
   await refreshSubjects(); }
 async function refreshSubjects(){ const subs=await api(`/api/subjects?profile=${pid}`);
   curSubjects=subs.subjects||['数学'];
@@ -535,7 +559,8 @@ async function reloadCurrentPage(){ const sec=visibleSection();
   else if(sec==='review'){ resetReviewState(); await loadReview(); }
   else if(sec==='trash') await loadTrash();
   else if(sec==='settings') await loadSettings(); }
-async function loadAll(){ pid=+$('profile').value; savePid(); trashProfileFilter=pid; // 切档案后回收站筛选回到新当前孩子
+async function loadAll(){ savePid(); trashProfileFilter=pid; // 切档案后回收站筛选回到新当前孩子
+  // pid 由 selectProfile / loadProfiles 定好，loadAll 只负责按新档案重载各页。
   const p=profiles.find(x=>x.id===pid); if(!p) return;
   const ec=$('edit-card'); if(ec) ec.style.display='none';  // 正在编辑的是上个孩子的题
   const fb=$('subject-feedback'); if(fb) fb.innerHTML='';  // 上个孩子的上传反馈/切题源图卡不带到新档案
@@ -1434,7 +1459,7 @@ async function submitTextEntry(btn){ const ta=$('te-text'); const text=ta?ta.val
     const items=normalizeDrafts(q); const inc=q.incomplete_count||0;
     const fbEl=$('subject-feedback');
     if(fbEl) fbEl.innerHTML=`<div class="card"><p>${esc(q.message||('已拆出 '+items.length+' 道题'))}</p>${inc?`<p class="warn">${inc} 道有字段待补充（题目内容 / 孩子答案 / 正确答案 / 知识点缺了），已标在卡上，补好再确认入库。</p>`:''}</div>`;
-    if(profile!==pid){ $('profile').value=profile; pid=profile; savePid(); await refreshSubjects(); }
+    if(profile!==pid){ pid=profile; savePid(); await refreshSubjects(); renderProfileNav(); }
     showSubject(subject); });
   updateConfirmBtn(); }
 // 拍照录入（只移动端）：点开直接调手机相机（capture="environment" 后置摄像头），
