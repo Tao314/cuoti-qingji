@@ -72,8 +72,9 @@ def test_batch_counts_follow_filter():
 
 
 def test_confirm_delete_logic_unchanged():
-    # 确认/删除仍走原接口，筛选只决定取哪几道题，不改单题逻辑
-    assert "api(`/api/questions/${q.id}/confirm?profile=${pid}`" in _fn("confirmAllUnconfirmed")
+    # 确认/删除仍走原接口，筛选只决定取哪几道题，不改单题逻辑；
+    # 2026-12-04 修串行卡顿：一键全部录入一次调批量确认接口
+    assert "api('/api/questions/batch-confirm'" in _fn("confirmAllUnconfirmed")
     assert "api('/api/questions/batch-delete'" in _fn("clearUnconfirmed")
     assert "onlyWrong" not in _fn("confirmFromCard")
     assert "onlyWrong" not in _fn("delQ")

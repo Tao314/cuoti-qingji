@@ -100,7 +100,7 @@ def test_vision_prompt_is_short_and_limits_output():
         "只输出合法 JSON，不输出其他内容：{\"questions\": [...]}。\n"
         "每道题字段：question_text、student_answer、correct_answer、is_wrong、answer_status、bbox、bbox_status。\n"
         "answer_status：confident / uncertain / not_applicable；bbox：[x1,y1,x2,y2]，0-1000 整数，failed 时 null；bbox_status：ok / uncertain / failed。\n"
-        "可选（原有干净文本字段，保留）：options（印刷选项，无就 []，手写不进）、figure_bbox（配图区域 [x,y,w,h]，无 null）。"
+        "可选（原有干净文本字段，保留）：options（印刷选项，每个元素必须带编号，如 \"A. xxx\"，无就 []，手写不进）、figure_bbox（配图区域 [x,y,w,h]，无 null）。"
     )
     assert p == expected, p
     assert "question_text" in p and "student_answer" in p and "is_wrong" in p

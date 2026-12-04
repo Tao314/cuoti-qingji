@@ -28,6 +28,7 @@ function makeEl(id) {
 }
 globalThis.__checked = [];
 globalThis.__confirmCalls = [];
+globalThis.__batchConfirmCalls = [];
 globalThis.document = {
   getElementById(id) { if (!els.has(id)) els.set(id, makeEl(id)); return els.get(id); },
   querySelectorAll(sel) {
@@ -53,10 +54,15 @@ const draftQ = { id: 101, subject: '数学', recognition_status: 'draft', collec
   observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
   created_at: '2026-12-03' };
 let uploadCalls = 0;
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, opts) => {
   const u = String(url);
   const ok = (data) => ({ status: 200, ok: true, json: async () => data });
   const err = (status, detail) => ({ status, ok: false, json: async () => ({ detail }) });
+  if (u.includes('/api/questions/batch-confirm')) {
+    let ids = []; try { ids = (JSON.parse((opts && opts.body) || '{}').items || []).map((x) => x.id); } catch (e) {}
+    globalThis.__batchConfirmCalls.push(ids);
+    return ok({ confirmed: ids, failed: [], confirm_hints: [], duplicate_warnings: [] });
+  }
   if (u.includes('/api/questions/upload')) {
     uploadCalls += 1;
     if (uploadCalls === 2) return err(500, '识别服务挂了');
@@ -111,10 +117,21 @@ const testCode = `
   globalThis.__checked=[];
   updateConfirmBtn();
   assert(document.getElementById('btn-confirm-selected').disabled===true, 'confirm btn should disable when 0 checked');
-  // 4. 只确认勾选的题
+  // 4. 只确认勾选的题：一次调批量确认接口（2026-12-04 修串行卡顿）
+  // 草稿 101 没有选项：选项框留空，空选项不拦确认（stub 元素默认值是 '数学'，
+  // 不清掉会被选项编号检查当成一行缺编号的选项拦住）。
+  document.getElementById('d-opt-101').value='';
   globalThis.__checked=[{dataset:{qid:101}}];
   await confirmSelected();
-  assert(JSON.stringify(globalThis.__confirmCalls)==='[101]', 'only checked question should be confirmed, got '+JSON.stringify(globalThis.__confirmCalls));
+  assert(JSON.stringify(globalThis.__batchConfirmCalls)==='[[101]]', 'confirmSelected should call batch-confirm once with [101], got '+JSON.stringify(globalThis.__batchConfirmCalls));
+  assert(JSON.stringify(globalThis.__confirmCalls)==='[]', 'confirmSelected must not call single confirm per question, got '+JSON.stringify(globalThis.__confirmCalls));
+  // 4b. 选项缺编号拦确认（2026-12-04 修选择题 ABCD 编号丢失）：选项框里有裸行
+  // 时不调批量确认，列出缺编号的行让家长补上，不静默猜编号。
+  document.getElementById('d-opt-101').value='吸气1次\\n呼气1次';
+  globalThis.__batchConfirmCalls=[];
+  await confirmSelected();
+  assert(JSON.stringify(globalThis.__batchConfirmCalls)==='[]', 'confirmSelected must not batch-confirm when options lack letters, got '+JSON.stringify(globalThis.__batchConfirmCalls));
+  document.getElementById('d-opt-101').value='';
   // 5. 提示词设置：任务说明可编辑、输出格式只读展示、每环节有保存/恢复默认
   await loadPrompts();
   const ph=document.getElementById('prompts-list').innerHTML;

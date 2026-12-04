@@ -59,20 +59,23 @@ def test_trash_batch_select_and_purge():
     assert 'class="trash-batch-cb"' in SRC
     assert "toggleTrashBatch(" in SRC and "toggleTrashBatchAll(" in SRC
     assert "batchPurgeTrash(" in SRC and ">批量彻底删除</button>" in SRC
-    # 批量彻底删除先确认一次，确认后逐个调现有 purge 接口（不新增批量接口）
+    # 批量彻底删除先确认一次，确认后一次调批量接口（2026-12-04 修卡死：以前逐个
+    # 串行调单删接口，117 道 = 117 次请求，页面卡约半分钟）
     assert "confirm(`确定彻底删除选中的 ${ids.length} 道题吗？删后无法恢复。`)" in SRC
-    assert "api(`/api/admin/trash/${id}/purge`,{method:'POST'})" in SRC
-    assert "/api/admin/trash/batch" not in SRC
+    assert "api('/api/admin/trash/purge-batch'" in SRC
+    assert "正在删除…" in SRC
+    assert SRC.count("api('/api/admin/trash/purge-batch'") >= 2  # 批量 + 清空各一次
     assert SRC.count("loadTrash();") >= 2
 
 
 def test_trash_clear_all():
-    # 清空回收站按钮 + 确认一次（说清数量、不可恢复），逐个调现有 purge 接口
+    # 清空回收站按钮 + 确认一次（说清数量、不可恢复），一次调批量接口删全部
     assert 'id="trash-clear-btn"' in SRC
     assert "clearTrash(" in SRC and ">清空回收站</button>" in SRC
     assert "confirm(`确定清空回收站吗？当前共 ${n} 道题，全部彻底删除，不可恢复。`)" in SRC
-    assert "api(`/api/admin/trash/${q.id}/purge`,{method:'POST'})" in SRC
-    assert "purge-all" not in SRC and "/api/admin/trash/clear" not in SRC
+    assert "api('/api/admin/trash/purge-batch'" in SRC
+    assert "正在清空…" in SRC
+    assert "for(const q of [...trashQs])" not in SRC  # 不再逐个串行调单删接口
 
 
 def test_trash_buttons_always_visible_disabled_when_empty():

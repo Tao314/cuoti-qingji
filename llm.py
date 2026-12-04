@@ -104,7 +104,7 @@ VISION_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上
 只输出合法 JSON，不输出其他内容：{"questions": [...]}。
 每道题字段：question_text、student_answer、correct_answer、is_wrong、answer_status、bbox、bbox_status。
 answer_status：confident / uncertain / not_applicable；bbox：[x1,y1,x2,y2]，0-1000 整数，failed 时 null；bbox_status：ok / uncertain / failed。
-可选（原有干净文本字段，保留）：options（印刷选项，无就 []，手写不进）、figure_bbox（配图区域 [x,y,w,h]，无 null）。"""
+可选（原有干净文本字段，保留）：options（印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []，手写不进）、figure_bbox（配图区域 [x,y,w,h]，无 null）。"""
 
 # 组合常量保留：task 在前、format 拼在后面，与拆分前同一组句子（只换了顺序）。
 VISION_SYSTEM_PROMPT = VISION_TASK_PROMPT + "\n" + VISION_FORMAT_PROMPT
@@ -138,7 +138,7 @@ RECOGNIZE_TASK_PROMPT = """识别这张单题切片图里的这一道题，只�
 
 RECOGNIZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
 只输出合法 JSON，不输出其他内容：{"question_text": "...", "student_answer": "...", "correct_answer": "...", "is_wrong": true/false, "options": [...], "error_type": "...", "error_type_secondary": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...], "answer_status": "confident / uncertain / not_applicable"}。
-error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计算错误/表达错误/粗心失误/待判断；error_type_secondary 只能是上面 7 类真错因之一、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，每步一句话，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，无就 []。"""
+error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计算错误/表达错误/粗心失误/待判断；error_type_secondary 只能是上面 7 类真错因之一、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，每步一句话，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []。"""
 
 RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 
@@ -159,7 +159,7 @@ PAPER_TASK_PROMPT = """识别这张整页试卷图里的所有题目，一道都
 PAPER_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
 只输出合法 JSON，不输出其他内容：{"questions": [...]}。
 每道题字段：question_text、student_answer、correct_answer、is_wrong、options、answer_status、figure_bbox。
-options 是印刷选项，无就 []；answer_status：confident / uncertain / not_applicable。
+options 是印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []；answer_status：confident / uncertain / not_applicable。
 figure_bbox：题目自己的配图区域 [x,y,w,h]，0-1000 整数（x、y 是配图左上角，w、h 是宽高）；没有配图写 null；只要题目自己的配图，不要整页图。
 不要输出 error_type、error_type_secondary、error_reason、knowledge_points、solution_steps（后台文本分析另补）。
 questions 最多 50 道。"""
@@ -533,6 +533,38 @@ def _parse_bbox_status(v, bbox):
     return "ok" if bbox is not None else "failed"
 
 
+def _normalize_options(opts):
+    """选项编号归一化（2026-12-04 修选择题 ABCD 编号丢失）：
+    已有编号的统一成 "A. xxx"（认 A. / A、 / A) / A． / A 空格 / A: 等写法，
+    大小写不敏感）；没编号的按顺序补 A. B. C. …；去空、去重、去首尾空格；
+    最多 8 个（A-H）。非列表/空返回 []。app.py 入库前复用本函数，
+    不要在两处各写一份会漂移的逻辑。"""
+    if not isinstance(opts, (list, tuple)):
+        return []
+    out, seen_text, next_idx = [], set(), 0
+    for raw in opts:
+        text = str(raw).strip() if raw is not None else ""
+        if not text:
+            continue
+        m = re.match(r"^([A-Ha-h])\s*[\.、\)）．。:：]\s*(.+)$", text) \
+            or re.match(r"^([A-Ha-h])\s+(.+)$", text)
+        if m:
+            letter, text = m.group(1).upper(), m.group(2).strip()
+            if not text or text in seen_text:
+                continue
+            next_idx = max(next_idx, ord(letter) - ord("A") + 1)
+        else:
+            if next_idx >= 8 or text in seen_text:
+                continue
+            letter = chr(ord("A") + next_idx)
+            next_idx += 1
+        seen_text.add(text)
+        out.append(f"{letter}. {text}")
+        if len(out) >= 8:
+            break
+    return out
+
+
 def _normalize_vision_item(item, subject_fallback=""):
     """把视觉返回的一道题规范化：题干和孩子答案都空的丢掉（调用方过滤），
     字段缺失给默认值。第一阶段一次调用做完识别题目 + 孩子答案 + 简洁
@@ -575,9 +607,7 @@ def _normalize_vision_item(item, subject_fallback=""):
     # 可选字段：印刷选项（只认印的，手写不进选项）、本题区域、配图区域。
     # 选项最多 8 个（A-H 足够）；坐标不合法直接丢掉，不拿坏坐标裁图。
     # 正确答案第一阶段就给（简洁答案，不写步骤）；答案/区域状态一并规范化。
-    opts = item.get("options")
-    options = [str(o).strip() for o in opts if str(o).strip()][:8] \
-        if isinstance(opts, list) else []
+    options = _normalize_options(item.get("options"))
     bbox = _parse_bbox_xyxy(item.get("bbox"))
     if item.get("bbox_status") == "failed":
         bbox = None
@@ -809,9 +839,7 @@ def _normalize_recognize_item(data):
         is_wrong = raw_wrong.strip().lower() in ("true", "1", "yes", "是", "对")
     else:
         is_wrong = True
-    opts = data.get("options")
-    options = [str(o).strip() for o in opts if str(o).strip()][:8] \
-        if isinstance(opts, list) else []
+    options = _normalize_options(data.get("options"))
     kps = data.get("knowledge_points")
     kps = [str(x).strip() for x in kps if str(x).strip()][:3] \
         if isinstance(kps, list) else []
@@ -1440,20 +1468,27 @@ async def summarize_knowledge_point(kp_name, subject="", grade="", evidence=None
         return empty
 
 
-async def test_ping(config):
-    """设置页“测试连接”：文本 + 视觉都测，各报各的结果。
-    视觉探针只发一张 64x64 纯色小图（约 200 字节 base64），只测模型接不接受图片，
-    不发大图、不花多少 token。返回 (ok, message, vision_ok, vision_message)；
-    ok 为两者都通。无 Key 时直接报未填，不发起网络调用。
-    整轮封顶 TEST_PING_TOTAL_TIMEOUT 秒：文本占一半预算（429 只重试 1 次，
-    超时不重试），视觉拿剩下的预算走兜底链；超预算直接报超时，不让用户干等。
-    文本 429 1305（GLM 高峰过载）不用改代码，等一等再试，报错文案已经对了。
-    """
+async def test_ping_detailed(config):
+    """设置页“测试连接”/测试端口 LLM 连通测试：文本 + 视觉都测，各报各的结果，
+    另带每段耗时（毫秒）和返回摘要。视觉探针只发一张 64x64 纯色小图
+    （约 200 字节 base64），只测模型接不接受图片，不发大图、不花多少 token。
+    无 Key 时直接报未填，不发起网络调用。整轮封顶 TEST_PING_TOTAL_TIMEOUT 秒：
+    文本占一半预算（429 只重试 1 次，超时不重试），视觉拿剩下的预算走兜底链；
+    超预算直接报超时，不让用户干等。文本 429 1305（GLM 高峰过载）不用改代码，
+    等一等再试，报错文案已经对了。
+    返回 {"ok", "provider", "text_model", "vision_model", "elapsed_ms",
+    "text": {"ok","elapsed_ms","reply","message"},
+    "vision": {"ok","elapsed_ms","reply","message","model_used"}}；
+    ok 为两者都通。"""
     if not config.get("api_key"):
-        return False, "未填 Key，请先在系统设置里填 Key 再测试", False, "未填 Key"
+        return {"ok": False, "provider": config.get("provider", ""), "text_model": config.get("text_model", ""),
+                "vision_model": config.get("vision_model", ""), "elapsed_ms": 0,
+                "text": {"ok": False, "elapsed_ms": 0, "reply": "", "message": "未填 Key，请先在系统设置里填 Key 再测试"},
+                "vision": {"ok": False, "elapsed_ms": 0, "reply": "", "message": "未填 Key", "model_used": config.get("vision_model", "")}}
     started = time.monotonic()
     total = TEST_PING_TOTAL_TIMEOUT
     text_budget = total / 2
+    t0 = time.monotonic()
     try:
         out = await asyncio.wait_for(
             _call(config["text_model"],
@@ -1463,11 +1498,14 @@ async def test_ping(config):
                   rate_limit_max_retries=1, other_max_retries=0),
             timeout=text_budget)
         text_ok, text_msg = True, f"连接正常（{config['provider']} / {config['text_model']}，返回：{out.strip()[:20]}）"
+        text_reply = out.strip()[:20]
     except (asyncio.TimeoutError, TimeoutError):
-        text_ok, text_msg = False, f"连接超时（{text_budget:g} 秒未返回），请稍后再试"
+        text_ok, text_msg, text_reply = False, f"连接超时（{text_budget:g} 秒未返回），请稍后再试", ""
     except Exception as e:
-        text_ok, text_msg = False, f"连接失败：{e}"
+        text_ok, text_msg, text_reply = False, f"连接失败：{e}", ""
+    text_ms = int((time.monotonic() - t0) * 1000)
     vision_budget = max(5.0, total - (time.monotonic() - started))
+    t0 = time.monotonic()
     try:
         out, model_used = await _vision_with_fallback(
             [{"role": "user", "content": [
@@ -1476,8 +1514,23 @@ async def test_ping(config):
             ]}], config, vision_budget)
         used_note = f"（用到的模型：{model_used}）" if model_used != config["vision_model"] else ""
         vision_ok, vision_msg = True, f"连接正常（{config['provider']} / {model_used}{used_note}，返回：{out.strip()[:20]}）"
+        vision_reply = out.strip()[:20]
     except Exception as e:
-        vision_ok, vision_msg = False, f"连接失败：{e}"
+        vision_ok, vision_msg, vision_reply = False, f"连接失败：{e}", ""
+        model_used = config["vision_model"]
+    vision_ms = int((time.monotonic() - t0) * 1000)
     ok = text_ok and vision_ok
-    msg = f"文本：{text_msg}；视觉：{vision_msg}"
-    return ok, msg, vision_ok, vision_msg
+    return {"ok": ok, "provider": config["provider"], "text_model": config["text_model"],
+            "vision_model": config["vision_model"], "elapsed_ms": int((time.monotonic() - started) * 1000),
+            "text": {"ok": text_ok, "elapsed_ms": text_ms, "reply": text_reply, "message": text_msg},
+            "vision": {"ok": vision_ok, "elapsed_ms": vision_ms, "reply": vision_reply,
+                       "message": vision_msg, "model_used": model_used}}
+
+
+async def test_ping(config):
+    """设置页“测试连接”：文本 + 视觉都测，各报各的结果。
+    返回 (ok, message, vision_ok, vision_message)；ok 为两者都通。
+    细项（耗时/返回摘要）走 test_ping_detailed。"""
+    d = await test_ping_detailed(config)
+    msg = f"文本：{d['text']['message']}；视觉：{d['vision']['message']}"
+    return d["ok"], msg, d["vision"]["ok"], d["vision"]["message"]

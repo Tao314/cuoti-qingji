@@ -144,10 +144,12 @@ def test_store_original_image_keeps_size_and_format(tmp_path):
 
 
 def test_frontend_throttle_and_retry_button():
-    """前台：多图每张之间歇 2 秒（setTimeout 2000），失败卡有“重试识别”按钮。"""
+    """前台：多图两路并行传（上限 2，2026-12-04 替代每张歇 2 秒的节流），
+    失败卡有“重试识别”按钮；服务端 429 仍有退避重试。"""
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
-    assert "setTimeout(r,2000)" in html
+    assert "Promise.all([uploadOne(),uploadOne()])" in html
+    assert "setTimeout(r,2000)" not in html
     assert "retryRecognize(" in html and "重试识别" in html
     assert "re-recognize?profile=" in html
 

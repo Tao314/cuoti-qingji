@@ -68,5 +68,6 @@ def test_single_question_upload_hint():
         "学科页添加按钮旁的提示必须写一张图可含多道题、先切题"
     body = _fn("upload")
     assert "一张图可含多道题" in body, "上传进行中的提示也要写先切题"
-    assert "for(let i=0;i<files.length;i++)" in body, \
-        "多文件仍逐个上传、不拒收；提示只是引导"
+    # 2026-12-04 修串行卡顿：多文件两路并行传（上限 2），不拒收；提示只是引导
+    assert "Promise.all([uploadOne(),uploadOne()])" in body, \
+        "多文件仍不拒收，改两路并行上传"
