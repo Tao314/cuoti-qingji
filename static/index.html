@@ -1622,7 +1622,9 @@ async function mapCapped(items,fn,cap){ const out=new Array(items.length); let n
 // 选项编号检查（2026-12-04 修选择题 ABCD 编号丢失）：确认时选项非空但有行
 // 缺编号，不静默猜编号——把缺编号的行列出来让家长补上再确认；后端入库前
 // 仍会归一化兜底（旧数据/接口直调不丢编号）。
-function optionsMissingLetters(lines){ return (lines||[]).map((s,i)=>({i,s})).filter(x=>!/^[A-Ha-h](\s*[.、)）．。:：]|\s)\S/.test(x.s)); }
+// 注意：编号后常有空格（“A. 尽情”），正则必须允许标点后有空格再接内容，
+// 否则带编号的正常选项会被误判缺编号（2026-12-04 第 464 题实报）。
+function optionsMissingLetters(lines){ return (lines||[]).map((s,i)=>({i,s})).filter(x=>!/^[A-Ha-h]\s*[.、)）．。:：]?\s*\S/.test(x.s)); }
 function optionsMissingMsg(lines){ const m=optionsMissingLetters(lines);
   return m.length?('选项缺编号，请先补上 A. B. C. D. 再确认：'+m.map(x=>`第 ${x.i+1} 行“${x.s}”`).join('、')):''; }
 function confirmBodyFor(id,fresh){ // Worker 可能在卡片渲染后才补好答案/错因/步骤：

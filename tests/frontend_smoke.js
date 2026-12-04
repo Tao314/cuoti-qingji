@@ -237,6 +237,18 @@ const testCode = `
   lh = document.getElementById('subject-list').innerHTML;
   assert(lh.includes('全对题') && lh.includes('已确认全对题'), 'unchecking filter should restore all questions, got ' + lh);
   assert(batchSel.size === 0, 'toggling filter should clear batch selection');
+  // 10. 选项编号检查（2026-12-04 第 464 题实报）：带编号的正常选项不能被
+  // 误判缺编号——“A. 尽情”点后有个空格，正则必须允许；裸选项仍要拦。
+  assert(JSON.stringify(optionsMissingLetters(['A. 尽情','B. 尽头','C. 完了','D. 完结'])) === '[]',
+    'lettered options with space after dot should pass, got ' + JSON.stringify(optionsMissingLetters(['A. 尽情','B. 尽头','C. 完了','D. 完结'])));
+  assert(JSON.stringify(optionsMissingLetters(['A、尽情','B) 尽头','C．完了','D 完结'])) === '[]',
+    'other letter styles should pass');
+  assert(optionsMissingLetters(['尽情','尽头','完了','完结']).length === 4,
+    'bare options should all be flagged');
+  assert(JSON.stringify(optionsMissingLetters(['A. 尽情','尽头']).map(x=>x.i)) === '[1]',
+    'only the bare line should be flagged');
+  assert(optionsMissingMsg(['A. 尽情','B. 尽头','C. 完了','D. 完结']) === '',
+    'lettered options should produce no missing message');
   console.log('FRONTEND_SMOKE_PASS');
 })().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
 `;

@@ -13,6 +13,7 @@ import asyncio
 import io
 import json
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
@@ -174,6 +175,20 @@ def test_put_edit_bare_options_get_letters(monkeypatch):
     r = client.put(f"/api/questions/{q['id']}?profile=1", json={"options": []})
     assert r.status_code == 200, r.text
     assert r.json()["options"] == []
+
+
+def test_options_missing_letters_allows_space_after_letter():
+    """回归（2026-12-04 Tristan 实报第 464 题）：选项明明带编号却报缺编号。
+
+    根因是前端 optionsMissingLetters 正则要求标点后紧跟非空格字符，
+    而正常选项 “A. 尽情” 点后有个空格，每行都被误判。
+    带空格的四行能确认，裸的四行仍被拦（跑 frontend_smoke.js 的第 10 步）。
+    """
+    root = os.path.dirname(os.path.dirname(__file__))
+    r = subprocess.run(["node", "tests/frontend_smoke.js", "static/index.html"],
+                       cwd=root, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "FRONTEND_SMOKE_PASS" in r.stdout
 
 
 # ---------- 前端：标签 + 确认拦缺编号 + 重练/显示走 cleanHtml ----------
