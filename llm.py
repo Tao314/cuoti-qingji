@@ -2,7 +2,9 @@
 Key、模型名、base_url 全放环境变量，代码里不写死、不留真 Key。
 GLM 默认；DeepSeek 备用。视觉：GLM 用 glm-5.3-flash（Tristan 有 1500 万
 赠送资源包，付费档，不像免费 glm-4.6v-flash 高峰 429）；
-DeepSeek 视觉只有实验版 deepseek-v4-flash-vision-exp（deepseek-chat 不认图）。
+DeepSeek 视觉用 deepseek-flash（2026-09 后 V4.1 Flash 原生支持看图；
+旧名 deepseek-v4-flash-vision-exp 已退役、官方文档说仍接受、会路由到最新
+Flash，新集成不要用它；deepseek-chat 不认图）。
 """
 import asyncio
 import base64
@@ -26,7 +28,7 @@ GLM_TEXT_MODEL = os.environ.get("GLM_TEXT_MODEL", "glm-4.7-flash")
 # DeepSeek
 DS_BASE = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
 DS_KEY = os.environ.get("DEEPSEEK_API_KEY", "")
-DS_VISION_MODEL = os.environ.get("DEEPSEEK_VISION_MODEL", "deepseek-v4-flash-vision-exp")
+DS_VISION_MODEL = os.environ.get("DEEPSEEK_VISION_MODEL", "deepseek-flash")
 DS_TEXT_MODEL = os.environ.get("DEEPSEEK_TEXT_MODEL", "deepseek-chat")
 
 TIMEOUT = float(os.environ.get("LLM_TIMEOUT", "40"))
@@ -486,7 +488,7 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
 
 async def _vision_with_fallback(messages, config, total_timeout, max_models=None,
                               rate_limit_max_retries=0, rate_limit_backoff=None,
-                              rate_limit_max_delay=None, max_tokens=None):
+                              rate_limit_max_delay=None, max_tokens=None, thinking=None):
     """视觉调用走兜底链：按 vision_fallback_chain 顺序试模型。
     只有 429 才换下一个模型（同一 Key、同一 base_url）；401/400/超时等
     不是模型配额问题，直接抛，不换模型白烧调用。
@@ -505,8 +507,15 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     # P0（ChatGPT 评审发现）：DeepSeek deepseek-flash 默认开思考模式（强度 high），
     # 可能是识别慢的主因；只对 DeepSeek 关思考（extra_body thinking disabled），
     # GLM 不受影响。思考关了要先对比准确率再决定是否长期上线（见 README）。
+    # thinking 参数：None=沿用上面这条老规则（单题识别等求快的环节）；
+    # "default"=不传 thinking 参数、走模型默认（默认开思考，整页识别用这个：
+    # 2026-12-04 整页一塌糊涂，Tristan 直接问 DeepSeek App（思考开着）能认出来，
+    # 系统关着思考、一次看整页密题，反而把两个优势都丢了）。
     provider = ((config or {}).get("provider") or PROVIDER).lower()
-    extra_body = ({"thinking": {"type": "disabled"}} if provider == "deepseek" else None)
+    if thinking == "default":
+        extra_body = None
+    else:
+        extra_body = ({"thinking": {"type": "disabled"}} if provider == "deepseek" else None)
     deadline = time.monotonic() + total_timeout
     last_err = None
     for model in chain:
@@ -1045,6 +1054,165 @@ def _salvage_questions_array(raw):
     return items
 
 
+# 整页切条（2026-12-04：整页录入一塌糊涂的根因修法）：
+# DeepSeek 官方文档：每张图推理前自动缩放到总像素约 1300x1300；1170x2080 的
+# 整页密题缩完小字只剩约 25px 高，模型根本看不清；再加一次输出 20 多道题的
+# 严格 JSON、思考又被关掉，错漏、截断、判错一起上。Tristan 直接问 DeepSeek
+# App 能认出来，因为 App 里思考是开的、一次只看一屏；系统反而把两个优势都
+# 丢了。修法：竖长页横切成重叠条（条高约 1150px、重叠 150px），每条单独调一次
+# 视觉，再按顺序合并、去重、把 figure_bbox 的 y 换算回整页坐标；用户无感，
+# 不改流程、不改提示词文本。短页（高 <= 1400px）仍一次调完。
+PAPER_STRIP_HEIGHT = 1150
+PAPER_STRIP_OVERLAP = 150
+PAPER_STRIP_MIN_HEIGHT = 1400
+
+
+def _paper_strip_tops(height):
+    """竖长页切条：返回每条的 (top, strip_h)，覆盖整页、相邻条重叠。
+    高 <= PAPER_STRIP_MIN_HEIGHT 的短页只返回一条（一次调完）。"""
+    if height <= PAPER_STRIP_MIN_HEIGHT:
+        return [(0, height)]
+    step = PAPER_STRIP_HEIGHT - PAPER_STRIP_OVERLAP
+    tops = []
+    top = 0
+    while top + PAPER_STRIP_HEIGHT < height:
+        tops.append((top, PAPER_STRIP_HEIGHT))
+        top += step
+    tops.append((height - PAPER_STRIP_HEIGHT, PAPER_STRIP_HEIGHT))
+    out = []
+    for t in tops:
+        if not out or t[0] != out[-1][0]:
+            out.append(t)
+    return out
+
+
+def _paper_strip_bytes(data, top, strip_h):
+    """从整页图字节里横切一条（JPEG quality=95，只裁不压尺寸）；失败返回 None
+    （调用方退回整页一次调，不丢题）。"""
+    try:
+        from PIL import Image
+        import io
+        im = Image.open(io.BytesIO(data))
+        if im.mode in ("RGBA", "P"):
+            im = im.convert("RGB")
+        crop = im.crop((0, top, im.size[0], min(im.size[1], top + strip_h)))
+        buf = io.BytesIO()
+        crop.save(buf, "JPEG", quality=95)
+        return buf.getvalue()
+    except Exception:
+        return None
+
+
+def _remap_bbox_to_page(bbox, top, strip_h, page_h):
+    """条内 figure_bbox（0-1000 相对条）换算回整页坐标；越界夹到页内。"""
+    if not bbox:
+        return None
+    try:
+        x, y, w, h = (float(t) for t in bbox)
+    except (TypeError, ValueError):
+        return None
+    y2 = (top + y / 1000 * strip_h) / page_h * 1000
+    h2 = h / 1000 * strip_h / page_h * 1000
+    return [max(0, min(1000, round(x))), max(0, min(1000, round(y2))),
+            max(0, min(1000, round(w))), max(0, min(1000, round(h2)))]
+
+
+def _paper_norm_text(t):
+    return re.sub(r"\s+", "", str(t or ""))
+
+
+def _merge_paper_items(items):
+    """按顺序合并多条结果：同一道题被切条边界劈开时，两条可能各回一道
+    （一条只有题干上半截、一条是完整的），只留题干更长的那道；重叠区同一道
+    题回两次的去重。只按“一个是另一个的前缀”认重复——同题干下的 (1)(2) 小问
+    题干分叉处不同，不会被误并。"""
+    out = []
+    for it in items:
+        key = _paper_norm_text(it.get("question_text"))
+        if not key:
+            out.append(it)
+            continue
+        dup = None
+        for j, old in enumerate(out):
+            okey = _paper_norm_text(old.get("question_text"))
+            if not okey:
+                continue
+            if key == okey or key.startswith(okey) or okey.startswith(key):
+                dup = j
+                break
+        if dup is None:
+            out.append(it)
+        elif len(key) > len(_paper_norm_text(out[dup].get("question_text"))):
+            out[dup] = it
+    return out
+
+
+async def _paper_recognize_once(data, mime, subject, grade, system_prompt, cfg,
+                               timeout, error_types=None, strip_no=0, strip_total=1):
+    """整页识别的一次视觉调用（一段条，或整页）：只认这一段里的题。
+    候选知识点不进 user 消息：paper 任务说明写的是“不关联知识点”，之前却把
+    全科候选表（语文 146 个名）塞进 user 消息、还让模型“只从下面选”，和任务
+    说明自相矛盾、白白占提示词、还引模型分心；知识点由后台分析任务另补。
+    thinking 走模型默认（不传 thinking 参数，DeepSeek 默认开思考）；detail
+    写死 original（DeepSeek：auto 目前等于 original，写死防以后默认变 low
+    糊了手写小字；只给 DeepSeek 加，GLM 不加免得不认这个字段）。
+    返回 (items, warnings, raw, model_used)。"""
+    b64 = base64.b64encode(data).decode()
+    user_text = "识别这张整页试卷图里的所有题目。"
+    if strip_total > 1:
+        user_text = (f"识别这张整页试卷图的第 {strip_no + 1}/{strip_total} 段里的所有题目，"
+                     "只认这一段里出现的题目，不要把其他段的题也算进来。")
+    if subject:
+        user_text += f"科目：{subject}。"
+    if grade:
+        user_text += f"年级：{grade}。"
+    provider = ((cfg or {}).get("provider") or PROVIDER).lower()
+    img_ref = {"url": f"data:{mime};base64,{b64}"}
+    if provider == "deepseek":
+        img_ref["detail"] = "original"
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": [
+            {"type": "text", "text": user_text},
+            {"type": "image_url", "image_url": img_ref},
+        ]},
+    ]
+    raw, model_used = await _vision_with_fallback(
+        messages, cfg, timeout, max_models=UPLOAD_VISION_MAX_MODELS,
+        rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
+        rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
+        rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
+        max_tokens=PAPER_MAX_TOKENS, thinking="default")
+    # 输出被截断（JSON 写一半）时抢救已完整的题目对象，能救几道回几道；
+    # 一个都救不出来才按解析失败抛。
+    truncated = False
+    try:
+        data_json = _parse_json(raw)
+    except LLMError:
+        salvaged = _salvage_questions_array(raw)
+        if not salvaged:
+            raise
+        data_json = {"questions": salvaged}
+        truncated = True
+    top_warnings = data_json.get("recognition_warnings")
+    top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
+    raw_items = data_json.get("questions")
+    if isinstance(raw_items, list):
+        total = len(raw_items)
+    elif data_json.get("question_text"):
+        raw_items, total = [data_json], 1
+    else:
+        raw_items, total = [], 0
+    items = [it for it in (_normalize_recognize_item(x, error_types) for x in raw_items) if it]
+    if truncated:
+        top_warnings = top_warnings + [
+            f"这段输出被截断，只认出前 {len(items)} 道，剩下的请分批传或手动补"]
+    if total > PAPER_MAX_QUESTIONS:
+        top_warnings = top_warnings + [
+            f"这段共认出 {total} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
+    return items[:PAPER_MAX_QUESTIONS], top_warnings, raw, model_used
+
+
 async def vision_recognize_paper(image_path, subject="", grade="", config=None,
                                  task_instruction=None, candidate_kps=None, error_types=None):
     """第二个录入接口：整页识别。拿一张整页试卷图再让视觉模型处理一次，
@@ -1068,7 +1236,14 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     输出被截断（JSON 写一半）时抢救已完整的题目对象（见 _salvage_questions_array），
     能救几道回几道 + 警告，不整页报废。
     预算走整页那套：PAPER_VISION_TIMEOUT=150 秒、最多 2 个模型、429 只重试
-    1 次等 5 秒；输出上限 PAPER_MAX_TOKENS=12000。"""
+    1 次等 5 秒；输出上限 PAPER_MAX_TOKENS=12000（每条一次）。
+    竖长页先横切成重叠条再调（见 _paper_strip_tops）：DeepSeek 会把图缩到约
+    1300x1300 等效像素，整页密题一次看不清；每条单独调、思考走模型默认
+    （不关）、detail=original，认完合并去重、figure_bbox 换算回整页坐标。
+    candidate_kps 参数保留兼容调用方，但不再进提示词（paper 任务说明写的是
+    “不关联知识点”，之前把全科候选表塞进来是自相矛盾的噪音；知识点由后台
+    分析任务另补）。某一条失败只记警告、其他条照常保留；整页一条都没认出来
+    才抛 LLMError。"""
     provider = ((config or {}).get("provider") or PROVIDER).lower()
     if config:
         base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
@@ -1076,73 +1251,78 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
         base_url, api_key, vision_model, _ = _provider_cfg(provider)
     with open(image_path, "rb") as f:
         data = f.read()
-    b64 = base64.b64encode(data).decode()
     mime = _image_mime(data)
-    user_text = "识别这张整页试卷图里的所有题目。"
-    if subject:
-        user_text += f"科目：{subject}。"
-    if grade:
-        user_text += f"年级：{grade}。"
-    if candidate_kps:
-        names = [str(x).strip() for x in candidate_kps if str(x).strip()]
-        if names:
-            user_text += ("\n候选知识点（只从下面选 1 个主知识点、最多 2 个辅助；"
-                          "选不到就留空，不要编新词）：" + "、".join(names))
     system_prompt = build_system_prompt("paper", task_instruction, error_types)
-    messages = [
-        {"role": "system", "content": system_prompt},
-        {"role": "user", "content": [
-            {"type": "text", "text": user_text},
-            {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}},
-        ]},
-    ]
     cfg = config or {"provider": provider, "base_url": base_url, "api_key": api_key,
                      "vision_model": vision_model}
-    started = time.monotonic()
+    # 切条：读出页高，竖长页切成重叠条；PIL 不可用或切条失败退回整页一次调。
+    page_h = None
     try:
-        raw, model_used = await _vision_with_fallback(
-            messages, cfg, PAPER_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
-            rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
-            rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
-            rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
-            max_tokens=PAPER_MAX_TOKENS)
+        from PIL import Image
+        import io
+        with Image.open(io.BytesIO(data)) as im:
+            page_h = im.size[1]
+    except Exception:
+        page_h = None
+    strips = [(0, page_h, data)]  # (top, strip_h, bytes)；strip_h=None=整页
+    if page_h:
+        tops = _paper_strip_tops(page_h)
+        if len(tops) > 1:
+            built = []
+            for top, sh in tops:
+                b = _paper_strip_bytes(data, top, sh)
+                if b is None:
+                    built = None
+                    break
+                built.append((top, sh, b))
+            if built:
+                strips = built
+    started = time.monotonic()
+    deadline = started + PAPER_VISION_TIMEOUT
+    all_items, all_warnings, raws, model_used = [], [], [], None
+    try:
+        for i, (top, sh, bdata) in enumerate(strips):
+            left = len(strips) - i
+            remaining = deadline - time.monotonic()
+            if remaining <= 5:
+                all_warnings.append("整页识别超时，只认出前面几段，剩下的请分批传或手动补")
+                break
+            # 单条=整页一次调：超时就是整页预算 150 秒整；多条时平分剩余预算。
+            strip_timeout = PAPER_VISION_TIMEOUT if len(strips) == 1 \
+                else remaining / left
+            try:
+                items, warns, raw, model = await _paper_recognize_once(
+                    bdata, mime, subject, grade, system_prompt, cfg,
+                    timeout=strip_timeout, error_types=error_types,
+                    strip_no=i, strip_total=len(strips))
+            except LLMError as e:
+                # 某一条失败：其他条的结果照常保留，只记警告
+                seg = f"第 {i + 1}/{len(strips)} 段" if len(strips) > 1 else "整页"
+                all_warnings.append(f"{seg}识别失败：{e}")
+                continue
+            if sh is not None and page_h:
+                for it in items:
+                    it["figure_bbox"] = _remap_bbox_to_page(
+                        it.get("figure_bbox"), top, sh, page_h)
+            all_items.extend(items)
+            all_warnings.extend(warns)
+            raws.append(raw)
+            model_used = model
     except Exception:
         _log_prompt_call("paper", cfg.get("vision_model", ""), False)
         raise
-    _log_prompt_call("paper", model_used, True)
-    logger.info("整页识别耗时 %.1fs（模型 %s）", time.monotonic() - started, model_used)
-    # 输出被截断（JSON 写一半）时抢救已完整的题目对象，能救几道回几道；
-    # 一个都救不出来才按解析失败抛。
-    truncated = False
-    try:
-        data = _parse_json(raw)
-    except LLMError:
-        salvaged = _salvage_questions_array(raw)
-        if not salvaged:
-            raise
-        data = {"questions": salvaged}
-        truncated = True
-    top_warnings = data.get("recognition_warnings")
-    top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
-    raw_items = data.get("questions")
-    if isinstance(raw_items, list):
-        total = len(raw_items)
-    elif data.get("question_text"):
-        raw_items, total = [data], 1
-    else:
-        raw_items, total = [], 0
-    items = [it for it in (_normalize_recognize_item(x, error_types) for x in raw_items) if it]
-    if truncated:
-        top_warnings = top_warnings + [
-            f"整页输出被截断，只认出前 {len(items)} 道，剩下的请分批传或手动补"]
-    if total > PAPER_MAX_QUESTIONS:
-        top_warnings = top_warnings + [
-            f"图上共认出 {total} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
+    _log_prompt_call("paper", model_used or cfg.get("vision_model", ""), bool(all_items))
+    logger.info("整页识别耗时 %.1fs（模型 %s，%d 段）",
+                time.monotonic() - started, model_used, len(strips))
+    items = _merge_paper_items(all_items)
+    if len(items) > PAPER_MAX_QUESTIONS:
+        all_warnings = all_warnings + [
+            f"图上共认出 {len(items)} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
     items = items[:PAPER_MAX_QUESTIONS]
     if not items:
         raise LLMError("整页识别没有返回可用内容（没有识别出题目）")
-    return {"questions": items, "recognition_warnings": top_warnings,
-            "ai_raw_json": raw, "vision_model_used": model_used}
+    return {"questions": items, "recognition_warnings": all_warnings,
+            "ai_raw_json": "\n".join(raws), "vision_model_used": model_used}
 
 
 STEP_TASK_PROMPT = """你是一名中小学作业辅导助手，只给一道已经识别出的错题补解题步骤。
