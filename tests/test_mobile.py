@@ -5,6 +5,8 @@
 孩子档案/当前用户各占一行堆在绿区。修法：断点改 768px，档案/用户并排一行。
 2026-12-04：科目收进“科目”下拉（#subject-nav 是 fixed 定位的下拉菜单，
 不再是 nav 里的直接 flex 项），顶栏只留主入口。
+2026-12-04：顶栏第一排标题左、用户名+登出右端居中对齐；孩子档案选择器
+进导航行、放在科目▾左侧（.aside-meta 已删）。
 """
 import os
 import re
@@ -42,11 +44,24 @@ def test_mobile_nav_is_one_horizontal_scroll_row():
     assert "flex:0 0 auto" in block
 
 
-def test_mobile_profile_and_user_share_one_row():
+def test_topbar_first_row_user_right_aligned():
+    """顶栏第一排（2026-12-04）：标题在左、用户名+登出在右端，上下居中对齐；
+    孩子档案选择器在导航行里、科目▾左侧。"""
     html, css = _css()
-    assert 'class="aside-meta"' in html, "profile/user must be wrapped in .aside-meta"
+    assert 'class="aside-head"' in html
+    assert 'class="aside-user"' in html
+    compact = css.replace(" ", "").replace("\n", "")
+    assert ".aside-head{display:flex;align-items:center;justify-content:space-between" in compact
+    # 用户名+登出在 .aside-head 内（标题同一排、右端），不在导航/页面主体里
+    head = html.split('class="aside-head"')[1].split("</nav>")[0]
+    assert 'id="me-name"' in head and "logout()" in head
+    # 孩子选择器在 nav 内、科目▾之前
+    nav = html.split("<nav>")[1].split("</nav>")[0]
+    assert 'id="profile"' in nav
+    assert nav.index('id="profile"') < nav.index('id="subject-drop-btn"')
+    assert 'id="subject-drop-btn"' in nav
     block = _mobile_block(css)
-    assert ".aside-meta{display:flex" in block.replace(" ", "")
+    assert "aside nav select#profile" in block
 
 
 def test_mobile_grids_and_no_horizontal_overflow():
