@@ -63,12 +63,12 @@ def _db_questions(profile):
 def test_create_child_default_subjects_by_grade():
     kid = _mk_child()
     assert kid["subjects"] == FOUR
-    assert kid["daily_limit"] == 5 and kid["active"] is True
+    assert kid["active"] is True
     body = client.get(f"/api/subjects?profile={kid['id']}").json()
     assert body["subjects"] == FOUR
     # 四年级默认也是四科（年级只决定默认推荐，不再锁死）
-    kid2 = _mk_child(grade="小学四年级", daily_limit=3)
-    assert kid2["subjects"] == FOUR and kid2["daily_limit"] == 3
+    kid2 = _mk_child(grade="小学四年级")
+    assert kid2["subjects"] == FOUR
 
 
 def test_create_child_custom_subjects():
@@ -89,8 +89,9 @@ def test_create_child_rejects_bad_subjects():
     assert r.status_code == 422
     r = client.post("/api/profiles", json={"name": "", "grade": "初三"})
     assert r.status_code == 400
+    # 每日题量上限已废弃（不限量）：传了也忽略，照常建成功
     r = client.post("/api/profiles", json={"name": "x", "grade": "初三", "daily_limit": 99})
-    assert r.status_code == 400
+    assert r.status_code == 200, r.text
 
 
 def test_update_child_subjects_reflected_in_subjects_api():
@@ -99,11 +100,11 @@ def test_update_child_subjects_reflected_in_subjects_api():
     assert r.status_code == 200, r.text
     assert r.json()["subjects"] == ["数学", "物理", "生物"]
     assert client.get(f"/api/subjects?profile={kid['id']}").json()["subjects"] == ["数学", "物理", "生物"]
-    # 改名/改上限不影响学科
-    r = client.put(f"/api/profiles/{kid['id']}", json={"name": "改名孩子", "daily_limit": 4})
+    # 改名不影响学科
+    r = client.put(f"/api/profiles/{kid['id']}", json={"name": "改名孩子"})
     assert r.status_code == 200
     assert r.json()["subjects"] == ["数学", "物理", "生物"]
-    assert r.json()["name"] == "改名孩子" and r.json()["daily_limit"] == 4
+    assert r.json()["name"] == "改名孩子"
 
 
 def test_upload_subject_outside_child_subjects_rejected():
@@ -135,7 +136,7 @@ def test_non_admin_can_manage_children_but_not_users():
     r = viewer.post("/api/profiles", json={"name": "x", "grade": "初三"})
     assert r.status_code == 200, r.text
     kid_id = r.json()["id"]
-    assert viewer.put(f"/api/profiles/{kid_id}", json={"daily_limit": 2}).status_code == 200
+    assert viewer.put(f"/api/profiles/{kid_id}", json={"name": "普通用户改名"}).status_code == 200
     assert viewer.put(f"/api/profiles/{kid_id}", json={"active": False}).status_code == 200
     # 停用的档案，普通用户用 include_inactive 也能看到
     all_ids = [p["id"] for p in viewer.get("/api/profiles?include_inactive=1").json()]

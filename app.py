@@ -18,7 +18,6 @@ import re
 import secrets
 import shutil
 import sqlite3
-import statistics
 import tempfile
 import time
 import uuid
@@ -579,15 +578,12 @@ def _review_candidates(c, profile_id, today_s):
 
 
 def _session_public(row):
+    """场次对外形态：不限时——不算剩余时间、不因超时变 expired。
+    老库里已存的 expired 场次当 active 用（升级后当天可继续练）；
+    deadline_at 列保留兼容，不再读写它做任何判断。"""
     d = dict(row)
-    now = datetime.now()
-    try:
-        deadline = datetime.fromisoformat(d["deadline_at"])
-    except (ValueError, TypeError):
-        deadline = now
-    d["remaining_seconds"] = max(0, int((deadline - now).total_seconds()))
-    if d["status"] == "active" and now > deadline:
-        d["status"] = "expired"
+    if d.get("status") == "expired":
+        d["status"] = "active"
     return d
 
 
@@ -596,18 +592,13 @@ def _get_today_session(c, profile_id):
                     (profile_id, _today_s())).fetchone()
     if not row:
         return None
-    d = _session_public(row)
-    if d["status"] == "expired" and row["status"] == "active":
-        c.execute("UPDATE review_sessions SET status='expired', ended_at=? WHERE id=?",
-                  (row["deadline_at"], row["id"]))
-        d["ended_at"] = row["deadline_at"]
-    return d
+    return _session_public(row)
 
 
 def _start_session(profile_id):
     now = datetime.now()
     started = now.isoformat(timespec="seconds")
-    deadline = (now + timedelta(seconds=DAILY_MINUTES * 60)).isoformat(timespec="seconds")
+    deadline = ""  # 不限时：不设 deadline
     try:
         with conn() as c:
             cur = c.execute("""INSERT INTO review_sessions
@@ -660,9 +651,7 @@ UPLOAD_DIR = BASE / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 
 INTERVALS = [1, 2, 4, 7, 15, 30]  # 天
-DAILY_MINUTES = 15
-# 时间权重（分钟）：简单 1 / 普通 2 / 综合 3
-TIME_WEIGHT = {"simple": 1, "normal": 2, "hard": 3}
+# 重练不限量不限时：没有每日题量/分钟上限，DAILY_MINUTES 与 TIME_WEIGHT 已删。
 # 学科池（2026-12-02 Tristan 定：每个孩子从池子里勾选，至少 1 科；
 # 以后加新科只往 SUBJECT_POOL 里加，不改表、不改接口）。
 SUBJECT_POOL = ["数学", "语文", "英语", "科学", "物理", "化学", "生物", "历史", "地理"]
@@ -839,7 +828,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_token ON sessions(token);
 CREATE INDEX IF NOT EXISTS idx_q_profile ON questions(profile_id, subject, next_review_date);
 CREATE INDEX IF NOT EXISTS idx_r_profile ON reviews(profile_id, review_date);
 CREATE INDEX IF NOT EXISTS idx_qa_q ON ai_qa(question_id, created_at);
--- v1.0：每日复习场次（每孩子每天一个场次，15 分钟硬封顶）
+-- v1.0：每日复习场次（每孩子每天一个场次，不限时不限量；deadline_at 列保留兼容，不再使用）
 CREATE TABLE IF NOT EXISTS review_sessions (
   id INTEGER PRIMARY KEY AUTOINCREMENT, profile_id INTEGER NOT NULL REFERENCES profiles(id),
   review_date TEXT NOT NULL, started_at TEXT NOT NULL, deadline_at TEXT NOT NULL,
@@ -1143,9 +1132,9 @@ def init_db():
                           (json.dumps(default_subjects_for_grade(r["grade"]), ensure_ascii=False), r["id"]))
         n = c.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
         if n == 0:
-            c.execute("INSERT INTO profiles (name, grade, daily_limit, subjects) VALUES ('初三孩子','初三',5,?)",
+            c.execute("INSERT INTO profiles (name, grade, subjects) VALUES ('初三孩子','初三',?)",
                       (json.dumps(default_subjects_for_grade("初三"), ensure_ascii=False),))
-            c.execute("INSERT INTO profiles (name, grade, daily_limit, subjects) VALUES ('四年级孩子','小学四年级',3,?)",
+            c.execute("INSERT INTO profiles (name, grade, subjects) VALUES ('四年级孩子','小学四年级',?)",
                       (json.dumps(default_subjects_for_grade("小学四年级"), ensure_ascii=False),))
         _seed_prompt_configs(c)
         _seed_kp_library(c)
@@ -1958,8 +1947,7 @@ def test_self_check(profile: int = Query(...), _admin=Depends(require_admin)):
     try:
         ov = review_overview(profile)
         _item("review", "复习 /api/review/overview", True,
-              f"今日已完成 {ov.get('completed_count', 0)} 道，剩余 {ov.get('remaining_seconds', 0) // 60} 分钟，"
-              f"预计还能练 {ov.get('estimated_question_count', 0)} 道")
+              f"今日已完成 {ov.get('completed_count', 0)} 道，待复习 {ov.get('total_due', 0)} 道")
     except HTTPException as e:
         _item("review", "复习 /api/review/overview", False, "复习总览查询失败", e.detail)
     except Exception as e:
@@ -1991,34 +1979,30 @@ def list_profiles(request: Request, include_inactive: bool = False):
         return [profile_out(r) for r in rows]
 
 
-def _check_profile_fields(name=None, grade=None, daily_limit=None, daily_minutes=None):
+def _check_profile_fields(name=None, grade=None):
+    """只校验名字/年级。daily_limit/daily_minutes 字段已废弃（2026-12-04 Tristan 定：
+    重练不限量不限时），老数据列保留在库里，但任何地方不再读写它做限制。"""
     if name is not None and not (1 <= len(name.strip()) <= 20):
         raise HTTPException(400, "孩子名字 1-20 个字符")
     if grade is not None and not (1 <= len(grade.strip()) <= 20):
         raise HTTPException(400, "年级 1-20 个字符")
-    if daily_limit is not None and not (1 <= daily_limit <= 10):
-        raise HTTPException(400, "每日题量上限 1-10 道")
-    if daily_minutes is not None and not (5 <= daily_minutes <= 15):
-        raise HTTPException(400, "每日分钟上限 5-15 分钟")
 
 
 class ProfileCreate(BaseModel):
     name: str
     grade: str
-    daily_limit: int = 5
-    daily_minutes: int = 15
     subjects: list[str] | None = None
 
 
 @app.post("/api/profiles")
 def create_profile(body: ProfileCreate, _user=Depends(current_user)):
-    _check_profile_fields(body.name, body.grade, body.daily_limit, body.daily_minutes)
+    _check_profile_fields(body.name, body.grade)
     subs = (normalize_subjects(body.subjects) if body.subjects is not None
             else default_subjects_for_grade(body.grade.strip()))
     with conn() as c:
         cur = c.execute(
-            "INSERT INTO profiles (name, grade, daily_limit, daily_minutes, subjects) VALUES (?,?,?,?,?)",
-            (body.name.strip(), body.grade.strip(), body.daily_limit, body.daily_minutes,
+            "INSERT INTO profiles (name, grade, subjects) VALUES (?,?,?)",
+            (body.name.strip(), body.grade.strip(),
              json.dumps(subs, ensure_ascii=False)))
         return profile_out(c.execute("SELECT * FROM profiles WHERE id=?", (cur.lastrowid,)).fetchone())
 
@@ -2026,15 +2010,13 @@ def create_profile(body: ProfileCreate, _user=Depends(current_user)):
 class ProfileUpdate(BaseModel):
     name: str | None = None
     grade: str | None = None
-    daily_limit: int | None = None
-    daily_minutes: int | None = None
     subjects: list[str] | None = None
     active: bool | None = None
 
 
 @app.put("/api/profiles/{pid}")
 def update_profile(pid: int, body: ProfileUpdate, _user=Depends(current_user)):
-    _check_profile_fields(body.name, body.grade, body.daily_limit, body.daily_minutes)
+    _check_profile_fields(body.name, body.grade)
     subs = normalize_subjects(body.subjects) if body.subjects is not None else None
     with conn() as c:
         get_profile_any(c, pid)
@@ -2042,10 +2024,6 @@ def update_profile(pid: int, body: ProfileUpdate, _user=Depends(current_user)):
             c.execute("UPDATE profiles SET name=? WHERE id=?", (body.name.strip(), pid))
         if body.grade is not None:
             c.execute("UPDATE profiles SET grade=? WHERE id=?", (body.grade.strip(), pid))
-        if body.daily_limit is not None:
-            c.execute("UPDATE profiles SET daily_limit=? WHERE id=?", (body.daily_limit, pid))
-        if body.daily_minutes is not None:
-            c.execute("UPDATE profiles SET daily_minutes=? WHERE id=?", (body.daily_minutes, pid))
         if subs is not None:
             c.execute("UPDATE profiles SET subjects=? WHERE id=?",
                       (json.dumps(subs, ensure_ascii=False), pid))
@@ -3990,25 +3968,19 @@ async def batch_confirm_questions(body: BatchConfirmBody):
 # ---------- today / reviews ----------
 @app.get("/api/today")
 def today(profile: int = Query(...)):
-    """旧接口保留兼容：内部改走同一优先级+场次逻辑（不建场次，按当天剩余时间算）。"""
+    """旧接口保留兼容：不限量——有多少到期题返回多少，不按题量/时间截断。"""
     with conn() as c:
         prof = get_profile(c, profile)
         today_s = date.today().isoformat()
         cands = _review_candidates(c, profile, today_s)
-        out, used = [], 0
-        limit = prof["daily_limit"]
-        budget = prof["daily_minutes"] or DAILY_MINUTES
+        out = []
         for r in cands:
-            w = TIME_WEIGHT.get(r["difficulty"], 2)
-            if len(out) >= limit or used + w > budget:
-                break
             d = row2dict(r)
             d.pop("_prio", None)
             d.pop("_key2", None)
             out.append(d)
-            used += w
-        return {"profile": profile_out(prof), "date": today_s, "minutes_used": used,
-                "minutes_budget": budget, "total_due": len(cands), "questions": out}
+        return {"profile": profile_out(prof), "date": today_s,
+                "total_due": len(cands), "questions": out}
 
 
 class ReviewBody(BaseModel):
@@ -4811,8 +4783,8 @@ class ReviewStartBody(BaseModel):
 
 @app.post("/api/review/start")
 def review_start(body: ReviewStartBody):
-    """开始当天复习：按 profile_id+当天日期查场次，有则恢复原场次不重新分配 15 分钟；
-    无则新建（started_at=现在，deadline_at=started_at+15 分钟，status=active）；
+    """开始当天复习：按 profile_id+当天日期查场次，有则恢复原场次；
+    无则新建（started_at=现在，不设 deadline，不限时；status=active）；
     UNIQUE 约束处理并发，两个标签页同时开始只产生一个场次。"""
     with conn() as c:
         get_profile(c, body.profile)
@@ -4824,7 +4796,7 @@ def review_start(body: ReviewStartBody):
 
 @app.get("/api/review/session")
 def review_session(profile: int = Query(...)):
-    """当前场次状态（前端启动时调它恢复场次和剩余时间，刷新页面不重置 15 分钟）。"""
+    """当前场次状态（前端启动时调它恢复场次；不限时，刷新页面不重置场次）。"""
     with conn() as c:
         get_profile(c, profile)
         return {"session": _get_today_session(c, profile)}
@@ -4845,7 +4817,7 @@ def review_finish(body: ReviewFinishBody):
             raise HTTPException(400, "今天还没开始复习")
         if body.session_id is not None and body.session_id != sess["id"]:
             raise HTTPException(400, "不是今天的场次")
-        if sess["status"] in ("completed", "expired"):
+        if sess["status"] == "completed":
             return sess
         c.execute("UPDATE review_sessions SET status='completed', ended_at=? WHERE id=?",
                   (_now_iso(), sess["id"]))
@@ -4855,11 +4827,11 @@ def review_finish(body: ReviewFinishBody):
 @app.get("/api/review/next")
 def review_next(profile: int = Query(...), session_id: int | None = None,
                 subject: str | None = None, order: str | None = None):
-    """取下一题：每次调用重新算优先级，不开场固定列表；先校验场次 deadline
-    （超时返回 status=expired，不给题）；默认跨学科混排（P0＞P1＞P2＞P3），
-    subject 传了只练这一科（可选项）。返回题时只给题干，不给答案/错因/步骤。
-    order 只改场次内出题顺序、不改取题池：priority=默认优先级序，
-    created=按录入顺序，random=按场次 id 定种子洗牌（同一场次刷新不乱序）。"""
+    """取下一题：每次调用重新算优先级，不开场固定列表；不限时（没有超时过期）；
+    默认跨学科混排（P0＞P1＞P2＞P3），subject 传了只练这一科（可选项）。
+    返回题时只给题干，不给答案/错因/步骤。order 只改场次内出题顺序、不改取题池：
+    priority=默认优先级序，created=按录入顺序，random=按场次 id 定种子洗牌
+    （同一场次刷新不乱序）。"""
     if order is None:
         order = "priority"
     if order not in ("priority", "created", "random"):
@@ -4873,17 +4845,12 @@ def review_next(profile: int = Query(...), session_id: int | None = None,
             if row["profile_id"] != profile or row["review_date"] != _today_s():
                 raise HTTPException(400, "不是该孩子今天的场次")
             sess = _session_public(row)
-            if sess["status"] == "expired" and row["status"] == "active":
-                c.execute("UPDATE review_sessions SET status='expired', ended_at=? WHERE id=?",
-                          (row["deadline_at"], row["id"]))
         else:
             sess = _get_today_session(c, profile)
         if not sess:
             raise HTTPException(400, "请先开始今日复习")
-        if sess["status"] == "expired":
-            return {"status": "expired", "question": None, "remaining_seconds": 0, "session": sess}
         if sess["status"] == "completed":
-            return {"status": "completed", "question": None, "remaining_seconds": 0, "session": sess}
+            return {"status": "completed", "question": None, "session": sess}
         cands = _review_candidates(c, profile, _today_s())
         if subject:
             cands = [q for q in cands if q["subject"] == subject]
@@ -4905,9 +4872,8 @@ def review_next(profile: int = Query(...), session_id: int | None = None,
             if wrong_n.get(q["id"], 0) >= 2:
                 continue
             return {"status": "active", "question": _public_review_question(q),
-                    "remaining_seconds": sess["remaining_seconds"], "session": sess}
-        return {"status": "done", "question": None,
-                "remaining_seconds": sess["remaining_seconds"], "session": sess}
+                    "session": sess}
+        return {"status": "done", "question": None, "session": sess}
 
 
 class ReviewAnswerBody(BaseModel):
@@ -4922,8 +4888,8 @@ class ReviewAnswerBody(BaseModel):
 
 @app.post("/api/review/answer")
 def review_answer(body: ReviewAnswerBody):
-    """复习提交：校验场次 deadline（超时拒绝，不记有效结果）、校验 session_id
-    属于该孩子当天场次、幂等（idempotency_key 去重）；内部走统一业务函数。"""
+    """复习提交：校验 session_id 属于该孩子当天场次、幂等（idempotency_key 去重）；
+    不限时，不做超时拒绝；内部走统一业务函数。"""
     if body.result not in ("correct", "wrong"):
         raise HTTPException(400, "result 只能是 correct/wrong")
     with conn() as c:
@@ -4934,11 +4900,6 @@ def review_answer(body: ReviewAnswerBody):
         if row["profile_id"] != body.profile or row["review_date"] != _today_s():
             raise HTTPException(400, "不是该孩子今天的场次")
         sess = _session_public(row)
-        if sess["status"] == "expired":
-            if row["status"] == "active":
-                c.execute("UPDATE review_sessions SET status='expired', ended_at=? WHERE id=?",
-                          (row["deadline_at"], row["id"]))
-            raise HTTPException(400, "15 分钟到了，本场已结束，这次作答不记分")
         if sess["status"] == "completed":
             raise HTTPException(400, "本场已结束")
         hint = c.execute("SELECT 1 FROM review_hints WHERE session_id=? AND question_id=?",
@@ -4950,7 +4911,6 @@ def review_answer(body: ReviewAnswerBody):
         out = row2dict(q2)
         out["review"] = review
         out["duplicate"] = dup
-        out["remaining_seconds"] = sess["remaining_seconds"]
         return out
 
 
@@ -4977,34 +4937,25 @@ def review_hint(body: ReviewHintBody):
                   (body.session_id, body.question_id, body.profile))
         steps = json.loads(q["solution_steps"] or "[]")
         return {"question_id": body.question_id, "hint": steps[0] if steps else "",
-                "hint_used": True, "remaining_seconds": sess["remaining_seconds"]}
+                "hint_used": True}
 
 
 @app.get("/api/review/overview")
 def review_overview(profile: int = Query(...)):
-    """每日复习总览：date/daily_limit_seconds=900/remaining_seconds/completed_count/
-    estimated_question_count/status；后端按剩余时间和近期实际耗时中位数估算，
-    不由前端决定。初三目标 4-6 道、四年级 5-8 道是软目标，15 分钟是硬限制。"""
+    """每日复习总览：date/completed_count/total_due/status/session。
+    不限量不限时：不返回剩余时间、不估算还能做几道、不设目标道数。"""
     with conn() as c:
         prof = get_profile(c, profile)
         sess = _get_today_session(c, profile)
-        remaining = sess["remaining_seconds"] if sess else DAILY_MINUTES * 60
         if sess:
             completed = c.execute("SELECT COUNT(*) FROM reviews WHERE session_id=?", (sess["id"],)).fetchone()[0]
         else:
             completed = c.execute("SELECT COUNT(*) FROM reviews WHERE profile_id=? AND review_date=?",
                                   (profile, _today_s())).fetchone()[0]
-        durations = [r[0] for r in c.execute(
-            "SELECT duration_seconds FROM reviews WHERE profile_id=? AND duration_seconds>0 ORDER BY created_at DESC LIMIT 20",
-            (profile,))]
-        median = statistics.median(durations) if durations else 120
-        estimated = int(remaining // median) if median and median > 0 else 0
-        grade = prof["grade"]
-        tmin, tmax = (4, 6) if grade == "初三" else (5, 8) if grade == "小学四年级" else (4, 6)
-        return {"profile": profile, "date": _today_s(), "daily_limit_seconds": DAILY_MINUTES * 60,
-                "remaining_seconds": remaining, "completed_count": completed,
-                "estimated_question_count": estimated, "status": sess["status"] if sess else "not_started",
-                "target_min": tmin, "target_max": tmax, "session": sess}
+        total_due = len(_review_candidates(c, profile, _today_s()))
+        return {"profile": profile, "date": _today_s(), "completed_count": completed,
+                "total_due": total_due, "status": sess["status"] if sess else "not_started",
+                "session": sess}
 
 
 @app.get("/api/review/history")
@@ -5828,17 +5779,34 @@ def set_question_kps(qid: int, body: QuestionKpsBody, profile: int = Query(...),
 _MANAGE_WHERE = ("profile_id=? AND deleted_at IS NULL"
                  " AND recognition_status IN ('confirmed','mastered')"
                  " AND collection_status='collected'")
+# 待确认口径（与 manage_overview 的 pending_confirm 同一条）：
+# 还没正式收录——没确认，或确认了但还没收录。
+_PENDING_SQL = (" AND (recognition_status NOT IN ('confirmed','mastered')"
+                " OR collection_status<>'collected')")
 
 
 def _manage_filters(c, profile, subject=None, grade=None, knowledge_point=None,
-                    error_type=None, difficulty=None, review_status=None, q=None):
+                    error_type=None, difficulty=None, review_status=None, q=None,
+                    scope="confirmed", due=False):
     """管理列表共用 WHERE：返回 (where_sql, args)；grade 与档案不符直接返回 None
-    表示空集（档案已按孩子隔离，年级是档案的属性，不跨孩子查）。"""
+    表示空集（档案已按孩子隔离，年级是档案的属性，不跨孩子查）。
+    scope：confirmed=只含已确认题（默认，老行为）/ pending=只含待确认的题 /
+    all=全部未删除的题；due=只含到期待复习的（已确认且在学且下次复习日<=今天）。"""
     prof = get_profile(c, profile)
     if grade is not None and grade != prof["grade"]:
         return None, []
+    if scope not in ("confirmed", "pending", "all"):
+        raise HTTPException(400, "scope 只能是 confirmed/pending/all（已确认/待确认/全部）")
     args = [profile]
-    sql = _MANAGE_WHERE
+    if scope == "pending":
+        sql = "profile_id=? AND deleted_at IS NULL" + _PENDING_SQL
+    elif scope == "all":
+        sql = "profile_id=? AND deleted_at IS NULL"
+    else:
+        sql = _MANAGE_WHERE
+    if due:
+        sql += " AND mastery_status='learning' AND next_review_date<=?"
+        args.append(date.today().isoformat())
     if subject:
         sql += " AND subject=?"; args.append(subject)
     if knowledge_point:
@@ -5882,12 +5850,17 @@ def _manage_sort(sort):
 @app.get("/api/admin/manage/overview")
 def manage_overview(profile: int = Query(...), _user=Depends(current_user)):
     """管理总览（按孩子隔离）：总量/各学科数/待确认/各复习状态数/最近新增/
-    最薄弱知识点。总量等复用 /api/stats 的口径（已确认题），待确认另算。"""
+    最薄弱知识点。总量=全部未删除的题（已确认+待确认），待确认另算，
+    total = confirmed + pending_confirm；mastered/due/各复习状态/最近新增
+    仍是已确认题的口径。orphan_subjects 列出题在、但学科已不在该孩子学科
+    里的学科（改学科后留下的孤儿题，学科页导航里没有入口，只能从管理页找）。"""
     with conn() as c:
         prof = get_profile(c, profile)
         today_s = date.today().isoformat()
-        total = c.execute(f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE}",
+        total = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL",
                           (profile,)).fetchone()[0]
+        confirmed = c.execute(f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE}",
+                              (profile,)).fetchone()[0]
         mastered = c.execute(
             f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND "
             "(mastery_status='mastered' OR review_status='archived')", (profile,)).fetchone()[0]
@@ -5896,8 +5869,7 @@ def manage_overview(profile: int = Query(...), _user=Depends(current_user)):
             "mastery_status='learning' AND next_review_date<=?", (profile, today_s)).fetchone()[0]
         pending_confirm = c.execute(
             "SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL"
-            " AND (recognition_status NOT IN ('confirmed','mastered')"
-            " OR collection_status<>'collected')", (profile,)).fetchone()[0]
+            + _PENDING_SQL, (profile,)).fetchone()[0]
         by_status = {}
         for st in MANAGE_STATUSES:
             by_status[st] = c.execute(
@@ -5907,7 +5879,7 @@ def manage_overview(profile: int = Query(...), _user=Depends(current_user)):
         for s in profile_subjects(prof):
             by_subject.append({
                 "subject": s,
-                "total": c.execute(f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND subject=?",
+                "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=?",
                                    (profile, s)).fetchone()[0],
                 "mastered": c.execute(
                     f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND subject=?"
@@ -5927,9 +5899,17 @@ def manage_overview(profile: int = Query(...), _user=Depends(current_user)):
             for kp in json.loads(r["knowledge_points"] or "[]"):
                 agg[kp] = agg.get(kp, 0) + max(1, r["wrong_count"])
         weakest = (max(agg.items(), key=lambda x: x[1]) if agg else None)
-        return {"profile": profile_out(prof), "total": total, "mastered": mastered,
+        orphan_subjects = [
+            {"subject": r[0], "total": r[1]}
+            for r in c.execute(
+                "SELECT subject, COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL"
+                " GROUP BY subject ORDER BY COUNT(*) DESC", (profile,)).fetchall()
+            if r[0] not in profile_subjects(prof)]
+        return {"profile": profile_out(prof), "total": total, "confirmed": confirmed,
+                "mastered": mastered,
                 "due": due, "pending_confirm": pending_confirm,
                 "by_subject": by_subject, "by_review_status": by_status,
+                "orphan_subjects": orphan_subjects,
                 "recent": recent,
                 "weakest_knowledge_point": ({"knowledge_point": weakest[0], "score": weakest[1]}
                                             if weakest else None)}
@@ -5941,17 +5921,22 @@ def manage_list(profile: int = Query(...), q: str | None = None,
                 knowledge_point: str | None = None, error_type: str | None = None,
                 difficulty: str | None = None, review_status: str | None = None,
                 sort: str | None = None, limit: int = 50, offset: int = 0,
+                scope: str = "confirmed", due: bool = False,
                 _user=Depends(current_user)):
-    """管理列表（只含已确认题）：题目文字/知识点/错因搜；孩子（profile 隔离）/
+    """管理列表：题目文字/知识点/错因搜；孩子（profile 隔离）/
     学科/年级/知识点/难度/复习状态/错因筛；最新/最早/难度/优先级/最近复习排；
-    组合筛选、可清空（前端把参数置空即清空）。分页 limit 默认 50、上限 200。"""
+    组合筛选、可清空（前端把参数置空即清空）。分页 limit 默认 50、上限 200。
+    scope 默认 confirmed=只含已确认题（老行为）；pending=只含待确认的题
+    （管理页“待确认”卡片点进去走这里，孤儿学科的题也能列出来确认/删除）；
+    all=全部未删除的题。due=1 只含到期待复习的。"""
     if not 1 <= limit <= 200:
         raise HTTPException(400, "limit 只能是 1–200")
     if offset < 0:
         raise HTTPException(400, "offset 不能为负")
     with conn() as c:
         where, args = _manage_filters(c, profile, subject, grade, knowledge_point,
-                                      error_type, difficulty, review_status, q)
+                                      error_type, difficulty, review_status, q,
+                                      scope=scope, due=due)
         if where is None:
             return {"total": 0, "limit": limit, "offset": offset, "questions": []}
         total = c.execute(f"SELECT COUNT(*) FROM questions WHERE {where}", args).fetchone()[0]
@@ -6071,7 +6056,7 @@ def manage_stats(profile: int = Query(...), _user=Depends(current_user)):
         for s in profile_subjects(prof):
             by_subject.append({
                 "subject": s,
-                "total": c.execute(f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND subject=?",
+                "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=?",
                                    (profile, s)).fetchone()[0],
                 "mastered": c.execute(
                     f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND subject=?"

@@ -72,15 +72,16 @@ globalThis.fetch = async (url, opts) => {
   }
   const cm = u.match(/\/api\/questions\/(\d+)\/confirm/);
   if (cm) { globalThis.__confirmCalls.push(+cm[1]); return ok({ id: +cm[1], recognition_status: 'confirmed' }); }
-  if (u.includes('/api/profiles?include_inactive')) return ok([{ id: 1, name: '初三孩子', grade: '初三', daily_limit: 5, daily_minutes: 15, subjects: ['数学', '语文', '英语', '科学'], active: true }]);
-  if (u.includes('/api/profiles')) return ok([{ id: 1, name: '初三孩子', grade: '初三', daily_limit: 5, daily_minutes: 15, subjects: ['数学', '语文', '英语', '科学'], active: true }]);
+  if (u.includes('/api/profiles?include_inactive')) return ok([{ id: 1, name: '初三孩子', grade: '初三', subjects: ['数学', '语文', '英语', '科学'], active: true }]);
+  if (u.includes('/api/profiles')) return ok([{ id: 1, name: '初三孩子', grade: '初三', subjects: ['数学', '语文', '英语', '科学'], active: true }]);
   if (u.includes('/api/subjects')) return ok({ subjects: ['数学', '语文', '英语', '科学'] });
   if (u.includes('/api/stats')) return ok({ total: 0, mastered: 0, streak: 0, mastery_rate: 0, due: 0, by_subject: [], week: [], week_total: 0 });
-  if (u.includes('/api/today')) return ok({ minutes_used: 0, minutes_budget: 15, total_due: 0, questions: [] });
+  if (u.includes('/api/today')) return ok({ total_due: 0, questions: [] });
   if (u.includes('/api/weak-points')) return ok([]);
   if (u.includes('/api/weekly')) return ok({ new_count: 0, review_count: 0, correct_rate: 0, weak_top3: [], streak: 0, week_start: '2026-12-01', week_end: '2026-12-07' });
   if (u.includes('/api/auth/me')) return ok({ username: 'admin', role: 'admin' });
   if (u.includes('/api/admin/users')) return ok([]);
+  if (u.includes('/api/knowledge-points/library')) return ok([]);
   if (u.includes('/api/admin/review-queue')) return ok([]);
   if (u.includes('/api/prompts')) return ok({ output_format_version: 1, stages: [
     { prompt_key: 'vision', prompt_name: '识别', task_instruction: '认题', default_instruction: '认题', format_prompt: '以下输出格式为固定约束，优先级高于上面的任务说明', version: 1, is_custom: false },
@@ -161,12 +162,11 @@ const testCode = `
   sessionStorage.setItem('wq-review-subject', '物理');
   const origFetch = globalThis.fetch;
   globalThis.fetch = async (url) => { const u = String(url);
-    if (u.includes('/api/review/session')) return { status: 200, ok: true, json: async () => ({ session: { id: 7, status: 'active', remaining_seconds: 600 } }) };
+    if (u.includes('/api/review/session')) return { status: 200, ok: true, json: async () => ({ session: { id: 7, status: 'active' } }) };
     return origFetch(url); };
   await loadReview();
   await new Promise(r=>setTimeout(r,100));
   globalThis.fetch = origFetch;
-  stopReviewTimer();
   assert(reviewSubject === '', 'stale review subject should reset when not in current profile subjects, got ' + reviewSubject);
   assert(sessionStorage.getItem('wq-review-subject') === null, 'stale review subject should be cleared from sessionStorage');
   assert(document.getElementById('review-subj').value === '', 'review subject picker should reset to all subjects');
@@ -176,6 +176,28 @@ const testCode = `
   const kidsHtml = document.getElementById('kids-list').innerHTML;
   assert(kidsHtml.includes('初三孩子'), 'kids list should load on settings page, got ' + kidsHtml);
   assert(kidsHtml.includes('编辑') && kidsHtml.includes('停用') && kidsHtml.includes('删除'), 'kids list should have edit/toggle/delete buttons');
+  // 8b. 设置二级菜单：进设置页先是菜单，点孩子管理进子页，返回回菜单
+  assert(document.getElementById('settings-menu').style.display === '', 'settings should open on menu');
+  assert(document.getElementById('kids-card').style.display === 'none', 'kids card should be hidden until entered');
+  showSettingsPage('kids');
+  assert(document.getElementById('settings-menu').style.display === 'none', 'menu should hide on sub page');
+  assert(document.getElementById('kids-card').style.display === '', 'kids card should show after entering');
+  showSettingsMenu();
+  assert(document.getElementById('settings-menu').style.display === '', 'back should return to menu');
+  assert(document.getElementById('kids-card').style.display === 'none', 'kids card should hide after back');
+  // 8b2. 管理页数字卡片点进筛选：点“待确认”即按待确认筛列表，不抛错
+  mgOpenCard('pending');
+  assert(mgCardFilter === 'pending', 'card filter should be pending after clicking pending card');
+  assert(document.getElementById('mg-card-filter').style.display === '', 'card filter line should show');
+  mgClearCardFilter();
+  assert(mgCardFilter === null, 'card filter should clear');
+  // 8c. 科目下拉：菜单默认收起，点开显示，选科后收起并切到该科
+  assert(document.getElementById('subject-nav').style.display === 'none', 'subject menu should start collapsed');
+  toggleSubjectDrop({ stopPropagation() {} });
+  assert(document.getElementById('subject-nav').style.display === 'block', 'subject menu should open on toggle');
+  showSubject('语文');
+  assert(document.getElementById('subject-nav').style.display === 'none', 'subject menu should close after picking');
+  assert(document.getElementById('subject-drop-btn').textContent.includes('语文'), 'drop button should show current subject');
   // 9. 仅显示 AI 预判的错题：默认全显；勾选后只剩做错的（未确认草稿+已确认错题），
   // 全对的隐藏；未确认计数、全选都跟筛选走；取消勾选恢复全部
   const wrongDraft = { id: 101, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',

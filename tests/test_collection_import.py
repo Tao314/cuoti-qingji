@@ -477,7 +477,7 @@ INSERT INTO questions (profile_id, subject, question_text, correct_answer)
 # ---------- 进错题库 → 每天复习能跑（现有接口） ----------
 def test_bank_and_daily_review_run(monkeypatch):
     """最小可用复习：进库的题出现在 /api/today；旧 /api/reviews 答对推进一档，
-    15 分钟封顶是 daily_limit（复习页用今天剩余时间算）。"""
+    （不限量不限时，到期题全返回）。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)

@@ -118,13 +118,14 @@ def test_idempotent_review_not_double_counted():
     assert client.get(f"/api/questions/{q['id']}?profile=1").json()["correct_count"] == 1
 
 
-def test_today_15min_hard_stop_and_weak_points():
+def test_today_no_quantity_or_time_cap_and_weak_points():
+    # 不限量不限时：3 道 hard 题全返回，不按题量/时间截断
     for i in range(3):
         q = _mk(profile=2)
         client.put(f"/api/questions/{q['id']}?profile=2",
                    json={"next_review_date": date.today().isoformat(), "difficulty": "hard"})
     t = client.get("/api/today?profile=2").json()
-    # 四年级限 3 道、15 分钟；hard 每道 3 分钟，3 道=9 分钟内
-    assert t["minutes_used"] <= 15 and len(t["questions"]) <= 3
+    assert "minutes_used" not in t and "minutes_budget" not in t
+    assert len(t["questions"]) == 3 and t["total_due"] == 3
     w = client.get("/api/weak-points?profile=2").json()
     assert any(x["knowledge_point"] == "去括号" for x in w)

@@ -22,7 +22,7 @@ ensure_login(client)
 def _profile():
     r = client.post("/api/profiles", json={
         "name": "管理测试-" + uuid.uuid4().hex[:6], "grade": "初三",
-        "daily_limit": 5, "subjects": ["数学", "语文"]})
+        "subjects": ["数学", "语文"]})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 

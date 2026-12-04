@@ -442,8 +442,8 @@ def test_two_tabs_one_session():
     assert n == 1
 
 
-def test_session_expired_rejects(monkeypatch):
-    """15 分钟超时拒绝：deadline 过了，next 返回 expired 不给题，answer 400 不记分。"""
+def test_session_no_timeout(monkeypatch):
+    """不限时：deadline_at 是过去时间也不过期，next 照常给题，answer 照常记分。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     q = _mk(profile=1)
@@ -453,35 +453,33 @@ def test_session_expired_rejects(monkeypatch):
     with appmod.conn() as c:
         c.execute("UPDATE review_sessions SET deadline_at=? WHERE id=?", (past, sess["id"]))
     nxt = client.get(f"/api/review/next?profile=1&session_id={sess['id']}").json()
-    assert nxt["status"] == "expired" and nxt["question"] is None
+    assert nxt["status"] == "active" and nxt["question"] is not None
     r = _answer(q["id"], 1, sess["id"], "correct", "exp-1")
-    assert r.status_code == 400
+    assert r.status_code == 200, r.text
     got = client.get(f"/api/questions/{q['id']}?profile=1").json()
-    assert got["interval_stage"] == 0 and got["total_review_count"] == 0
+    assert got["interval_stage"] == 1 and got["total_review_count"] == 1
 
 
 def test_session_refresh_does_not_reset():
-    """刷新不重置：GET /api/review/session 恢复同一场次，剩余时间不回到 900。"""
+    """刷新不重置：GET /api/review/session 恢复同一场次；不限时，不返回剩余时间。"""
     _clean(1)
     s1 = _start(profile=1)
     s2 = client.get("/api/review/session?profile=1").json()["session"]
     assert s2 is not None and s2["id"] == s1["id"]
-    assert s2["remaining_seconds"] <= s1["remaining_seconds"]
-    assert s2["remaining_seconds"] <= 900
+    assert s2["status"] == "active" and "remaining_seconds" not in s2
     s3 = _start(profile=1)
     assert s3["id"] == s1["id"]
 
 
 def test_review_overview_shape():
-    """overview：900 秒上限、剩余时间、完成数、估算道数、软目标 4-6 道（初三）。"""
+    """overview：不限量不限时——完成数/待复习数/状态/场次，不返回剩余时间、估算道数、目标道数。"""
     _clean(1)
     ov = client.get("/api/review/overview?profile=1").json()
-    assert ov["daily_limit_seconds"] == 900
-    assert ov["remaining_seconds"] == 900
-    assert ov["completed_count"] == 0
-    assert ov["target_min"] == 4 and ov["target_max"] == 6
+    assert ov["completed_count"] == 0 and ov["total_due"] == 0
     assert ov["status"] == "not_started"
+    for k in ("daily_limit_seconds", "remaining_seconds", "estimated_question_count",
+              "target_min", "target_max"):
+        assert k not in ov, k
     sess = _start(profile=1)
     ov = client.get("/api/review/overview?profile=1").json()
     assert ov["status"] == "active" and ov["session"]["id"] == sess["id"]
-    assert 0 < ov["remaining_seconds"] <= 900

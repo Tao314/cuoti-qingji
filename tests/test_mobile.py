@@ -2,8 +2,9 @@
 
 根因（2026-12-02 Tristan 真机报）：旧 720px 媒体查询里 nav 是 flex 横排，
 但 #subject-nav 是块级 div，学科链接仍竖排堆叠，首页链接被拉伸成高块；
-孩子档案/当前用户各占一行堆在绿区。修法：断点改 768px，#subject-nav
-display:contents 让学科链接成为 nav 的直接 flex 项，档案/用户并排一行。
+孩子档案/当前用户各占一行堆在绿区。修法：断点改 768px，档案/用户并排一行。
+2026-12-04：科目收进“科目”下拉（#subject-nav 是 fixed 定位的下拉菜单，
+不再是 nav 里的直接 flex 项），顶栏只留主入口。
 """
 import os
 import re
@@ -36,7 +37,7 @@ def test_mobile_nav_is_one_horizontal_scroll_row():
     assert "aside nav{display:flex" in block.replace(" ", "").replace("\n", "") or \
         re.search(r"aside nav\{[^}]*display:flex", block)
     assert "overflow-x:auto" in block
-    assert "#subject-nav{display:contents}" in block.replace(" ", "")
+    assert "#subject-nav{display:contents}" not in block.replace(" ", "")
     assert "white-space:nowrap" in block
     assert "flex:0 0 auto" in block
 
@@ -63,3 +64,15 @@ def test_desktop_sidebar_unchanged():
     desktop = css.split("@media")[0]
     assert "aside{width:216px" in desktop.replace(" ", "")
     assert "height:100vh" in desktop
+
+
+def test_subject_dropdown_menu():
+    """科目下拉：导航里只有一个“科目”入口（subject-drop-btn），学科链接收进
+    #subject-nav 下拉菜单（fixed 定位，不被横滑导航裁掉）；菜单里的链接仍是
+    showSubject 动态生成，不写死科目。"""
+    html, css = _css()
+    assert 'id="subject-drop-btn"' in html
+    assert 'toggleSubjectDrop' in html
+    assert 'id="subject-nav" class="nav-drop-menu"' in html
+    assert ".nav-drop-menu{position:fixed" in css.replace(" ", "")
+    assert "showSubject(" in html

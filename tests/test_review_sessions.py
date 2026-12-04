@@ -1,4 +1,4 @@
-"""每日复习场次专项：开始/恢复/结束/超时/优先级/混排/提示/历史。"""
+"""每日复习场次专项：开始/恢复/结束/优先级/混排/提示/历史（不限时不限量）。"""
 import asyncio
 import os
 import sys
@@ -98,16 +98,13 @@ def _answer(qid, profile, session_id, result, key, duration=30):
         "result": result, "duration_seconds": duration, "idempotency_key": key})
 
 
-def test_start_deadline_is_15_minutes_and_finish():
-    """开始：deadline = started_at + 15 分钟；主动结束写 completed + ended_at，
+def test_start_no_deadline_and_finish():
+    """开始：不设 deadline、不返回剩余时间；主动结束写 completed + ended_at，
     结束后 next 返回 completed，不再给题。"""
     _clean(1)
     s = _start(profile=1)
     assert s["status"] == "active"
-    assert 0 < s["remaining_seconds"] <= 900
-    started = datetime.fromisoformat(s["started_at"])
-    deadline = datetime.fromisoformat(s["deadline_at"])
-    assert (deadline - started).total_seconds() == 900
+    assert not s["deadline_at"] and "remaining_seconds" not in s
     r = client.post("/api/review/finish", json={"profile": 1, "session_id": s["id"]})
     assert r.status_code == 200, r.text
     assert r.json()["status"] == "completed" and r.json()["ended_at"]
@@ -204,18 +201,17 @@ def test_hint_idempotent_same_first_step(monkeypatch):
     assert r1.json()["hint"] == r2.json()["hint"] == "2x+6=14"
 
 
-def test_overview_estimate_from_real_durations(monkeypatch):
-    """overview 估算：按剩余时间和近期实际耗时中位数算；答过一道 60 秒的题，
-    估算道数 = 剩余秒数 // 60。"""
+def test_overview_counts_completed_and_due(monkeypatch):
+    """overview 只计数：答过 1 道，completed_count=1；不限时，不估算道数。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
-    q = _mk(text="估算题：2(x+3)=14，x=?")
+    q = _mk(text="计数题：2(x+3)=14，x=?")
     sess = _start(profile=1)
     assert _answer(q["id"], 1, sess["id"], "correct", "ov-1", duration=60).status_code == 200
     ov = client.get("/api/review/overview", params={"profile": 1}).json()
-    assert ov["completed_count"] == 1
-    assert ov["estimated_question_count"] == ov["remaining_seconds"] // 60
-    assert ov["daily_limit_seconds"] == 900
+    assert ov["completed_count"] == 1 and ov["total_due"] == 0
+    for k in ("estimated_question_count", "remaining_seconds", "daily_limit_seconds"):
+        assert k not in ov, k
 
 
 def test_review_history_lists_answers(monkeypatch):

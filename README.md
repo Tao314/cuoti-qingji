@@ -118,7 +118,7 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 - `POST /api/questions/cleanup-empty-drafts?profile=`（一键清理该档案下题目为空的草稿/失败题，已确认的不动，返回删掉的数量）
 - `POST /api/questions/{id}/re-recognize?profile=`（重试识别：用已存原图再调一次视觉，不用重新上传；失败也返回 200 + failed，429 时警告写清等一两分钟再点重试；一道有效题都没认出来时不动原题文本）
 - `POST /api/questions/{id}/confirm?profile=`（题目+正确答案必填）
-- `GET /api/today?profile=`（15 分钟硬停，按 simple 1 / normal 2 / hard 3 分钟权重）
+- `GET /api/today?profile=`（不限量不限时，到期题全返回）
 - `POST /api/reviews`（idempotency_key 防重复）
 - `GET /api/questions?profile=&subject=&status=` / `GET /api/questions/{id}` / `PUT /api/questions/{id}` / `DELETE /api/questions/{id}`
 - `POST /api/questions/{id}/ask` / `GET /api/questions/{id}/qa`

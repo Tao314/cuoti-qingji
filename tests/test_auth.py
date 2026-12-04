@@ -121,7 +121,7 @@ def test_user_role_same_permissions_except_user_management_and_password():
     assert viewer.get("/api/admin/review-queue?profile=1").status_code == 200
     assert viewer.post(f"/api/admin/review/{q['id']}",
                        json={"profile": 1, "action": "approve"}).status_code == 200
-    assert viewer.put(f"/api/profiles/1", json={"daily_limit": 9}).status_code == 200
+    assert viewer.put(f"/api/profiles/1", json={"name": "viewer改名"}).status_code == 200
     q2 = _mk_confirmed(profile=1)
     # 删除改软删且仅管理员能删：普通用户 403，管理员 200（进回收站）
     assert viewer.delete(f"/api/questions/{q2['id']}?profile=1").status_code == 403
