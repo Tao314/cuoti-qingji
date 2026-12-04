@@ -1,8 +1,9 @@
 """界面一期（2026-12-04 Tristan 定，按 ChatGPT 评审方案第一期）：
 
 1. 侧栏重构：桌面端保留左侧深绿侧栏，按分组排——顶部标题（点回首页）+
-   孩子选择；学习分组：学习总览（首页）、错题重练；管理分组：管理中心
-   （系统设置入口）。科目▾退出全局导航，学科改各页内筛选，学科页本身保留、
+   孩子选择；学习分组：错题重练；管理分组：管理中心
+   （系统设置入口）。2026-12-04 Tristan 定：学习总览入口不要，侧栏不放，
+   点标题「学霸错题本」进总览页（总览页本身保留）。科目▾退出全局导航，学科改各页内筛选，学科页本身保留、
    从首页学科卡片进；科目下拉 JS 不删，学科页内部筛选还要用。
 2. 手机底部导航：手机端取消常驻侧栏，改底部固定导航，最多 4 个入口
    （总览 / 错题重练 / 管理中心），孩子选择放顶栏；主区底部留安全间距。
@@ -41,8 +42,9 @@ def _settings_menu():
 # ---------- 1. 侧栏重构 ----------
 
 def test_sidebar_groups_and_entries():
-    """侧栏分组：学习（学习总览、错题重练）、管理（管理中心）；孩子选择在顶部；
-    标题点回首页；科目▾不在导航里。"""
+    """侧栏分组：学习（错题重练）、管理（管理中心）；孩子选择在顶部；
+    标题点回首页；科目▾不在导航里。2026-12-04 Tristan 定：学习总览入口
+    不要，侧栏不放，点标题进总览页。"""
     nav = _aside_nav()
     assert 'id="profile-btn"' in nav  # 孩子选择保留在侧栏顶部
     assert nav.index('id="profile-btn"') < nav.index("学习")
@@ -50,11 +52,11 @@ def test_sidebar_groups_and_entries():
     assert nav.index("学习") < nav.index("错题重练")
     assert nav.index("错题重练") < nav.index("管理")
     assert nav.index("管理") < nav.index("管理中心")
-    assert 'data-page="home"' in nav and "学习总览" in nav
+    assert 'data-page="home"' not in nav and "学习总览" not in nav
     assert 'data-page="review"' in nav and "错题重练" in nav
     assert 'data-page="settings"' in nav and "管理中心" in nav
     assert "系统设置" not in nav  # 入口改叫管理中心
-    assert 'id="subject-drop-btn"' not in nav
+    assert 'id="subject-drop-btn"' in nav  # 学科 ▾ 下拉，紧挨着孩子选择
     assert "工具" not in nav and "家长" not in nav  # 旧分组名已换掉
 
 
@@ -106,8 +108,9 @@ def test_mobile_sidebar_visible_top_nav():
     assert "aside{width:100%;height:auto;position:static" in compact
     assert "asidenav{display:flex" in compact
     assert "main{padding:12px;" in compact
-    # 侧栏分组还在：学习组/管理组
-    assert "学习总览" in HTML and "错题重练" in HTML and "管理中心" in HTML
+    # 侧栏分组还在：学习组/管理组（学习总览入口已撤，点标题进总览页）
+    assert "错题重练" in HTML and "管理中心" in HTML
+    assert "学习总览" not in _aside_nav()
 
 
 def test_mobile_profile_dropdown_not_hidden():
@@ -122,9 +125,10 @@ def test_mobile_profile_dropdown_not_hidden():
     assert "toggleProfileDrop" in nav
     assert 'id="profile-nav" class="nav-drop-menu"' in HTML
     assert "renderProfileNav" in HTML and "selectProfile" in HTML
-    # 科目下拉已从导航拿掉：导航里没有科目按钮，残留的菜单容器/JS 只供学科页内部用
-    assert 'id="subject-drop-btn"' not in nav
-    assert 'id="subject-drop"' not in nav
+    # 学科下拉也在导航里，照孩子下拉同一套做法，紧挨着孩子选择
+    assert 'id="subject-drop-btn"' in nav
+    assert 'id="subject-drop"' in nav
+    assert nav.index('id="profile-btn"') < nav.index('id="subject-drop-btn"')
 
 
 # ---------- 3. 管理中心分区 ----------

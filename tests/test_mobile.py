@@ -67,9 +67,10 @@ def test_topbar_first_row_user_right_aligned():
     assert 'id="profile-btn"' in nav
     assert '<select id="profile"' not in html
     assert 'select#profile' not in css
-    # 科目▾不在导航里了（退出全局导航），但菜单容器和 JS 函数留着供学科页内部用
-    assert 'id="subject-drop-btn"' not in nav
-    assert 'id="subject-drop"' not in nav
+    # 学科 ▾ 在导航里了（2026-12-04 18:32：照孩子下拉同一套做法），紧挨着孩子选择
+    assert 'id="subject-drop-btn"' in nav
+    assert 'id="subject-drop"' in nav
+    assert nav.index('id="profile-btn"') < nav.index('id="subject-drop-btn"')
     # 没有顶栏孩子按钮了（底部导航撤掉时一起撤掉），孩子选择只在侧栏
     assert 'id="mobile-profile-btn"' not in html
     # 孩子菜单和科目菜单同一套 .nav-drop-menu
@@ -96,17 +97,22 @@ def test_desktop_sidebar_unchanged():
 
 
 def test_subject_dropdown_menu():
-    """科目下拉（2026-12-04 一期）：科目▾退出全局导航，导航里不再有科目入口；
-    但下拉的 JS 一个不删（toggleSubjectDrop / renderSubjectNav / loadSubject /
-    showSubject 都留着），学科页内部筛选还要用；学科页改从首页学科卡片进。"""
+    """学科下拉（2026-12-04 18:32 Tristan 定）：侧栏一个「学科 ▾」入口，照孩子
+    下拉同一套做法（a 按钮 + fixed 菜单 #subject-nav，点开列各科，点一科进学科
+    页）；学科 ▾ 紧挨着孩子选择放；学科页仍可从首页学科卡片进。"""
     html, css = _css()
     nav = html.split("<nav>")[1].split("</nav>")[0]
-    assert 'id="subject-drop-btn"' not in nav
-    assert 'id="subject-drop"' not in nav
+    assert 'id="subject-drop-btn"' in nav
+    assert 'id="subject-drop"' in nav
+    assert "学科 ▾" in nav
+    assert 'onclick="toggleSubjectDrop(event)"' in nav
+    between = nav.split('id="profile-btn"')[1].split('id="subject-drop-btn"')[0]
+    assert between.count("<a") == 1 and 'class="sub"' not in between
     for fn in ("function toggleSubjectDrop", "function renderSubjectNav",
                "function loadSubject", "function showSubject"):
         assert fn in html, fn
     assert 'id="subject-nav" class="nav-drop-menu"' in html
+    assert 'id="profile-nav" class="nav-drop-menu"' in html
     assert ".nav-drop-menu{position:fixed" in css.replace(" ", "")
     # 首页各科卡片点得进学科页
     assert "showSubject('" in html
@@ -115,11 +121,14 @@ def test_subject_dropdown_menu():
 
 def test_title_goes_home_no_home_nav_link():
     """2026-12-04 Tristan 定：点标题回首页；用户名边上不带「管理员」字样。
-    2026-12-04 一期：侧栏学习分组里加「学习总览」（首页）入口，标题回首页保留。"""
+    2026-12-04 18:32 Tristan 定：学习总览入口不要，侧栏不放 home 入口，
+    点标题「学霸错题本」进总览页；标题在手机端顶栏里也一样点得进。"""
     html, css = _css()
-    assert 'data-page="home"' in html  # 一期侧栏学习分组：学习总览
+    assert 'data-page="home"' not in html  # 侧栏不再有学习总览入口
+    assert "学习总览" not in html.split("<nav>")[1].split("</nav>")[0]
     assert "show('home')" in html  # 标题 onclick 回首页
     assert 'onclick="show(\'home\')"' in html
+    assert "学霸错题本" in html
     assert ".aside-head h1{margin:0;cursor:pointer}" in css
     assert "$('me-name').textContent=me.username;" in html
     assert "me.username+'（'" not in html

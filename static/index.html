@@ -20,12 +20,11 @@ aside h1{font-size:17px;margin:2px 0;color:#f0fdf4;white-space:nowrap}
    不再是原生 select 输入框样式；按钮走 aside a 的导航链接样式） */
 aside nav a#profile-btn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px;flex:0 0 auto}
 aside .sub{font-size:12px;color:#86efac;margin:14px 6px 6px}
-#subject-nav-list{display:contents}
 aside a{display:block;color:#dcfce7;text-decoration:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
 aside a:hover{background:#166534}
 aside a.on{background:#166534;color:#fff;font-weight:600}
 aside select{width:100%;padding:8px;border:1px solid #166534;border-radius:8px;background:#052e16;color:#dcfce7;margin-top:4px}
-/* 科目下拉菜单（2026-12-04：科目收进“科目”一个入口，点开再选；fixed 定位，不被横滑导航裁掉） */
+/* 科目下拉菜单（2026-12-04：学科收进“学科 ▾”一个入口，点开再选；fixed 定位，不被横滑导航裁掉） */
 .nav-drop-menu{position:fixed;z-index:50;min-width:160px;background:#14532d;border:1px solid #166534;border-radius:8px;padding:4px;box-shadow:0 4px 12px rgba(0,0,0,.3)}
 .nav-drop-menu a{display:block;color:#dcfce7;text-decoration:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
 .nav-drop-menu a:hover{background:#166534}
@@ -126,20 +125,23 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   <button class="sm" style="background:#052e16;color:#dcfce7" onclick="logout()">登出</button></div>
   </div>
   <!-- 侧栏分组（2026-12-04 一期）：顶部标题点回首页 + 孩子选择；学习分组：
-       学习总览（首页）、错题重练；管理分组：管理中心（系统设置入口）。
+       错题重练；管理分组：管理中心（系统设置入口）。
+       2026-12-04 Tristan 定：学习总览入口不要，侧栏不放，点标题「学霸错题本」
+       进总览页（总览页本身保留，标题点回首页的行为桌面/手机都一样）。
        科目▾不再是全局导航（学科改各页内筛选，学科页从首页学科卡片进）；
        科目下拉的 JS（toggleSubjectDrop、loadSubject 等）留着，学科页内部筛选还要用。
        2026-12-04 修“学科页没了”：一期撤掉科目▾后，学科页唯一入口是首页
        “各科统计”里的统计行——行上没有任何可点的样子，手机上 title 也看不见，
-       等于没入口；所以侧栏加回“学科”分组，每科一行直接进学科页（不是下拉），
-       首页卡片行也加“进入 ›”。 -->
+       等于没入口；所以侧栏加回“学科”分组，首页卡片行也加“进入 ›”。
+       2026-12-04 18:32 Tristan 定：学科分组改成一个「学科 ▾」下拉，照孩子
+       下拉同一套做法（a 按钮 + fixed 菜单 #subject-nav），点开列各科，点一科
+       进学科页；不要每科占一行，省地方。2026-12-04 18:33：学科 ▾ 紧挨着孩子
+       选择放（两个下拉相邻，桌面竖排、手机横排都挨在一起）。 -->
   <nav>
     <div class="nav-drop" id="profile-drop"><a id="profile-btn" onclick="toggleProfileDrop(event)">孩子 ▾</a></div>
+    <div class="nav-drop" id="subject-drop"><a id="subject-drop-btn" onclick="toggleSubjectDrop(event)">学科 ▾</a></div>
     <div class="sub">学习</div>
-    <a data-page="home" onclick="show('home')">学习总览</a>
     <a data-page="review" onclick="show('review')">错题重练</a>
-    <div class="sub">学科</div>
-    <div id="subject-nav-list"></div>
     <div class="sub">管理</div>
     <a data-page="settings" onclick="show('settings')">管理中心</a>
   </nav>
@@ -482,7 +484,8 @@ function errOpts(sel,allowPending){ const list=allowPending?ERR_TYPES:ERR_TYPES_
   return '<option value="">— 未填 —</option>'+list.map(t=>`<option value="${t}"${errOptTitle(t)} ${t===sel?'selected':''}>${t}</option>`).join(''); }
 function setSec(id,d){ const el=$(id); if(el) el.style.display=d; }
 function setTitle(t){ const el=$('page-title'); if(el) el.textContent=t; }
-// 科目下拉（2026-12-04：顶栏只留主入口，科目收进“科目”一个入口，点开再选；
+// 科目下拉（2026-12-04：学科收进“学科 ▾”一个入口，点开再选；和孩子下拉
+// 同一套做法（a 按钮 + fixed 菜单），外观、点开方式、交互都照孩子选择下拉来；
 // 菜单 fixed 定位在按钮下方，不被横滑导航裁掉；选科后页面不变，只是入口合并）。
 let _subjDropBound=false;
 function closeSubjectDrop(){ const m=$('subject-nav'); if(m) m.style.display='none'; }
@@ -500,8 +503,8 @@ function toggleSubjectDrop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation();
     if(r){ m.style.left=Math.max(8,Math.min(r.left,vw-170))+'px'; m.style.top=(r.bottom+4)+'px'; } }catch(err){}
   if(m) m.style.display='block'; }
 function renderSubjectNav(){ const html=curSubjects.map(s=>`<a data-subject="${esc(s)}" onclick="showSubject('${esc(s)}')">${esc(s)}</a>`).join('');
-  $('subject-nav').innerHTML=html; const l=$('subject-nav-list'); if(l) l.innerHTML=html;
-  document.querySelectorAll('#subject-nav a, #subject-nav-list a').forEach(a=>a.classList.toggle('on',a.dataset.subject===curSubject)); }
+  $('subject-nav').innerHTML=html;
+  document.querySelectorAll('#subject-nav a').forEach(a=>a.classList.toggle('on',a.dataset.subject===curSubject)); }
 // 孩子档案下拉（2026-12-04：和科目▾同一套自定义下拉——按钮走 aside a 的
 // 导航链接样式，点开是 fixed 菜单；原生 select 输入框样式已去掉）。
 let _profDropBound=false;
@@ -542,7 +545,7 @@ function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'�
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
   loadSubject(sub); window.scrollTo(0,0); }
 function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
-  closeSubjectDrop(); closeProfileDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent='科目 ▾'; _sb.classList.remove('on'); }
+  closeSubjectDrop(); closeProfileDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent='学科 ▾'; _sb.classList.remove('on'); }
   setAddBtn(false);
   // 2026-12-03：未确认草稿只在学科页错题列表里出现（loadSubject 按当前学科渲染）；
   // 首页/重练/回收站/设置不显示草稿，各页只显示自己该显示的题。

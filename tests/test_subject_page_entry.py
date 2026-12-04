@@ -18,15 +18,24 @@ def _html():
 
 
 def test_sidebar_has_subject_group_entries():
-    """侧栏“学科”分组里每科一行，点进学科页；不是下拉按钮。"""
+    """侧栏学科入口是一个「学科 ▾」下拉（2026-12-04 18:32 Tristan 定，照孩子
+    下拉同一套做法：a 按钮 + fixed 菜单 #subject-nav），点开列各科，点一科
+    进学科页；不再是每科一行。2026-12-04 18:33：学科 ▾ 紧挨着孩子选择放。"""
     html = _html()
     nav = html.split("<nav>")[1].split("</nav>")[0]
-    assert '<div class="sub">学科</div>' in nav
-    assert 'id="subject-nav-list"' in nav
-    assert 'id="subject-drop-btn"' not in nav
-    # renderSubjectNav 同时写可见列表和旧隐藏菜单（下拉 JS 留着供学科页内部用）
-    seg = html.split("function renderSubjectNav")[1][:500]
-    assert "subject-nav-list" in seg
+    assert 'id="subject-drop-btn"' in nav
+    assert "学科 ▾" in nav
+    assert 'onclick="toggleSubjectDrop(event)"' in nav
+    assert 'id="subject-nav-list"' not in nav
+    assert '<div class="sub">学科</div>' not in nav
+    # 学科 ▾ 紧挨着孩子选择：两者之间没有别的入口/分组标题
+    # （between 末尾的 1 个 <a 是学科按钮自己的开头）
+    between = nav.split('id="profile-btn"')[1].split('id="subject-drop-btn"')[0]
+    assert between.count("<a") == 1 and 'class="sub"' not in between
+    # renderSubjectNav 只写 fixed 菜单，不再写行内列表
+    seg = html.split("function renderSubjectNav")[1][:400]
+    assert "subject-nav-list" not in seg
+    assert "$('subject-nav').innerHTML" in seg
 
 
 def test_home_subject_cards_have_enter_affordance():
