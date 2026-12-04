@@ -182,7 +182,7 @@ def test_grade_priority_order():
         ["小学四年级", "初三", "高一"]
     meta = client.get("/api/knowledge-points/library/meta").json()
     assert json.loads(meta["priority_grades"]) == ["小学四年级", "初三"]
-    assert meta["phase"] == "2"
+    assert meta["phase"] == "3"
 
 
 def test_kp_tree_is_global_not_per_child():
@@ -213,14 +213,18 @@ def test_kp_tree_is_global_not_per_child():
 
 
 def test_phase3_phase4_stubs_only():
-    """阶段三/四只留接口、不实做：导入来源只报规划（cn-math-taxonomy 453 点、
-    CC BY-NC 4.0、要署名），没有导入动作；前置查询只报待做，不返回假图谱。"""
+    """阶段三已落地（2026-12-04）：导入来源返回真状态（点数/边数从库里实时数，
+    CC BY-NC 4.0、要署名）；前置查询返回真边，不再是空列表存根。
+    阶段四只剩薄弱分析/回溯诊断待做，前置查询本身已接真数据。"""
     src = client.get("/api/knowledge-points/library/import-sources").json()
-    assert src["status"] == "planned"
     assert src["sources"][0]["id"] == "cn-math-taxonomy"
-    assert src["sources"][0]["points"] == 453
     assert src["sources"][0]["license"] == "CC BY-NC 4.0"
     assert src["sources"][0]["attribution_required"] is True
+    assert src["status"] in ("planned", "imported")
+    with appmod.conn() as c:
+        n = c.execute("SELECT COUNT(*) FROM knowledge_points"
+                      " WHERE external_id IS NOT NULL AND external_id<>''").fetchone()[0]
+    assert src["sources"][0]["points"] == n
     pre = client.get("/api/knowledge-points/math-alg-distributive/prerequisites").json()
-    assert pre["status"] == "planned" and pre["prerequisites"] == []
+    assert pre["status"] == "ready" and isinstance(pre["prerequisites"], list)
     assert client.get("/api/knowledge-points/no-such-kp/prerequisites").status_code == 404

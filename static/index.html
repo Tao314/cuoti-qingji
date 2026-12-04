@@ -182,7 +182,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div id="subject-list"></div></div>
     <div class="card" id="edit-card" style="display:none"><h3>编辑错题</h3>
       <label>题目</label><textarea id="e-q" rows="2"></textarea>
-      <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解（手写错误答案，原样）</label><textarea id="e-s" rows="2"></textarea></div><div class="ans-box right"><label>正确答案</label><textarea id="e-a" rows="2"></textarea></div></div>
+      <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><textarea id="e-s" rows="2"></textarea></div><div class="ans-box right"><label>正确答案</label><textarea id="e-a" rows="2"></textarea></div></div>
       <label>看到的错</label><input id="e-o">
       <label>AI 推测错因（可空）</label><input id="e-e">
       <label>知识点（逗号分隔）</label><input id="e-k">
@@ -367,6 +367,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     </div>
     <div class="card" id="settings-card-version" style="display:none"><h3>版本</h3>
       <p class="muted" id="version-line-settings">错题轻记 · 加载中…</p>
+      <p class="muted">知识点库来源：<a href="https://github.com/xiaoyang111222/cn-math-taxonomy" target="_blank" rel="noopener">cn-math-taxonomy</a>（CC BY-NC 4.0）</p>
     </div>
   </section>
   <footer class="muted" id="version-line" style="text-align:center;padding:8px 0 24px">错题轻记 · 加载中…</footer>
@@ -1587,7 +1588,7 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   ${failed?`<button class="ghost" onclick="retryRecognize(${id},this)">重试识别</button> <span class="muted">用已存的原图再识别一次，不用重新上传；GLM 限流时等一两分钟再点。</span>`:''}
   ${imgRecognize?`<button onclick="recognizeCard(${id},this)">识别错题</button> <span class="muted">拿这张单题切片图再识别一次：判对错、转文字、给正确答案、分析错因、关联知识点。</span>`:textRecognize?`<button onclick="recognizeCard(${id},this)">识别错题</button> <span class="muted">没图走文本识别：补错因、知识点、步骤；正确答案请在下面手填。</span>`:''}
   <label class="req">题目</label><textarea id="d-q-${id}" rows="2">${esc(q.question_text||'')}</textarea>
-  <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解（手写错误答案，原样）</label><textarea id="d-s-${id}" rows="2">${esc(q.student_answer||'')}</textarea></div><div class="ans-box right"><label class="req">正确答案</label><textarea id="d-a-${id}" rows="2">${esc(q.correct_answer||'')}</textarea></div></div>
+  <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><textarea id="d-s-${id}" rows="2">${esc(q.student_answer||'')}</textarea></div><div class="ans-box right"><label class="req">正确答案</label><textarea id="d-a-${id}" rows="2">${esc(q.correct_answer||'')}</textarea></div></div>
   ${answerHintHtml(q)}
   ${cleanHtml(q)}
   ${textEntryExtraHtml(q)}

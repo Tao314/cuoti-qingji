@@ -35,7 +35,7 @@
 - 新增：PDF/Word 也能导入（2026-12-03）——上传支持 .pdf/.docx（.doc 不支持，提示转 .docx）；PDF 用 PyMuPDF 按页转图走同一视觉识别（最多 10 页、超页提示），Word 用 python-docx 按题号切题（没题号整篇算一道、最多 30 块，不调视觉）；三路共用同一识别管线、同一草稿卡、同一确认流程；依赖加 PyMuPDF>=1.24、python-docx>=1.1
 - 新增：确认两层 + 判重——识别确认（核对题干/答案）→ 收录确认（勾选进题库），建草稿时就建分析任务（有题干或孩子答案都建，Worker 异步跑、只补空字段，确认时正确答案已预填、只核对改错，确认后不再重复建）；confirm 时按题干查重（去空白/标点后相同或前 30 字相同算重复），命中只提示、不自动删/合并，重复记录记 question_relations
 - 新增：AI 后台任务队列——ai_tasks 持久化队列 + 单进程内轻量 Worker（启动时跑、5 秒轮询）；分析只传题目+孩子答案+家长确认答案（文本模型、不传图），只做错因+知识点+步骤（正确答案第一阶段已给），只补空字段、人工已填不覆盖，失败有限重试 3 次，空结果也算失败；启动时把超时 10 分钟的 processing 任务放回 pending；GET /api/analysis/tasks、POST /api/analysis/{id}/retry
-- 新增：分类第一期——学科（必选）+ 标准知识点（1 主最多 2 辅）+ 主错因（7 类固定：概念不清、知识遗忘、方法错误、审题错误、计算错误、表达错误、粗心失误，加待判断；可选一个次错因）；第二阶段分析时后端按年级+学科筛候选知识点名给 AI 选，AI 不能编新 ID，后端按名/别名映射并校验适用年级；匹配状态 matched/pending/unmatched，未匹配保留自由文字、允许自定义，仍算分析成功；人工改的分类优先，重新分析不覆盖；错题库按知识点/错因/匹配状态筛选；标准知识点库先内置 35 点种子（九个学科常用知识点），453 点全量导入是第二期；来源许可和数据版本记在 /api/knowledge-points/library/meta
+- 新增：分类第一期——学科（必选）+ 标准知识点（1 主最多 2 辅）+ 主错因（7 类固定：概念不清、知识遗忘、方法错误、审题错误、计算错误、表达错误、粗心失误，加待判断；可选一个次错因）；第二阶段分析时后端按年级+学科筛候选知识点名给 AI 选，AI 不能编新 ID，后端按名/别名映射并校验适用年级；匹配状态 matched/pending/unmatched，未匹配保留自由文字、允许自定义，仍算分析成功；人工改的分类优先，重新分析不覆盖；错题库按知识点/错因/匹配状态筛选；标准知识点库先内置 35 点种子（九个学科常用知识点），453 点子集导入是第三期（2026-12-04 已导：数学 124 + 语文 146 + 英语语法/词汇 66 + 科学 48，含先修闭包向上 2 层，共 634 点、906 条先修边；语文课文式点按 domain 聚合为 4 组；AI 候选名带 external_id 编号，匹配先认编号、认不上标待归类）；来源许可和数据版本记在 /api/knowledge-points/library/meta
 - 新增：提示词两段式——每环节提示词分任务说明（家长可改，存 ai_prompt_configs 表 + ai_prompt_history 历史表，版本号+1）+ 输出格式（固定只读，代码常量 OUTPUT_FORMATS，调用时统一 build_system_prompt 拼接）；正文一字不动；格式部分前端不可改、后端不接受前端传来的格式覆盖；保存即生效（内存缓存）、恢复默认也产生新版本、试运行验 JSON 不每次调 AI；AI 调用日志只记环节/版本/模型/结果，不存完整提示词
 - 数据库：questions 加生命周期字段（collection_status/analysis_status/review_status/consecutive_wrong/total_review_count/last_review_at/mastered_at/archived_at/deleted_at/difficult 等，老库自动加列）；reviews 加 session_id/stage_before/stage_after/hint_used/independent_correct；新表 ai_tasks、question_relations、review_sessions、review_hints、ai_prompt_configs、ai_prompt_history、knowledge_points、question_knowledge_points、student_knowledge_stats、student_knowledge_summaries；删除改软删（只管理员，回收站可恢复/彻底删）
 - 最小可用线（2026-12-03 Tristan 定）：本次验收范围是导入（拍照/PDF/Word）→ 确认（两层+判重）→ 分析（逐题+知识点匹配+错因分类）→ 进错题库 → 每天复习（现有 /api/today + /api/reviews，15 分钟封顶、艾宾浩斯 1/2/4/7/15/30 天推进）；复习场次控制等新引擎表和接口已建好留作基础，验收时不算在内；变式验证接入掌握、知识点总结生成、薄弱 Top 10、打印、菜单重排、流程说明、知识图谱 453 点导入都留后面，等导入线验收通过再开工
@@ -159,3 +159,5 @@ bash scripts/test-full.sh   # 全量：pytest + 启动冒烟（/api/health）
 端口 **8100**（fund 8000、vin-rouge 9000、Argus 7000，别撞），
 uvicorn 绑 127.0.0.1:8100。版本、更新命令、验证项、回滚见 `docs/release.md`；
 服务文件见 `systemd/wrong-question.service`，一键安装见根目录 `install.sh`（以 root 身份跑）。
+
+知识点库来源：xiaoyang111222/cn-math-taxonomy（CC BY-NC 4.0），https://github.com/xiaoyang111222/cn-math-taxonomy

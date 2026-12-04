@@ -35,13 +35,14 @@ def test_ans_pair_helper_shows_wrong_and_correct_together():
 
 def test_draft_card_wrong_and_correct_side_by_side():
     """核对卡：错解 textarea 和正确答案 textarea 在同一个 ans-pair 里并排，
-    不是上下堆叠；错解框注明是手写错误答案原样。"""
+    不是上下堆叠；错解标签只留“孩子错解”四个字（2026-12-04 Tristan 定，括号说明啰嗦、去掉）。"""
     html = _html()
     assert 'id="d-s-${id}"' in html and 'id="d-a-${id}"' in html
     m = re.search(r'<div class="ans-pair">.*?id="d-s-\$\{id\}".*?id="d-a-\$\{id\}".*?</div></div>',
                   html, re.S)
     assert m, "核对卡的错解/正确答案不在同一个 ans-pair 里"
-    assert "手写错误答案，原样" in html
+    assert "手写错误答案，原样" not in html
+    assert "<label>孩子错解</label>" in html
 
 
 def test_edit_card_wrong_and_correct_side_by_side():

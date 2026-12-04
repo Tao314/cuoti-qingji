@@ -354,15 +354,40 @@ def _norm_kp_name(name):
     return re.sub(r"\s+", "", str(name or "")).strip().lower()
 
 
+def _extract_external_id(s):
+    """从 AI 回的知识点里抠 external_id：候选列表给的是“配方法（cnm_221）”
+    这种带编号的形式，也可能只回编号本身；都没有返回 None。"""
+    s = str(s or "")
+    m = re.search(r"（(cn[a-z]_[a-z0-9]+)）", s)
+    if m:
+        return m.group(1)
+    m = re.fullmatch(r"\s*(cn[a-z]_[a-z0-9]+)\s*", s)
+    return m.group(1) if m else None
+
+
 def _match_kp_id(c, subject, kp_name, grade=None):
-    """在标准库里按名字/别名匹配（同科目内）；找不到返回 None（待归类，不新建）。
+    """在标准库里按 external_id / 名字 / 别名匹配（同科目内）；找不到返回
+    None（待归类，不新建）。external_id 优先：AI 回“配方法（cnm_221）”
+    或只回“cnm_221”都能直接链上；名字匹配不上也不猜、不编 ID。
     grade 给了还要校验适用年级：AI 不能把四年级的点安到初三题上，也不能编 ID
     ——编的名字匹配不上就不建关联。"""
     norm = _norm_kp_name(kp_name)
-    if not norm:
+    if not norm and not _extract_external_id(kp_name):
         return None
-    rows = c.execute("SELECT id, name, aliases, grades FROM knowledge_points"
+    rows = c.execute("SELECT id, external_id, name, aliases, grades FROM knowledge_points"
                      " WHERE subject=? AND is_active=1", (subject,)).fetchall()
+    ext = _extract_external_id(kp_name)
+    if ext:
+        for r in rows:
+            if (r["external_id"] or "") == ext:
+                if grade:
+                    try:
+                        grades = json.loads(r["grades"] or "[]")
+                    except (json.JSONDecodeError, TypeError):
+                        grades = []
+                    if grades and grade not in grades:
+                        return None
+                return r["id"]
     for r in rows:
         if grade:
             try:
@@ -731,7 +756,9 @@ def _kp_active_children(c, kp_id):
 def _kp_candidates(c, subject, grade):
     """后端先按年级+学科筛候选：只给种子库里该科该年级的点（第一期 35 点种子，
     453 点全量导入是第二期）。返回 [(id, name)]，供 AI 从中选。
-    停用的点不进候选（is_active=0 的不返回）。"""
+    停用的点不进候选（is_active=0 的不返回）。
+    导入点带 external_id：候选名写成“配方法（cnm_221）”，AI 照抄编号回来，
+    后端按 external_id 直链，名字对不上也不丢（_match_kp_id 先认编号）。"""
     rows = c.execute("SELECT * FROM knowledge_points WHERE subject=? AND is_active=1 ORDER BY domain, name",
                      (subject,)).fetchall()
     out = []
@@ -742,7 +769,11 @@ def _kp_candidates(c, subject, grade):
             grades = []
         if grade and grades and grade not in grades:
             continue
-        out.append((r["id"], r["name"]))
+        name = r["name"]
+        ext = r["external_id"] if "external_id" in r.keys() else None
+        if ext:
+            name = f"{name}（{ext}）"
+        out.append((r["id"], name))
     return out
 
 
@@ -1134,7 +1165,18 @@ CREATE TABLE IF NOT EXISTS knowledge_points (
   grades TEXT NOT NULL DEFAULT '[]',
   parent_id TEXT REFERENCES knowledge_points(id),
   is_active INTEGER NOT NULL DEFAULT 1,
+  external_id TEXT UNIQUE,
+  description TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+-- 先修边（阶段三导入）：学 topic_id 要先会 prerequisite_id；strength
+-- hard=必须先会（回溯诊断用），soft=相关提示；reason 是原库给的中文理由。
+CREATE TABLE IF NOT EXISTS knowledge_prerequisites (
+  topic_id TEXT NOT NULL REFERENCES knowledge_points(id),
+  prerequisite_id TEXT NOT NULL REFERENCES knowledge_points(id),
+  strength TEXT NOT NULL CHECK (strength IN ('hard','soft')),
+  reason TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(topic_id, prerequisite_id)
 );
 CREATE TABLE IF NOT EXISTS question_knowledge_points (
   id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
@@ -1305,12 +1347,19 @@ def init_db():
         # _migrate_is_wrong_nullable；新库已是可空，直接跳过。
         _migrate_is_wrong_nullable(c)
         # 知识点库阶段一：父子层级 parent_id + 停用 is_active（2026-12-04）
+        # 阶段三：external_id（外部库稳定 ID，如 cnm_221，不当主键）+
+        # description（原库一句话说明 + 掌握标准）。
         kpcols = {r[1] for r in c.execute("PRAGMA table_info(knowledge_points)")}
         for col, ddl in (
                 ("parent_id", "ALTER TABLE knowledge_points ADD COLUMN parent_id TEXT REFERENCES knowledge_points(id)"),
-                ("is_active", "ALTER TABLE knowledge_points ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1")):
+                ("is_active", "ALTER TABLE knowledge_points ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1"),
+                ("external_id", "ALTER TABLE knowledge_points ADD COLUMN external_id TEXT"),
+                ("description", "ALTER TABLE knowledge_points ADD COLUMN description TEXT NOT NULL DEFAULT ''")):
             if col not in kpcols:
                 c.execute(ddl)
+        # UNIQUE 不能写在 ALTER ADD COLUMN 里（SQLite 拒绝），另建唯一索引。
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_kp_external_id "
+                  "ON knowledge_points(external_id)")
         # 老行切图回填（2026-12-03 真机 bug：切图功能上线前上传的题，
         # original_image 里是整张试卷，不是切片；original_sliced /
         # needs_manual_crop 列默认值 0，老行没被回填，前端就把它当单题图
@@ -1395,16 +1444,20 @@ def init_db():
         _seed_kp_library(c)
         _seed_error_types(c)
         # 知识点库元信息：INSERT OR IGNORE 只在新库生效，老库用 upsert 跟进
-        # 版本（阶段二 seed-2：35 点基础 + 四年级/初三 59 个核心点，共 94 点）。
+        # 版本（阶段三 seed-3：手工种子 + cn-math-taxonomy 导入 634 点、906 条先修边）。
         for _k, _v in (
-                ("source", "内置种子：手工整理，35 点基础 + 阶段二四年级/初三核心点（共 94 点）"),
-                ("license", "内置种子为手工整理，无第三方许可；cn-math-taxonomy（CC BY-NC 4.0）453 点导入是阶段三，导入时署名"),
-                ("version", "seed-2"),
-                ("target_points", "453"),
-                ("phase", "2"),
+                ("source", "内置种子：手工整理，35 点基础 + 阶段二四年级/初三核心点；"
+                           "导入：cn-math-taxonomy 子集 634 点（含先修闭包向上 2 层）、906 条先修边"),
+                ("license", "内置种子为手工整理，无第三方许可；导入点来自 cn-math-taxonomy"
+                            "（CC BY-NC 4.0），署名见 README 与设置页版本卡"),
+                ("version", "seed-3"),
+                ("target_points", "634"),
+                ("phase", "3"),
                 ("priority_grades", json.dumps(PRIORITY_GRADES, ensure_ascii=False)),
-                ("phase3", "阶段三：外部库导入扩充（先研究 cn-math-taxonomy 453 点子集再导，CC BY-NC 4.0 家用可用、要署名），只留接口、未实做"),
-                ("phase4", "阶段四：知识图谱能力（前置查询、薄弱分析等），只留接口、未实做")):
+                ("phase3", "阶段三：已导 cn-math-taxonomy 子集（数学 124 + 语文 146 + 英语语法/词汇 66 + "
+                           "科学 48，含先修闭包向上 2 层，共 634 点、906 条先修边；语文课文式点按 domain "
+                           "聚合为 4 组；CC BY-NC 4.0，署名见 README 与设置页）"),
+                ("phase4", "阶段四：知识图谱能力（前置查询已接真数据；薄弱分析/回溯诊断待做）")):
             c.execute("INSERT INTO kp_library_meta (key, value) VALUES (?, ?)"
                       " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                       (_k, _v))
@@ -5886,26 +5939,37 @@ def kp_library(subject: str | None = None, grade: str | None = None,
 
 @app.get("/api/knowledge-points/library/import-sources")
 def kp_library_import_sources(_user=Depends(current_user)):
-    """阶段三存根（只留接口、不实做）：外部库导入扩充的候选来源。
-    先研究 cn-math-taxonomy 的 453 点子集再导；CC BY-NC 4.0，家用可用、导入时要署名。
-    这次不导：没有导入动作，只有来源说明。"""
-    return {"status": "planned",
-            "note": "阶段三再导，这次不导；导入前先研究 453 点子集的覆盖与口径",
+    """阶段三：外部库导入状态（2026-12-04 已导 cn-math-taxonomy 子集）。
+    点数/边数从库里实时数，导入脚本 scripts/import_knowledge.py。"""
+    with conn() as c:
+        n = c.execute("SELECT COUNT(*) FROM knowledge_points"
+                      " WHERE external_id IS NOT NULL AND external_id<>''").fetchone()[0]
+        e = c.execute("SELECT COUNT(*) FROM knowledge_prerequisites").fetchone()[0]
+    return {"status": "imported" if n else "planned",
+            "note": "cn-math-taxonomy 子集已导入（含先修闭包向上 2 层）" if n else "阶段三再导",
             "sources": [{"id": "cn-math-taxonomy", "name": "cn-math-taxonomy",
-                         "points": 453, "license": "CC BY-NC 4.0",
-                         "attribution_required": True, "status": "planned"}]}
+                         "points": n, "edges": e, "license": "CC BY-NC 4.0",
+                         "url": "https://github.com/xiaoyang111222/cn-math-taxonomy",
+                         "attribution_required": True,
+                         "status": "imported" if n else "planned"}]}
 
 
 @app.get("/api/knowledge-points/{kp_id}/prerequisites")
 def kp_prerequisites(kp_id: str, _user=Depends(current_user)):
-    """阶段四存根（只留接口、不实做）：知识图谱能力——前置知识点查询。
-    薄弱分析等图谱能力以后再做，这里只返回规划状态，不返回假图谱。"""
+    """前置知识点查询（阶段三导入的先修边；阶段四的薄弱分析/回溯诊断用它）。
+    hard=必须先会，soft=相关提示；先修边的理由是原库给的，未经教师审核，
+    只当提示、不当定论。"""
     with conn() as c:
         row = c.execute("SELECT id FROM knowledge_points WHERE id=?", (kp_id,)).fetchone()
         if not row:
             raise HTTPException(404, "标准库里没有这个知识点")
-    return {"knowledge_point_id": kp_id, "prerequisites": [],
-            "status": "planned", "note": "阶段四知识图谱能力，待做"}
+        rows = c.execute(
+            """SELECT p.prerequisite_id, p.strength, p.reason, k.name, k.subject
+               FROM knowledge_prerequisites p
+               JOIN knowledge_points k ON k.id=p.prerequisite_id
+               WHERE p.topic_id=? ORDER BY p.strength, k.name""", (kp_id,)).fetchall()
+    return {"knowledge_point_id": kp_id,
+            "prerequisites": [dict(r) for r in rows], "status": "ready"}
 
 
 @app.get("/api/knowledge-points/library/meta")
