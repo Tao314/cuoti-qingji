@@ -6,8 +6,8 @@
 - 同一张图重复上传不重复建卡（duplicates=1，不回旧卡、不建新卡）；
 - 切题提示词在设置页可改（slice key 走 ai_prompt_configs，不动已保存的任务说明）；
 - 卡片里单题原图直接渲染（<img>，不是折叠块）；
-- 验收样本：tests/fixtures/yuwen-unit1-local.jpg（语文第一单元试卷局部，
-  摆正的、清晰的，无孩子个人信息，可进推单）。
+- 验收样本：tests/fixtures/yuwen-paper-sample.jpg（语文试卷，Tristan
+  2026-12-04 批进公开库的样本之一，干净无隐私）。
 _llm 层全部 mock，不联网、不用真 Key。
 """
 import asyncio
@@ -32,7 +32,7 @@ from auth_helper import ensure_login  # noqa: E402
 client = TestClient(appmod.app)
 ensure_login(client)
 ROOT = os.path.dirname(os.path.dirname(__file__))
-LOCAL_FIXTURE = Path(ROOT, "tests", "fixtures", "yuwen-unit1-local.jpg")
+LOCAL_FIXTURE = Path(ROOT, "tests", "fixtures", "yuwen-paper-sample.jpg")
 
 
 def _clean(profile):
@@ -366,10 +366,10 @@ def test_slice_image_rendered_inline_in_card():
 
 # ---------- 本地验收样本：先切题，一题一卡 ----------
 def test_local_fixture_one_image_one_card(monkeypatch):
-    """Tristan 发的语文第一单元试卷局部（yuwen-unit1-local.jpg，摆正的、
-    清晰的）：上传先切题出 1 张切片卡，卡片里直接预览切片；再点“识别错题”
+    """Tristan 发的语文试卷（yuwen-paper-sample.jpg，2026-12-04 批进公开库
+    的样本之一）：上传先切题出 1 张切片卡，卡片里直接预览切片；再点“识别错题”
     填文本。"""
-    assert LOCAL_FIXTURE.exists(), "验收样本缺失：tests/fixtures/yuwen-unit1-local.jpg"
+    assert LOCAL_FIXTURE.exists(), "验收样本缺失：tests/fixtures/yuwen-paper-sample.jpg"
     _clean(1)
     _slice_one(monkeypatch)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_fake())

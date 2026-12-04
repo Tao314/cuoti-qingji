@@ -2,12 +2,14 @@
 
 根因：DeepSeek 官方文档——每张图推理前自动缩放到总像素约 1300x1300；
 1170x2080 的整页密题缩完小字只剩约 25px，模型看不清；再加一次输出
-20 多道题的严格 JSON、思考又被关掉，错漏、截断、判错一起上。Tristan
-直接问 DeepSeek App 能认出来，因为 App 里思考是开的、一次只看一屏。
+20 多道题的严格 JSON，错漏、截断、判错一起上。Tristan
+直接问 DeepSeek App 能认出来，因为 App 里一次只看一屏、提示词就是他那段
+原文；思考开关两边一样，不是差异（2026-12-04 20:22 纠正）。
 修法：竖长页横切成重叠条、每条单独调一次、思考走模型默认、detail=original、
 候选知识点不再进整页提示词（和“不关联知识点”自相矛盾）；认完合并去重、
 figure_bbox 换算回整页坐标。
-不真调 API；mock _vision_with_fallback。样本图只在本地验几何、不进推单。
+不真调 API；mock _vision_with_fallback。三张样本图是公开库测试图
+（tests/fixtures/，2026-12-04 Tristan 批进公开库）。
 """
 import asyncio
 import io
@@ -221,21 +223,20 @@ def test_vision_fallback_thinking_default_sends_no_thinking_param(monkeypatch):
     assert captured.get("extra_body") == {"thinking": {"type": "disabled"}}
 
 
-# ---------- 三张样本图的几何（本地有图才跑，不进推单） ----------
+# ---------- 三张样本图的几何（公开库测试图） ----------
 
 SAMPLES = {
-    "4D4B1125-8893-4DAA-AF8B-308D38FA56DD-photo-BFBAB508-D17B-4787-A7BE-8D234387856F.jpg": 1,
-    "651D2D46-6AC4-4EA2-8E70-EC8E59BFD97F-photo-EAA90F5A-21D6-4857-BEED-05F7B25D681D.jpg": 2,
-    "ED0F88E3-8D07-4978-958F-EF9C6F741949-photo-FBF89759-0D91-48D0-A7B1-03097191FF25.jpg": 2,
+    "yuwen-paper-sample.jpg": 1,
+    "science-sound-1.jpg": 2,
+    "science-sound-2.jpg": 2,
 }
 
 
 @pytest.mark.parametrize("name,expected_strips", list(SAMPLES.items()))
 def test_sample_pages_strip_counts(name, expected_strips):
-    """2026-12-04 三张样本：语文页 1375px 一次调完，两张科学页 2080px 各切两条。
-    图不在仓库里时跳过（不许进 GitHub 推单）。"""
-    path = os.path.join(os.path.expanduser("~"), "workspace", "user", "files", name)
-    if not os.path.exists(path):
-        pytest.skip("样本图只在本地，不进仓库")
+    """2026-12-04 三张样本（Tristan 批进公开库）：语文页 1375px 一次调完，
+    两张科学页 2080px 各切两条。"""
+    path = os.path.join(os.path.dirname(__file__), "fixtures", name)
+    assert os.path.exists(path), f"公开测试图缺失：tests/fixtures/{name}"
     with Image.open(path) as im:
         assert len(llm_mod._paper_strip_tops(im.size[1])) == expected_strips

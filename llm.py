@@ -508,9 +508,10 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     # 可能是识别慢的主因；只对 DeepSeek 关思考（extra_body thinking disabled），
     # GLM 不受影响。思考关了要先对比准确率再决定是否长期上线（见 README）。
     # thinking 参数：None=沿用上面这条老规则（单题识别等求快的环节）；
-    # "default"=不传 thinking 参数、走模型默认（默认开思考，整页识别用这个：
-    # 2026-12-04 整页一塌糊涂，Tristan 直接问 DeepSeek App（思考开着）能认出来，
-    # 系统关着思考、一次看整页密题，反而把两个优势都丢了）。
+    # "default"=不传 thinking 参数、走模型默认（整页识别用这个；2026-12-04
+    # 20:22 Tristan 纠正：他直接用 DeepSeek 时也是不开深度思考的，思考开关
+    # 和系统一样、不是差异，别再把思考当原因——差异只剩整页一次看 vs 切条、
+    # 提示词对齐程度、模型版本/参数）。
     provider = ((config or {}).get("provider") or PROVIDER).lower()
     if thinking == "default":
         extra_body = None
@@ -1057,11 +1058,12 @@ def _salvage_questions_array(raw):
 # 整页切条（2026-12-04：整页录入一塌糊涂的根因修法）：
 # DeepSeek 官方文档：每张图推理前自动缩放到总像素约 1300x1300；1170x2080 的
 # 整页密题缩完小字只剩约 25px 高，模型根本看不清；再加一次输出 20 多道题的
-# 严格 JSON、思考又被关掉，错漏、截断、判错一起上。Tristan 直接问 DeepSeek
-# App 能认出来，因为 App 里思考是开的、一次只看一屏；系统反而把两个优势都
-# 丢了。修法：竖长页横切成重叠条（条高约 1150px、重叠 150px），每条单独调一次
-# 视觉，再按顺序合并、去重、把 figure_bbox 的 y 换算回整页坐标；用户无感，
-# 不改流程、不改提示词文本。短页（高 <= 1400px）仍一次调完。
+# 严格 JSON，错漏、截断、判错一起上。Tristan 直接问 DeepSeek App 能认出来，
+# 因为 App 里一次只看一屏、提示词就是他那段原文；思考开关两边一样，不是差异
+# （2026-12-04 20:22 纠正，别再把思考当原因）。修法：竖长页横切成重叠条
+# （条高约 1150px、重叠 150px），每条单独调一次视觉，再按顺序合并、去重、
+# 把 figure_bbox 的 y 换算回整页坐标；用户无感，不改流程、不改提示词文本。
+# 短页（高 <= 1400px）仍一次调完。
 PAPER_STRIP_HEIGHT = 1150
 PAPER_STRIP_OVERLAP = 150
 PAPER_STRIP_MIN_HEIGHT = 1400
@@ -1147,25 +1149,46 @@ def _merge_paper_items(items):
     return out
 
 
+# 整页识别发给模型的 user 消息（2026-12-04 Tristan 定，对齐他直接用
+# DeepSeek 时的提示词原文）：他那段话在 DeepSeek App 里就是 user 消息，
+# 系统里不能只把它放 system 角色、user 只留一句缩写——user 消息也要用
+# 他的原文，一字不改；切条时只把开头一句的作用域缩到这一段（“第 X/Y 段”，
+# “这一段最多 50 道题”），其余五句原文不动，并先说明这张图是整页的第几段，
+# 不让 system 的“整页所有题一道别漏”和 user 的“只认这一段”互相打架。
+# 错因清单不写进 user 消息：清单在 system 里由 build_system_prompt 动态
+# 拼（error_types_task_line），user 消息里“错因分类清单”指的就是那份清单。
+def _paper_user_text(strip_no=0, strip_total=1, subject="", grade=""):
+    if strip_total > 1:
+        head = (f"下面这张图是整页试卷图的第 {strip_no + 1}/{strip_total} 段，"
+                "只认这一段里出现的题目，不要把其他段的题也算进来。\n")
+        lines = PAPER_TASK_PROMPT.split("\n")
+        lines[0] = (f"识别这张整页试卷图的第 {strip_no + 1}/{strip_total} 段里的所有题目，"
+                    "一道都不要漏，也不要把一道题拆成两道、不要把两道题并成一道；"
+                    "这一段最多 50 道题。")
+        text = head + "\n".join(lines)
+    else:
+        text = PAPER_TASK_PROMPT
+    if subject:
+        text += f"\n科目：{subject}。"
+    if grade:
+        text += f"年级：{grade}。"
+    return text
+
+
 async def _paper_recognize_once(data, mime, subject, grade, system_prompt, cfg,
                                timeout, error_types=None, strip_no=0, strip_total=1):
     """整页识别的一次视觉调用（一段条，或整页）：只认这一段里的题。
     候选知识点不进 user 消息：paper 任务说明写的是“不关联知识点”，之前却把
     全科候选表（语文 146 个名）塞进 user 消息、还让模型“只从下面选”，和任务
     说明自相矛盾、白白占提示词、还引模型分心；知识点由后台分析任务另补。
-    thinking 走模型默认（不传 thinking 参数，DeepSeek 默认开思考）；detail
+    user 消息用 Tristan 的提示词原文（见 _paper_user_text），不另写缩写版。
+    thinking 走模型默认（不传 thinking 参数；和 Tristan 直接用的开关一致，
+    不是差异，2026-12-04 20:22 纠正）；detail
     写死 original（DeepSeek：auto 目前等于 original，写死防以后默认变 low
     糊了手写小字；只给 DeepSeek 加，GLM 不加免得不认这个字段）。
     返回 (items, warnings, raw, model_used)。"""
     b64 = base64.b64encode(data).decode()
-    user_text = "识别这张整页试卷图里的所有题目。"
-    if strip_total > 1:
-        user_text = (f"识别这张整页试卷图的第 {strip_no + 1}/{strip_total} 段里的所有题目，"
-                     "只认这一段里出现的题目，不要把其他段的题也算进来。")
-    if subject:
-        user_text += f"科目：{subject}。"
-    if grade:
-        user_text += f"年级：{grade}。"
+    user_text = _paper_user_text(strip_no, strip_total, subject, grade)
     provider = ((cfg or {}).get("provider") or PROVIDER).lower()
     img_ref = {"url": f"data:{mime};base64,{b64}"}
     if provider == "deepseek":
@@ -1239,7 +1262,7 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     1 次等 5 秒；输出上限 PAPER_MAX_TOKENS=12000（每条一次）。
     竖长页先横切成重叠条再调（见 _paper_strip_tops）：DeepSeek 会把图缩到约
     1300x1300 等效像素，整页密题一次看不清；每条单独调、思考走模型默认
-    （不关）、detail=original，认完合并去重、figure_bbox 换算回整页坐标。
+    （不动，和 Tristan 直接用的开关一致，不是差异），detail=original，认完合并去重、figure_bbox 换算回整页坐标。
     candidate_kps 参数保留兼容调用方，但不再进提示词（paper 任务说明写的是
     “不关联知识点”，之前把全科候选表塞进来是自相矛盾的噪音；知识点由后台
     分析任务另补）。某一条失败只记警告、其他条照常保留；整页一条都没认出来

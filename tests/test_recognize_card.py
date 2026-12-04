@@ -9,8 +9,9 @@
   （collection_status=collected），不经过 Muse 审核、不留“待 Muse 审核”状态；
   分析补完步骤后进今日复习。
 _llm 层全部 mock，不联网、不用真 Key。
-验收样本：tests/fixtures/yuwen-unit1-local.jpg 和
-tests/fixtures/yuwen-unit1-test.jpg（昨天那张）。
+验收样本：tests/fixtures/yuwen-paper-sample.jpg（语文）和
+tests/fixtures/science-sound-2.jpg（科学 3.3，横拍回归图，
+2026-12-04 Tristan 批进公开库的三张样本之二）。
 """
 import asyncio
 import io
@@ -34,8 +35,8 @@ from auth_helper import ensure_login  # noqa: E402
 client = TestClient(appmod.app)
 ensure_login(client)
 ROOT = os.path.dirname(os.path.dirname(__file__))
-LOCAL_FIXTURE = Path(ROOT, "tests", "fixtures", "yuwen-unit1-local.jpg")
-OLD_FIXTURE = Path(ROOT, "tests", "fixtures", "yuwen-unit1-test.jpg")
+LOCAL_FIXTURE = Path(ROOT, "tests", "fixtures", "yuwen-paper-sample.jpg")
+OLD_FIXTURE = Path(ROOT, "tests", "fixtures", "science-sound-2.jpg")
 
 
 async def _slice_fail(*a, **k):
@@ -221,8 +222,8 @@ def test_upload_then_recognize_card_fills_fields(monkeypatch):
     assert got["recognition_status"] == "draft"  # 识别完还是草稿，等家长确认
 
 
-def test_recognize_on_old_fixture_and_empty_answer_not_wrong(monkeypatch):
-    """昨天那张试卷也一样能认；孩子没写答案 = 没做，correctness 是 not_done；
+def test_recognize_on_science_fixture_and_empty_answer_not_wrong(monkeypatch):
+    """科学那张试卷也一样能认；孩子没写答案 = 没做，correctness 是 not_done；
     is_wrong 只认 AI 的判（模型说做错就原样保留 true），程序不拿“没写答案”
     改判。"""
     assert OLD_FIXTURE.exists()

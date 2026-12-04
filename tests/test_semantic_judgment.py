@@ -27,7 +27,6 @@ from auth_helper import ensure_login  # noqa: E402
 client = TestClient(appmod.app)
 ensure_login(client)
 ROOT = os.path.dirname(os.path.dirname(__file__))
-OLD_FIXTURE = Path(ROOT, "tests", "fixtures", "yuwen-unit1-test.jpg")
 
 
 def _clean(profile):

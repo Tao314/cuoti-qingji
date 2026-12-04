@@ -156,7 +156,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <input type="file" id="direct-photo" accept="image/*" style="display:none" onchange="directEntry()">
       <button class="ghost sm" id="btn-direct-entry" style="display:none" onclick="document.getElementById('direct-photo').click()" title="一张图就是一道题：AI 直接读图、判对错、给错因和步骤，不切图；录入后待家长确认">直接录入</button>
       <input type="file" id="paper-photo" accept="image/*" style="display:none" onchange="paperEntry()">
-      <button class="ghost sm" id="btn-paper-entry" style="display:none" onclick="document.getElementById('paper-photo').click()" title="一张整页试卷图：AI 直接读整页、一次最多认出 50 道题，不切图、不存整页图；先预览确认，确认无误再开始识别；每道待家长确认；有配图的题只留题目自己的配图">试卷录入</button>
+      <button class="ghost sm" id="btn-paper-entry" style="display:none" onclick="document.getElementById('paper-photo').click()" title="一张整页试卷图：先传图、后台识别、识别完自动出现，一次最多认出 50 道题，不切图、不存整页图；先预览确认，确认无误再开始识别；每道待家长确认；有配图的题只留题目自己的配图">试卷录入</button>
       <button class="ghost sm" id="btn-text-entry" style="display:none" onclick="showTextEntry()" title="粘贴 DeepSeek 按格式回的文本全文，后端按“题号：”拆成草稿卡；拆完待家长逐张核对确认，不直接入库">文本录入</button>
       <input type="file" id="camera-photo" accept="image/*" capture="environment" style="display:none" onchange="cameraPhoto()">
       <button class="ghost sm" id="btn-camera" style="display:none" onclick="document.getElementById('camera-photo').click()" title="手机拍照录入：点开直接调相机，拍完先预览确认，选这是单题还是整页试卷，确认无误再开始识别">拍照录入</button>
@@ -1524,7 +1524,10 @@ async function upload(){ const files=[...(($('photo')&&$('photo').files)||[])]; 
   } finally { if(btn) btn.disabled=false; const ph=$('photo'); if(ph) ph.value=''; } }
 // 直接录入两条线（2026-12-03 Tristan 定，和上传切图并行，不动切图流程）：
 // 直接录入：一张单题图 → /api/questions/direct-entry；试卷录入：一张整页
-// 试卷图 → /api/questions/paper-entry。两条线都不切图、不框选，识别出几道
+// 试卷图 → 先传图、后台识别、轮询拿结果（paperEntryUploadAsync，
+// /api/questions/paper-entry-async + paper-entry-status；2026-12-04 改：
+// 同步等结果时手机浏览器 60 秒没数据就断连报 Load failed，整页识别最长
+// 150 秒根本等不完）。两条线都不切图、不框选，识别出几道
 // 就回几张卡，每道待家长确认；识别失败后端也留 failed 卡，卡上的“识别错题”
 // 可重试，不走这里的上传重试（retryFailedUpload 只认 /upload）。
 async function directEntryUpload(url,inputId,btnId,progress){
@@ -1536,9 +1539,38 @@ async function directEntryUpload(url,inputId,btnId,progress){
     const notices=q.duplicates?[(q.message||'这张图已经传过了，不重复建卡')]:[];
     if(!items.length){ if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 没有识别出题目：'+esc(((q.recognition_warnings||[]).join('；'))||q.message||'请重试或手动录入')+'</p></div>'; return; }
     renderUploadFeedback([],[],notices); showSubject(curSubject);  // 新草稿由 loadSubject 渲染进错题列表
-  }catch(e){ if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 上传失败：'+esc(e.message||'请重试')+'，请重新选图再传。</p></div>'; }
+  }catch(e){ const m=e.message||''; const net=/Load failed|Failed to fetch|NetworkError|network|timed out/i.test(m);
+    if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 上传失败：'+esc(m||'请重试')+(net?'（手机浏览器单次请求等不了那么久：可能是网络断了，也可能是识别超过 60 秒）':'')+'，请重新选图再传。</p></div>'; }
   finally{ if(btn) btn.disabled=false; if(inp) inp.value=''; } }
 async function directEntry(){ await directEntryUpload('/api/questions/direct-entry','direct-photo','btn-direct-entry','正在直接录入这道题…'); }
+// 整页录入走异步（2026-12-04：修 iPhone 上传 Load failed）：
+// 整页识别最长 150 秒，同步等结果时手机浏览器 60 秒没收到数据就断连
+// （Safari 报 Load failed）、反代默认 60 秒也断。改成先传图（只收图、
+// 落盘、建任务，秒回 job_id），后台 Worker 认，前端每 3 秒轮询
+// /api/questions/paper-entry-status（每次都是短请求，不怕 60 秒断连），
+// 认完自动刷新出草稿卡；失败时 Worker 已留 failed 卡，刷新后卡上可重试。
+// 轮询最多 5 分钟，超时也不丢：任务还在后台跑，刷新页面就能看到结果。
+async function paperEntryUploadAsync(inputId,btnId,progress){
+  const inp=$(inputId); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return;
+  const btn=$(btnId); if(btn&&btn.disabled) return; if(btn) btn.disabled=true;
+  const fbEl=$('subject-feedback'); if(fbEl) fbEl.innerHTML='<div class="card"><p>'+progress+'</p><p class="muted">图已传上去，后台正在识别，识别完自动出现，不用重新传。</p></div>';
+  try{ const fd=new FormData(); fd.append('profile',pid); fd.append('subject',curSubject); fd.append('file',files[0]);
+    const q=await api('/api/questions/paper-entry-async',{method:'POST',body:fd});
+    if(q.duplicates){ renderUploadFeedback([],[],[q.message||'这张试卷已经传过了，不重复建卡']); showSubject(curSubject); return; }
+    const jobId=q.job_id; if(!jobId) throw new Error('没拿到识别任务');
+    const t0=Date.now(); let netErrs=0;
+    while(Date.now()-t0<300000){
+      await new Promise(r=>setTimeout(r,3000));
+      let st; try{ st=await api('/api/questions/paper-entry-status?job_id='+jobId); netErrs=0; }
+      catch(e){ netErrs++; if(netErrs>=5) throw e; continue; }
+      if(st.status==='success'){ renderUploadFeedback([],[],st.recognition_warnings||[]); showSubject(curSubject); return; }
+      if(st.status==='failed'){ if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(st.message||'整页识别失败，请点重试识别，不要重新拍')+'</p></div>'; showSubject(curSubject); return; }
+      if(fbEl) fbEl.innerHTML='<div class="card"><p>正在识别整页试卷…（后台识别中，已用 '+Math.round((Date.now()-t0)/1000)+' 秒，请稍等）</p><p class="muted">识别完自动出现，不用重新传；也可以先去做别的，回来刷新页面看。</p></div>';
+    }
+    if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">识别还在后台跑（超过 5 分钟），请刷新页面查看，认出的题会自动出现，不用重新传。</p></div>'; showSubject(curSubject);
+  }catch(e){ const m=e.message||'';
+    if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 上传失败：'+esc(m||'请重试')+'，请重新选图再传。</p></div>'; }
+  finally{ if(btn) btn.disabled=false; if(inp) inp.value=''; } }
 // 试卷/拍照录入：先预览确认再识别（2026-12-04 Tristan 定）：上传/拍完只存临时预览
 // （File 对象 + 临时 URL），不调识别接口、不写库；预览区有“开始识别”和“取消”；
 // 取消清空文件、释放临时 URL、恢复上传入口，可重新传。两入口共用同一套流程。
@@ -1548,7 +1580,7 @@ function showEntryPreview(file,kind){ if(!file) return;
   const url=URL.createObjectURL(file); entryPreview={file,url,kind};
   const fbEl=$('subject-feedback'); if(!fbEl) return;
   const go = kind==='camera'
-    ? `<button onclick="cameraUpload('/api/questions/direct-entry','正在直接录入这道题…',this)">单题直接录入</button> <button class="ghost" onclick="cameraUpload('/api/questions/paper-entry','正在识别整页试卷…（题多时可能要 1–2 分钟，请稍等）',this)">整页试卷录入</button>`
+    ? `<button onclick="cameraUpload('/api/questions/direct-entry','正在直接录入这道题…',this)">单题直接录入</button> <button class="ghost" onclick="cameraPaperEntry(this)">整页试卷录入</button>`
     : `<button onclick="startPaperEntry(this)">开始识别</button>`;
   fbEl.innerHTML=`<div class="card"><h3>确认图片</h3><p class="muted">看清这是要识别的图再开始：图错了点“取消”，不建卡、不调 AI，可重新传。</p><div class="figs"><img src="${url}" alt="待识别图片预览" style="max-height:60vh;object-fit:contain"></div><p class="muted">${esc(file.name||'图片')} · ${(file.size/1024).toFixed(0)} KB</p><div style="display:flex;gap:8px;flex-wrap:wrap">${go} <button class="ghost" onclick="cancelEntryPreview()">取消</button></div></div>`;
   showSubject(curSubject); }
@@ -1558,7 +1590,7 @@ function cancelEntryPreview(){ if(entryPreview&&entryPreview.url) URL.revokeObje
   const fbEl=$('subject-feedback'); if(fbEl) fbEl.innerHTML=''; }
 async function startPaperEntry(btn){ if(!entryPreview||!entryPreview.file) return;
   const url=entryPreview.url; entryPreview=null; if(url) URL.revokeObjectURL(url);
-  await directEntryUpload('/api/questions/paper-entry','paper-photo','btn-paper-entry','正在识别整页试卷…（题多时可能要 1–2 分钟，请稍等）'); }
+  await paperEntryUploadAsync('paper-photo','btn-paper-entry','正在识别整页试卷…（已上传，后台识别中）'); }
 function paperEntry(){ const inp=$('paper-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return; showEntryPreview(files[0],'paper'); }
 // 文本录入（2026-12-04 Tristan 定）：把 DeepSeek 按固定格式回的全文贴进来，
 // 后端按“题号：”拆卡，不调 LLM、不猜字段；拆完进待确认草稿，复用学科页
@@ -1592,6 +1624,8 @@ async function submitTextEntry(btn){ const ta=$('te-text'); const text=ta?ta.val
 // 拍完先选这是单题还是整页试卷，再走对应接口；桌面端没有这个按钮，上传入口不变。
 function cameraPhoto(){ const inp=$('camera-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return; showEntryPreview(files[0],'camera'); }
 async function cameraUpload(url,progress,btn){ if(btn) btn.disabled=true; try{ if(entryPreview&&entryPreview.url) URL.revokeObjectURL(entryPreview.url); entryPreview=null; await directEntryUpload(url,'camera-photo','btn-camera',progress); } finally{ if(btn) btn.disabled=false; } }
+// 拍照的整页录入走异步（和上面试卷录入同一条路：先传图、后台认、轮询拿结果）。
+async function cameraPaperEntry(btn){ if(btn) btn.disabled=true; try{ if(entryPreview&&entryPreview.url) URL.revokeObjectURL(entryPreview.url); entryPreview=null; await paperEntryUploadAsync('camera-photo','btn-camera','正在识别整页试卷…（已上传，后台识别中）'); } finally{ if(btn) btn.disabled=false; } }
 // 切题/人工切题入口（2026-12-03 恢复切图）：上传先 AI 切题，一题一卡；
 // 切不出来的整张图留在 manual_crop_sources 里，前端渲染人工切题卡，家长在图上
 // 拖出区域再切（cropNewSave 走 /crop-new 出卡）；待人工切题的草稿卡（已有行，

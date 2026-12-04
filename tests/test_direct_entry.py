@@ -657,4 +657,7 @@ def test_camera_entry_mobile_only():
     assert 'id="paper-photo" accept="image/*" style="display:none"' in html
     assert "pointer: coarse" in html and "btn-camera" in html
     assert "cameraUpload('/api/questions/direct-entry'" in html
-    assert "cameraUpload('/api/questions/paper-entry'" in html
+    # 拍照整页走异步（cameraPaperEntry → paper-entry-async + 轮询），
+    # 不再同步调 paper-entry（手机 60 秒断连报 Load failed）
+    assert "cameraPaperEntry(this)" in html
+    assert "paper-entry-async" in html

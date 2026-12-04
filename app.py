@@ -285,6 +285,48 @@ async def _process_ai_tasks_once():
     return True
 
 
+async def _process_paper_jobs_once():
+    """Worker 处理一个待处理的整页识别任务：调 vision_recognize_paper
+    （整页预算 150 秒，请求里等不起、放后台跑），认出的题逐道插草稿、
+    每道建分析任务；失败只留一张 failed 卡（卡上可重试识别）。
+    返回 True=处理了一个，False=无待处理。"""
+    with conn() as c:
+        row = c.execute("SELECT * FROM paper_jobs WHERE status='pending' ORDER BY created_at LIMIT 1").fetchone()
+        if not row:
+            return False
+        c.execute("UPDATE paper_jobs SET status='processing', started_at=? WHERE id=? AND status='pending'",
+                  (_now_iso(), row["id"]))
+    job = dict(row)
+    with conn() as c:
+        prof = c.execute("SELECT * FROM profiles WHERE id=?", (job["profile_id"],)).fetchone()
+    if not prof:
+        with conn() as c:
+            c.execute("UPDATE paper_jobs SET status='failed', error_message='孩子档案不存在', finished_at=? WHERE id=?",
+                      (_now_iso(), job["id"]))
+        return True
+    prof = dict(prof)
+    sub = UPLOAD_DIR / str(job["profile_id"])
+    name = os.path.basename(job["image_rel"] or "")
+    try:
+        size = (sub / name).stat().st_size
+    except OSError:
+        size = 0
+    rows, warnings, status = await _paper_recognize_and_insert(
+        prof, job["profile_id"], job["subject"], sub, name, job["image_rel"],
+        job["orientation_status"] or "ok", _large_image_warning(size))
+    qids = [r["id"] for r in rows if r.get("id")]
+    with conn() as c:
+        if status == "failed":
+            c.execute("UPDATE paper_jobs SET status='failed', question_ids=?, warnings=?, error_message=?, finished_at=? WHERE id=?",
+                      (json.dumps(qids, ensure_ascii=False), json.dumps(warnings, ensure_ascii=False),
+                       warnings[0] if warnings else "整页识别失败", _now_iso(), job["id"]))
+        else:
+            c.execute("UPDATE paper_jobs SET status='success', question_ids=?, warnings=?, finished_at=? WHERE id=?",
+                      (json.dumps(qids, ensure_ascii=False), json.dumps(warnings, ensure_ascii=False),
+                       _now_iso(), job["id"]))
+    return True
+
+
 def recover_stale_ai_tasks():
     """服务启动时把超时的 processing 任务（started_at 超过 10 分钟未完成）放回 pending。"""
     cutoff = (datetime.now() - timedelta(minutes=10)).isoformat(timespec="seconds")
@@ -293,18 +335,31 @@ def recover_stale_ai_tasks():
                      WHERE status='processing' AND started_at<>'' AND started_at<?""", (cutoff,))
 
 
+def recover_stale_paper_jobs():
+    """服务启动/轮询时把超时的 processing 整页任务（started_at 超过 10 分钟未完成）放回 pending。"""
+    cutoff = (datetime.now() - timedelta(minutes=10)).isoformat(timespec="seconds")
+    with conn() as c:
+        c.execute("""UPDATE paper_jobs SET status='pending', started_at=''
+                     WHERE status='processing' AND started_at<>'' AND started_at<?""", (cutoff,))
+
+
 _AI_WORKER_BUSY = False
 
 
 async def _ai_worker_kick():
-    """确认后立刻触发一次处理（不干等轮询）；同一时间只跑一个处理循环。"""
+    """确认后立刻触发一次处理（不干等轮询）；同一时间只跑一个处理循环。
+    整页识别任务和分析任务同一循环里处理：先认整页（认完建的分析任务
+    同一轮接着补），再补分析；都没有才停。"""
     global _AI_WORKER_BUSY
     if _AI_WORKER_BUSY:
         return
     _AI_WORKER_BUSY = True
     try:
-        while await _process_ai_tasks_once():
-            pass
+        while True:
+            did = await _process_paper_jobs_once()
+            did = await _process_ai_tasks_once() or did
+            if not did:
+                break
     except Exception as e:
         logger.warning("AI 任务处理异常：%s", e)
     finally:
@@ -315,6 +370,7 @@ async def _ai_worker_loop():
     while True:
         try:
             recover_stale_ai_tasks()
+            recover_stale_paper_jobs()
             await _ai_worker_kick()
         except Exception as e:
             logger.warning("AI Worker 循环异常：%s", e)
@@ -1187,6 +1243,22 @@ CREATE TABLE IF NOT EXISTS ai_tasks (
   error_message TEXT DEFAULT '', started_at TEXT DEFAULT '', finished_at TEXT DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+-- paper_jobs：整页录入异步任务（2026-12-04：修 iPhone 上传 Load failed）。
+-- 整页识别要 150 秒，手机浏览器 60 秒没数据就断连、反代默认 60 秒也断，
+-- 同步接口在手机上根本走不完；改成先上传落盘、后台 Worker 认、前端轮询。
+-- 不复用 ai_tasks：它绑 question_id（识别前还没有题），且认整页是一题多行。
+CREATE TABLE IF NOT EXISTS paper_jobs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id INTEGER NOT NULL,
+  subject TEXT NOT NULL DEFAULT '数学',
+  image_rel TEXT NOT NULL,
+  orientation_status TEXT NOT NULL DEFAULT 'ok',
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','processing','success','failed')),
+  question_ids TEXT NOT NULL DEFAULT '[]',
+  warnings TEXT NOT NULL DEFAULT '[]',
+  error_message TEXT DEFAULT '', started_at TEXT DEFAULT '', finished_at TEXT DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 -- v1.0：题目关联（判重；question_id 存小 id，防 A-B/B-A 重复）
 CREATE TABLE IF NOT EXISTS question_relations (
   id INTEGER PRIMARY KEY AUTOINCREMENT, question_id INTEGER NOT NULL REFERENCES questions(id),
@@ -1538,6 +1610,7 @@ CREATE INDEX IF NOT EXISTS idx_reviews_question_time ON reviews(question_id, rev
 @app.on_event("startup")
 async def _startup_ai_worker():
     recover_stale_ai_tasks()
+    recover_stale_paper_jobs()
     asyncio.create_task(_ai_worker_loop())
 
 
@@ -3438,12 +3511,74 @@ async def direct_entry_question(profile: int = Form(...), subject: str = Form("�
             "message": w or large_warning}
 
 
+async def _paper_recognize_and_insert(prof, profile, subject, sub, name, rel,
+                                      orient_status="ok", large_warning=None):
+    """整页识别 + 插草稿（同步 paper-entry 和后台 paper_jobs 共用）：
+    调 vision_recognize_paper 认整页（最多 50 道），认出的题逐道插草稿、
+    每道建分析任务，题目自己的配图按 figure_bbox 另裁另存。
+    成功返回 (rows, warnings, 'draft')；失败只留一张 failed 卡
+    （整页图在，卡上可点“识别错题”重试或手动填），返回 ([failed], [warning], 'failed')。
+    prof 是档案 dict；sub/name 是落盘后的整页图路径（sub/name），rel 是库内相对路径。"""
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        cands = [n for _, n in _kp_candidates(c, subject, prof["grade"])]
+        err_types = _error_types(c)
+    try:
+        res = await llm_mod.vision_recognize_paper(
+            str(sub / name), subject=subject, grade=prof["grade"],
+            config=cfg, candidate_kps=cands, error_types=err_types)
+        ai_raw = res.pop("ai_raw_json", "")
+        warnings = res.get("recognition_warnings") or []
+    except Exception as e:
+        msg = str(e)
+        if "超时" in msg:
+            warning = "整页识别超时，请点“重试识别”，不要重新拍（150 秒内没认完）"
+        elif "限流 429" in msg:
+            warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
+        else:
+            warning = f"整页识别失败：{msg}，请手动填写"
+        with conn() as c:
+            q = _insert_single_draft(c, profile, subject, rel, orient_status)
+            d = _mark_draft_failed(c, q["id"], warning)
+        d = _with_analysis_block(d)
+        return [d], [warning] + ([large_warning] if large_warning else []), "failed"
+    rows = []
+    with conn() as c:
+        for item in res["questions"]:
+            # 整页图不存作原图（original_image 留空）；题目自己的配图按
+            # figure_bbox 另裁、存 figure_images，没有配图/截不出来就不建图；
+            # 视觉只给了轻识别，错因/知识点/步骤每道建分析任务、Worker 另补。
+            q = _insert_single_draft(c, profile, subject, rel, orient_status,
+                                     store_as_source=True)
+            d = _apply_recognize_result(c, q, item, ai_raw, prof)
+            _create_analysis_task(c, q["id"])
+            fig = item.get("figure_bbox")
+            if fig:
+                fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
+                fig_path = _crop_region(sub / name, fig, fig_dst)
+                if fig_path is not None:
+                    frel = f"{profile}/{fig_path.name}"
+                    c.execute("UPDATE questions SET figure_images=? WHERE id=?",
+                              (json.dumps([frel], ensure_ascii=False), q["id"]))
+                    c.execute("INSERT INTO attachments (question_id, file_path, file_type) "
+                              "VALUES (?,?,'figure')", (q["id"], frel))
+                    d["figure_images"] = [frel]
+            rows.append(d)
+    asyncio.create_task(_ai_worker_kick())
+    if large_warning:
+        warnings.append(large_warning)
+    return rows, warnings, "draft"
+
+
 @app.post("/api/questions/paper-entry")
 async def paper_entry_question(profile: int = Form(...), subject: str = Form("数学"),
                                file: UploadFile = File(...), _user=Depends(current_user)):
     """试卷录入（整页，2026-12-03 Tristan 定，第二个接口）：上传一张整页试卷图，
     AI 直接读整页（paper key，vision_recognize_paper），一次认出里面所有题目，
     最多 50 道（超了只取前 50 道并明说，不静默截断），识别出几道就录几道。
+    同步接口：前端手机端已改走 /api/questions/paper-entry-async（先传图、
+    后台认、轮询拿结果），这个同步口子留给桌面端/测试/兼容——整页识别
+    最长 150 秒，手机浏览器 60 秒没数据就断连，不要在手机上直接调它。
     视觉只做轻识别：题目文本、孩子答案、判对错、正确答案、题目自己的配图区域；
     错因分析、知识点、正确步骤不随识别入库，每道建分析任务、Worker 用文本模型
     逐题另补。不切图、不预处理图片、不人工框选；整页图不存作原图
@@ -3476,63 +3611,86 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
                 "sliced_count": 0, "duplicates": len(dups), "manual_crop_sources": [],
                 "recognition_status": dups[0]["recognition_status"],
                 "recognition_warnings": [], "message": "这张试卷已经传过了，不重复建卡"}
-    cfg = settings.get_llm_config()
-    with conn() as c:
-        cands = [n for _, n in _kp_candidates(c, subject, prof["grade"])]
-        err_types = _error_types(c)
-    try:
-        res = await llm_mod.vision_recognize_paper(
-            str(sub / name), subject=subject, grade=prof["grade"],
-            config=cfg, candidate_kps=cands, error_types=err_types)
-        ai_raw = res.pop("ai_raw_json", "")
-        warnings = res.get("recognition_warnings") or []
-    except Exception as e:
-        msg = str(e)
-        if "超时" in msg:
-            warning = "整页识别超时，请点“重试识别”，不要重新拍（150 秒内没认完）"
-        elif "限流 429" in msg:
-            warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
-        else:
-            warning = f"整页识别失败：{msg}，请手动填写"
-        with conn() as c:
-            q = _insert_single_draft(c, profile, subject, rel, orient_status)
-            d = _mark_draft_failed(c, q["id"], warning)
-        d = _with_analysis_block(d)
-        return {"questions": [d], **d, "recognized_count": 0, "sliced_count": 0,
+    rows, warnings, status = await _paper_recognize_and_insert(
+        prof, profile, subject, sub, name, rel, orient_status, large_warning)
+    if status == "failed":
+        return {"questions": rows, **rows[0], "recognized_count": 0, "sliced_count": 0,
                 "duplicates": 0, "manual_crop_sources": [],
                 "recognition_status": "failed",
-                "recognition_warnings": [warning] + ([large_warning] if large_warning else []),
-                "message": warning}
-    rows = []
-    with conn() as c:
-        for item in res["questions"]:
-            # 整页图不存作原图（original_image 留空）；题目自己的配图按
-            # figure_bbox 另裁、存 figure_images，没有配图/截不出来就不建图；
-            # 视觉只给了轻识别，错因/知识点/步骤每道建分析任务、Worker 另补。
-            q = _insert_single_draft(c, profile, subject, rel, orient_status,
-                                     store_as_source=True)
-            d = _apply_recognize_result(c, q, item, ai_raw, prof)
-            _create_analysis_task(c, q["id"])
-            fig = item.get("figure_bbox")
-            if fig:
-                fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
-                fig_path = _crop_region(sub / name, fig, fig_dst)
-                if fig_path is not None:
-                    frel = f"{profile}/{fig_path.name}"
-                    c.execute("UPDATE questions SET figure_images=? WHERE id=?",
-                              (json.dumps([frel], ensure_ascii=False), q["id"]))
-                    c.execute("INSERT INTO attachments (question_id, file_path, file_type) "
-                              "VALUES (?,?,'figure')", (q["id"], frel))
-                    d["figure_images"] = [frel]
-            rows.append(d)
-    asyncio.create_task(_ai_worker_kick())
-    if large_warning:
-        warnings.append(large_warning)
+                "recognition_warnings": warnings,
+                "message": warnings[0] if warnings else ""}
     return {"questions": rows, **rows[0], "recognized_count": len(rows),
             "sliced_count": 0, "duplicates": 0, "manual_crop_sources": [],
             "recognition_status": "draft",
             "recognition_warnings": warnings,
             "message": warnings[0] if warnings else ""}
+
+
+@app.post("/api/questions/paper-entry-async")
+async def paper_entry_async(profile: int = Form(...), subject: str = Form("数学"),
+                            file: UploadFile = File(...), _user=Depends(current_user)):
+    """整页录入（异步，2026-12-04：修 iPhone 上传 Load failed）：
+    整页识别最长 150 秒，同步等结果时手机浏览器 60 秒没收到数据就断连
+    （Safari 报 Load failed）、反代默认 60 秒也断——同步接口在手机上
+    根本走不完。改成：这一步只收图、落盘、查重、建 paper_jobs 任务，
+    秒回 job_id；Worker 在后台认（_process_paper_jobs_once），前端拿
+    job_id 轮询 /api/questions/paper-entry-status，认完自动出现。
+    重复图直接回已有的题、不建任务；失败时 Worker 只留一张 failed 卡，
+    状态接口回 failed，前端刷新后卡上可点“重试识别”。"""
+    with conn() as c:
+        prof = get_profile(c, profile)
+    if subject not in profile_subjects(prof):
+        raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(profile_subjects(prof))}")
+    filename = (file.filename or "").lower()
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
+        raise HTTPException(400, "试卷录入只支持 JPG/PNG/WebP 图片")
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 5MB")
+    sub, name, rel, orient_status = _direct_entry_save_image(
+        profile, raw, os.path.splitext(filename)[1])
+    with conn() as c:
+        dups = _find_same_image_rows(c, profile, sub / name)
+    if dups:
+        (sub / name).unlink(missing_ok=True)
+        return {"job_id": None, "status": "duplicate", "questions": dups, **dups[0],
+                "recognized_count": len(dups), "duplicates": len(dups),
+                "recognition_warnings": [], "message": "这张试卷已经传过了，不重复建卡"}
+    with conn() as c:
+        cur = c.execute("INSERT INTO paper_jobs (profile_id, subject, image_rel, orientation_status) "
+                        "VALUES (?,?,?,?)", (profile, subject, rel, orient_status))
+        job_id = cur.lastrowid
+    asyncio.create_task(_ai_worker_kick())
+    return {"job_id": job_id, "status": "pending", "questions": [],
+            "recognized_count": 0, "duplicates": 0,
+            "recognition_warnings": [], "message": "已上传，后台识别中，识别完自动出现"}
+
+
+@app.get("/api/questions/paper-entry-status")
+async def paper_entry_status(job_id: int = Query(...), _user=Depends(current_user)):
+    """整页异步识别的轮询接口：拿 job_id 查 paper_jobs 状态。
+    pending/processing=还在认（前端继续轮询），success=认完（questions 里是
+    新插的草稿卡），failed=认失败（message 是原因，失败卡已留在题表里，
+    刷新后卡上可点“重试识别”）。"""
+    with conn() as c:
+        row = c.execute("SELECT * FROM paper_jobs WHERE id=?", (job_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "识别任务不存在")
+    job = dict(row)
+    qids = json.loads(job["question_ids"] or "[]")
+    questions = []
+    if qids:
+        with conn() as c:
+            for qid in qids:
+                r = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
+                if r:
+                    questions.append(_with_analysis_block(row2dict(r)))
+    warnings = json.loads(job["warnings"] or "[]")
+    return {"job_id": job["id"], "status": job["status"],
+            "recognized_count": len(questions),
+            "question_ids": qids, "questions": questions,
+            "recognition_warnings": warnings,
+            "message": job["error_message"] or (warnings[0] if warnings else "")}
 
 
 # ---------- 文本录入（2026-12-04 Tristan 定） ----------
