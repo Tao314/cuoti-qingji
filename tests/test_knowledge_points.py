@@ -96,7 +96,7 @@ def test_library_seed_and_subject_filter():
 
 
 def test_auto_match_primary_and_auxiliary(monkeypatch):
-    """分析后自动匹配建关联：第一个是主知识点，最多 2 个辅助；旧字段保留兼容。"""
+    """分析后自动匹配建关联：第一个是主知识点，最多 4 个辅助；旧字段保留兼容。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     q = _mk(kps=["去括号", "移项"])
@@ -123,7 +123,7 @@ def test_unmatched_marked_unclassified(monkeypatch):
 
 
 def test_manual_link_and_validation(monkeypatch):
-    """维护者手动归类：按标准库 ID 指定；科目不符、超过 3 个、空都 400。"""
+    """维护者手动归类：按标准库 ID 指定；科目不符、超过 5 个、空都 400。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     q = _mk(kps=["不存在的知识点名称"])
@@ -137,10 +137,14 @@ def test_manual_link_and_validation(monkeypatch):
     r = client.post(f"/api/questions/{q['id']}/knowledge-points?profile=1",
                     json={"knowledge_point_ids": ["chi-pinyin"]})
     assert r.status_code == 400
-    # 超过 3 个
+    # 5 个可以，6 个不行
+    five = ["math-alg-distributive", "math-alg-equation", "math-num-fraction",
+            "math-num-ratio", "math-alg-quadratic"]
     r = client.post(f"/api/questions/{q['id']}/knowledge-points?profile=1",
-                    json={"knowledge_point_ids": ["math-alg-distributive", "math-alg-equation",
-                                                  "math-num-fraction", "math-num-decimal"]})
+                    json={"knowledge_point_ids": five})
+    assert r.status_code == 200, r.text
+    r = client.post(f"/api/questions/{q['id']}/knowledge-points?profile=1",
+                    json={"knowledge_point_ids": five + ["math-geo-pythagoras"]})
     assert r.status_code == 400
     assert client.post(f"/api/questions/{q['id']}/knowledge-points?profile=1",
                        json={"knowledge_point_ids": []}).status_code == 400

@@ -60,6 +60,11 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
 .tag{display:inline-block;background:#DCFCE7;color:#15803d;border-radius:6px;padding:1px 7px;font-size:12px;margin:2px 4px 2px 0}
 .tag.warn{background:#FEF3C7;color:#92400E}
 .tag.err{background:#FEE2E2;color:#B42318}
+.tag.unlinked{background:#F2F4F7;color:#667085;border:1px dashed #D0D5DD}
+.tag a{color:inherit;text-decoration:none;font-weight:700}
+.kp-sugg{border:1px solid #D0D5DD;border-radius:8px;background:#fff;max-height:180px;overflow:auto;margin:2px 0 8px}
+.kp-sugg-item{padding:8px 10px;cursor:pointer;font-size:14px}
+.kp-sugg-item:hover{background:#F2F4F7}
 .muted{color:#98A2B3;font-size:12px}
 .warn{color:#B42318}
 .qtext{font-size:15px;font-weight:600}
@@ -185,7 +190,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><textarea id="e-s" rows="2"></textarea></div><div class="ans-box right"><label>正确答案</label><textarea id="e-a" rows="2"></textarea></div></div>
       <label>看到的错</label><input id="e-o">
       <label>AI 推测错因（可空）</label><input id="e-e">
-      <label>知识点（逗号分隔）</label><input id="e-k">
+      <label>知识点（从知识库选，最多 5 个）</label><div id="e-kp"></div>
       <label>选项（印刷选项，每行一个，带 A. B. C. D. 编号）</label><textarea id="e-opt" rows="2"></textarea>
       <label>判题</label><select id="e-wrong"><option value="1">做错了</option><option value="0">全对/没做</option><option value="">待判断</option></select>
       <label>主错因</label><select id="e-et"></select>
@@ -274,6 +279,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div class="kv"><span>孩子管理</span><button class="ghost sm" onclick="showSettingsPage('kids')">进入</button></div>
       <div class="kv"><span>错因分类</span><button class="ghost sm" onclick="showSettingsPage('error-types')">进入</button></div>
       <div class="kv"><span>知识点库</span><button class="ghost sm" onclick="showSettingsPage('knowledge-points')">进入</button></div>
+      <div class="kv" id="settings-menu-users" style="display:none"><span>用户管理</span><button class="ghost sm" onclick="showSettingsPage('users')">进入</button></div>
       <div class="kv" id="settings-menu-trash" style="display:none"><span>回收站</span><button class="ghost sm" onclick="show('trash')">进入</button></div>
       <div class="kv"><span>错题管理</span><button class="ghost sm" onclick="show('manage')">进入</button></div>
       <div class="kv" id="settings-menu-test" style="display:none"><span>测试端口</span><button class="ghost sm" onclick="showSettingsPage('test')">进入</button></div>
@@ -341,6 +347,14 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <button id="btn-save-kid" onclick="saveKid()">新增孩子</button>
       <button class="ghost" id="btn-cancel-kid" onclick="cancelKidEdit()" style="display:none">取消编辑</button>
       <label style="display:block;margin-top:8px"><input type="checkbox" id="k-del-questions" style="width:auto"> 删除时同时彻底删除该孩子的所有错题（默认不勾=只停用，错题保留）</label>
+    </div>
+    <div class="card" id="settings-card-users" style="display:none"><h3>用户管理</h3>
+      <p class="muted">只有管理员能看、能改：建账号、改密码、停用/启用。第一个注册的用户就是管理员；不能把自己降级或停用。</p>
+      <div id="users-list"></div>
+      <label>用户名</label><input id="u-name" placeholder="如：妈妈">
+      <label>密码</label><input id="u-pass" type="password" placeholder="至少 6 位">
+      <label>角色</label><select id="u-role"><option value="user">普通用户</option><option value="admin">管理员</option></select>
+      <button id="btn-add-user" onclick="addUser()">新增用户</button>
     </div>
     <div class="card" id="settings-card-errortypes" style="display:none"><h3>错因分类</h3>
       <p class="muted">错因分类存在系统里：确认卡/编辑抽屉的下拉框、管理页筛选、AI 预选都读这一份，改了立即生效。“待判断”是兜底，不可改名、不可删除。每类带解释和典型案例，家长选的时候好区分。</p>
@@ -520,8 +534,9 @@ async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
   $('me-name').textContent=me.username;
   // 2026-12-03 Tristan 定：设置页只留 LLM 设置 + 提示词设置；孩子管理入口
   // 曾隐藏（卡片和 loadKids/saveKid 等函数都留着；2026-12-03 23:13 Tristan
-  // 让找回来：卡片恢复显示，loadSettings 里调 loadKids；用户管理入口仍隐藏）。
-  }  // 回收站入口在系统设置菜单里、只给管理员看（loadSettings 按角色放开），后端接口同样只认管理员；用户管理入口已隐藏（只留收集+重练）
+  // 让找回来：卡片恢复显示，loadSettings 里调 loadKids；用户管理入口
+  // 2026-12-04 恢复进设置二级菜单（settings-menu-users），只给管理员看）。
+  }  // 回收站入口在系统设置菜单里、只给管理员看（loadSettings 按角色放开），后端接口同样只认管理员；用户管理同理
 async function logout(){ await api('/api/auth/logout',{method:'POST'}); location.href='/login'; }
 async function loadUsers(){ const us=await api('/api/admin/users');
   $('users-list').innerHTML=us.map(u=>`<div class="kv"><span>${esc(u.username)} · ${u.role==='admin'?'管理员':'普通用户'} · ${u.active?'启用':'已停用'}</span>
@@ -637,7 +652,63 @@ function fmtDate(s){ return String(s||'').slice(0,10); }
 // （2026-12-04 重练点开始报 q.options.map is not a function）；这里再
 // 归一化一次：数组原样，JSON 字符串解析，纯文本按行拆，其它一律 []。
 function normStrList(v){ if(Array.isArray(v)) return v.filter(x=>String(x).trim()); if(typeof v==='string'&&v.trim()){ try{ const p=JSON.parse(v); if(Array.isArray(p)) return p.filter(x=>String(x).trim()); }catch(e){} return v.split(/\r?\n/).map(s=>s.trim()).filter(Boolean); } return []; }
-function kpHtml(q){ return normStrList(q.knowledge_points).map(k=>`<span class="tag">${esc(k)}</span>`).join(''); }
+function kpHtml(q){ const links=q.knowledge_point_links; const un=q.knowledge_points_unlinked||[];
+  if(links){ return links.map(l=>`<span class="tag">${esc(l.name)}</span>`).join('')+un.map(n=>`<span class="tag unlinked">${esc(n)} · 未关联标准库</span>`).join(''); }
+  return normStrList(q.knowledge_points).map(k=>`<span class="tag">${esc(k)}</span>`).join(''); }
+// 知识点关联选择器：从知识库挑条目（最多 5 个），按当前孩子学科+年级过滤、可搜名字；
+// 没链上库的自由文本老数据以“未关联标准库”显示，可删、可替换成库条目。
+const KP_MAX_LINKS=5;
+let kpLibCache={};
+async function kpLibFor(subject){ const g=(profiles.find(x=>x.id===pid)||{}).grade||'';
+  const key=subject+'|'+g;
+  if(!kpLibCache[key]) kpLibCache[key]=await api(`/api/knowledge-points/library?subject=${encodeURIComponent(subject)}&grade=${encodeURIComponent(g)}`);
+  return kpLibCache[key]; }
+function kpChipsHtml(prefix,links,free){
+  return (links||[]).map(l=>`<span class="tag" data-kid="${esc(l.id)}" data-name="${esc(l.name)}">${esc(l.name)} <a href="javascript:void(0)" onclick="kpRemoveChip(this,'${prefix}')">×</a></span>`).join('')
+    + (free||[]).map(n=>`<span class="tag unlinked" data-free="${esc(n)}">${esc(n)} · 未关联标准库 <a href="javascript:void(0)" onclick="kpRemoveChip(this,'${prefix}')">×</a></span>`).join(''); }
+function kpPickerHtml(q,prefix){
+  const links=q.knowledge_point_links||[];
+  const free=(q.knowledge_points_unlinked!==undefined)?(q.knowledge_points_unlinked||[]):(links.length?[]:(q.knowledge_points||[]));
+  return `<label>知识点（从知识库选，最多 5 个）</label>
+  <div class="kp-pick" id="${prefix}-box" data-subject="${esc(q.subject||curSubject)}">
+    <div id="${prefix}-chips" style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:6px">${kpChipsHtml(prefix,links,free)}</div>
+    <input id="${prefix}-search" placeholder="搜知识点名字，点一下就关联上" autocomplete="off" oninput="kpSearch('${prefix}',this.value)" onfocus="kpSearch('${prefix}',this.value)" onblur="kpHideSugg('${prefix}')">
+    <div id="${prefix}-sugg" class="kp-sugg" style="display:none"></div>
+    <div style="display:flex;gap:6px;margin-top:2px"><input id="${prefix}-free-input" placeholder="自定义知识点（不进标准库）"><button type="button" class="ghost sm" onclick="kpAddFree('${prefix}')">添加</button></div>
+  </div>`; }
+function kpHideSugg(prefix){ setTimeout(()=>{ const s=$(prefix+'-sugg'); if(s) s.style.display='none'; },150); }
+async function kpSearch(prefix,kw){ const box=$(prefix+'-box'); const sugg=$(prefix+'-sugg'); if(!box||!sugg) return;
+  const token=Date.now(); box.dataset.searchToken=token;
+  let lib=[]; try{ lib=await kpLibFor(box.dataset.subject||curSubject); }catch(e){ if(sugg) sugg.style.display='none'; return; }
+  if(box.dataset.searchToken!=token) return;
+  const q=(kw||'').trim();
+  const cur=new Set([...box.querySelectorAll('#'+prefix+'-chips [data-kid]')].map(el=>el.dataset.kid));
+  const list=lib.filter(k=>!cur.has(k.id)&&(!q||k.name.includes(q)||(k.external_id||'').includes(q))).slice(0,8);
+  if(!list.length){ sugg.innerHTML=`<div class="muted" style="padding:6px 8px">${q?'知识库里没有这个名字，换个词搜，或用下面自定义添加':'没有更多可关联的知识点'}</div>`; }
+  else sugg.innerHTML=list.map(k=>`<div class="kp-sugg-item" onmousedown="kpAddChip('${prefix}','${esc(k.id)}',decodeURIComponent('${encodeURIComponent(k.name)}'))">${esc(k.name)}${k.external_id?` <span class="muted">（${esc(k.external_id)}）</span>`:''}${k.domain?` <span class="muted">${esc(k.domain)}</span>`:''}</div>`).join('');
+  if(sugg) sugg.style.display='block'; }
+function kpAddChip(prefix,id,name){ const box=$(prefix+'-box'); if(!box) return;
+  const chips=$(prefix+'-chips'); const cur=chips.querySelectorAll('[data-kid]');
+  if(cur.length>=KP_MAX_LINKS){ alert('最多关联 5 个知识点'); return; }
+  if([...cur].some(el=>el.dataset.kid===id)) return;
+  const span=document.createElement('span'); span.className='tag'; span.dataset.kid=id; span.dataset.name=name;
+  span.innerHTML=`${esc(name)} <a href="javascript:void(0)" onclick="kpRemoveChip(this,'${prefix}')">×</a>`;
+  chips.appendChild(span); box.dataset.dirty='1';
+  const s=$(prefix+'-search'); kpSearch(prefix,s?s.value:''); }
+function kpRemoveChip(a,prefix){ const box=$(prefix+'-box'); if(box) box.dataset.dirty='1'; a.parentElement.remove(); }
+function kpAddFree(prefix){ const inp=$(prefix+'-free-input'); if(!inp) return; const v=inp.value.trim(); if(!v) return;
+  const chips=$(prefix+'-chips');
+  const names=[...chips.querySelectorAll('[data-kid]')].map(el=>el.dataset.name).concat([...chips.querySelectorAll('[data-free]')].map(el=>el.dataset.free));
+  if(names.includes(v)){ inp.value=''; return; }
+  const span=document.createElement('span'); span.className='tag unlinked'; span.dataset.free=v;
+  span.innerHTML=`${esc(v)} · 未关联标准库 <a href="javascript:void(0)" onclick="kpRemoveChip(this,'${prefix}')">×</a>`;
+  chips.appendChild(span); const box=$(prefix+'-box'); if(box) box.dataset.dirty='1'; inp.value=''; }
+function kpPickerValue(prefix){ const box=$(prefix+'-box'); if(!box) return null;
+  const chips=$(prefix+'-chips'); if(!chips) return null;
+  const ids=[...chips.querySelectorAll('[data-kid]')].map(el=>el.dataset.kid);
+  const names=[...chips.querySelectorAll('[data-kid]')].map(el=>el.dataset.name)
+    .concat([...chips.querySelectorAll('[data-free]')].map(el=>el.dataset.free));
+  return {ids, names, free:[...chips.querySelectorAll('[data-free]')].map(el=>el.dataset.free), changed:box.dataset.dirty==='1'}; }
 function errLine(q){ const r=(q.error_reason||'').trim(), t=(q.error_type||'').trim(), t2=(q.error_type_secondary||'').trim();
   if(!r&&!t) return '';
   if(!r) return `<p class="err-line">错因类型：${esc(t)}${t2?`（次：${esc(t2)}）`:''}</p>`;
@@ -808,15 +879,17 @@ async function loadSubject(sub){ curSubject=sub; const [s,qs]=await Promise.all(
 async function loadMath(){ return loadSubject(curSubject); }
 function openEdit(id){ api(`/api/questions/${id}?profile=${pid}`).then(q=>{ editId=id;
   $('e-q').value=q.question_text||''; $('e-s').value=q.student_answer||''; $('e-a').value=q.correct_answer||'';
-  $('e-o').value=q.observed_error||''; $('e-e').value=q.error_reason||''; $('e-k').value=(q.knowledge_points||[]).join('，');
+  $('e-o').value=q.observed_error||''; $('e-e').value=q.error_reason||''; $('e-kp').innerHTML=kpPickerHtml(q,'e');
   $('e-opt').value=(q.options||[]).join('\n'); $('e-wrong').value=(q.is_wrong==null?'':(q.is_wrong?'1':'0'));
   $('e-et').innerHTML=errOpts(q.error_type||'',true); $('e-et2').innerHTML=errOpts(q.error_type_secondary||'',false);
   $('e-steps').value=(q.solution_steps||[]).join('\n'); $('e-next').value=q.next_review_date||'';
   const ec=$('edit-card'); if(ec){ ec.style.display='block'; ec.scrollIntoView({behavior:'smooth'}); } showSubject(q.subject||curSubject); }); }
-async function saveEdit(){ const b={question_text:$('e-q').value,student_answer:$('e-s').value,correct_answer:$('e-a').value,
+async function saveEdit(){ const _ekp=kpPickerValue('e')||{ids:[],names:[]};
+  const b={question_text:$('e-q').value,student_answer:$('e-s').value,correct_answer:$('e-a').value,
   observed_error:$('e-o').value,error_reason:$('e-e').value,
   error_type:$('e-et').value,error_type_secondary:$('e-et2').value,
-  knowledge_points:$('e-k').value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),
+  knowledge_points:_ekp.names,
+  knowledge_point_ids:_ekp.ids,
   options:$('e-opt').value.split('\n').map(s=>s.trim()).filter(Boolean),
   is_wrong:($('e-wrong').value==='' ? null : $('e-wrong').value==='1'),
   solution_steps:$('e-steps').value.split('\n').map(s=>s.trim()).filter(Boolean),
@@ -1215,20 +1288,23 @@ async function purgeTrash(id,btn){ if(!confirm('确定彻底删除这道题？�
   await withBtn(btn,async()=>{ await api(`/api/admin/trash/${id}/purge`,{method:'POST'}); loadTrash(); }); }
 // 设置二级菜单（2026-12-04：设置页先列菜单项，点一项再进该项的设置页，返回回菜单；
 // 后端 API 不动，只改前端组织方式；进设置页先回菜单，保存后留在当前子页）。
-let settingsPage=null, settingsTestVisible=false, settingsTrashVisible=false;
-const SETTINGS_PAGES={llm:'settings-card-llm',prompts:'settings-card-prompts',kids:'kids-card',test:'test-panel-card',version:'settings-card-version','error-types':'settings-card-errortypes','knowledge-points':'settings-card-kp'};
+let settingsPage=null, settingsTestVisible=false, settingsTrashVisible=false, settingsUsersVisible=false;
+const SETTINGS_PAGES={llm:'settings-card-llm',prompts:'settings-card-prompts',kids:'kids-card',test:'test-panel-card',version:'settings-card-version','error-types':'settings-card-errortypes','knowledge-points':'settings-card-kp',users:'settings-card-users'};
 function showSettingsMenu(){ settingsPage=null;
   const m=$('settings-menu'); if(m) m.style.display='';
   const b=$('settings-back'); if(b) b.style.display='none';
   for(const id of Object.values(SETTINGS_PAGES)){ const el=$(id); if(el) el.style.display='none'; }
   const t=$('settings-menu-test'); if(t) t.style.display=settingsTestVisible?'':'none';
-  const tr=$('settings-menu-trash'); if(tr) tr.style.display=settingsTrashVisible?'':'none'; }
+  const tr=$('settings-menu-trash'); if(tr) tr.style.display=settingsTrashVisible?'':'none';
+  const us=$('settings-menu-users'); if(us) us.style.display=settingsUsersVisible?'':'none'; }
 function showSettingsPage(key){ const id=SETTINGS_PAGES[key]; if(!id) return;
   if(key==='test'&&!settingsTestVisible) return;
+  if(key==='users'&&!settingsUsersVisible) return;
   settingsPage=key;
   const m=$('settings-menu'); if(m) m.style.display='none';
   const b=$('settings-back'); if(b) b.style.display='';
   for(const [k,v] of Object.entries(SETTINGS_PAGES)){ const el=$(v); if(el) el.style.display=(k===key?'':'none'); }
+  if(key==='users') loadUsers();
   if(key==='error-types') loadErrorTypesAdmin();
   if(key==='knowledge-points'){ mgFillSelects(); loadManageKp(); } }
 async function loadSettings(){ const s=await api('/api/settings');
@@ -1252,6 +1328,11 @@ async function loadSettings(){ const s=await api('/api/settings');
   // 不直接改回收站页的显示（页显隐归 show 管）。
   settingsTrashVisible=!!(window.ME&&window.ME.role==='admin');
   const tr=$('settings-menu-trash'); if(tr) tr.style.display=settingsTrashVisible?'':'none';
+  // 用户管理只给管理员看（后端接口同样只认管理员）：菜单项 + 子页入口都按角色放开，
+  // 普通账号看不到入口、进不了子页（showSettingsPage 里拦），后端也 403。
+  settingsUsersVisible=!!(window.ME&&window.ME.role==='admin');
+  const us=$('settings-menu-users'); if(us) us.style.display=settingsUsersVisible?'':'none';
+  if(settingsPage==='users'&&!settingsUsersVisible) showSettingsMenu();
   loadPrompts(); loadKids(); }  // 孩子管理在设置页恢复：进设置页即拉孩子列表（新增/改名/改学科/停用/删除）
   // 设置页是全局的，不按孩子切分（2026-12-04 Tristan 定）：切孩子不重拉
   // 知识点库树（树本身就是全部孩子的汇总）。
@@ -1600,7 +1681,7 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   <label>看到的错</label><input id="d-o-${id}" value="${esc(q.observed_error||'')}">
   <label>AI 推测错因（可空）</label><input id="d-e-${id}" value="${esc(q.error_reason||'')}">
   <label>学科</label><select class="subject-filter" id="d-sub-${id}">${(curSubjects||[]).map(s=>`<option value="${esc(s)}" ${s===(q.subject||curSubject)?'selected':''}>${esc(s)}</option>`).join('')}</select>
-  <label>知识点（逗号分隔）</label><input id="d-k-${id}" value="${esc((q.knowledge_points||[]).join('，'))}">
+  ${kpPickerHtml(q,'d-'+id)}
   <label>主错因</label><select id="d-et-${id}">${errOpts(q.error_type||'',true)}</select>
   <label>次错因（可选）</label><select id="d-et2-${id}">${errOpts(q.error_type_secondary||'',false)}</select>
   <label>正确步骤（每行一步）</label><textarea id="d-steps-${id}" rows="3">${esc((q.solution_steps||[]).join('\n'))}</textarea>
@@ -1635,7 +1716,8 @@ function confirmBodyFor(id,fresh){ // Worker 可能在卡片渲染后才补好�
   const pick=(el,v)=>{ const t=$(el)?$(el).value.trim():''; return t||v||''; };
   const splitK=v=>v.split(/[,，]/).map(s=>s.trim()).filter(Boolean);
   const splitS=v=>v.split('\n').map(s=>s.trim()).filter(Boolean);
-  let kps=splitK($('d-k-'+id).value); if(!kps.length&&fresh&&fresh.knowledge_points) kps=fresh.knowledge_points;
+  const _kp=kpPickerValue('d-'+id);
+  let kps=_kp?_kp.names:splitK($('d-k-'+id)?$('d-k-'+id).value:''); if(!kps.length&&fresh&&fresh.knowledge_points) kps=fresh.knowledge_points;
   let steps=splitS($('d-steps-'+id).value); if(!steps.length&&fresh&&fresh.solution_steps) steps=fresh.solution_steps;
   const _opts=$('d-opt-'+id).value.split('\n').map(s=>s.trim()).filter(Boolean);
   const _optMiss=optionsMissingMsg(_opts);
@@ -1646,6 +1728,8 @@ function confirmBodyFor(id,fresh){ // Worker 可能在卡片渲染后才补好�
   options:_opts,
   is_wrong:($('d-wrong-'+id).value==='' ? null : $('d-wrong-'+id).value==='1'),
   knowledge_points:kps,
+  // 只有动过知识点选择器才按 ID 建关联；没动过就按名字走老匹配（AI 预选的关联不丢）。
+  knowledge_point_ids:(_kp&&_kp.changed?_kp.ids:undefined),
   solution_steps:steps,
   teaching_feedback:pick('d-fb-'+id,fresh&&fresh.teaching_feedback)};
   // 文本录入卡的入库关口：内容四字段（题目内容/孩子答案/正确答案/知识点）

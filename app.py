@@ -433,10 +433,53 @@ def _refresh_kp_stats(c, profile_id, kp_id):
               (profile_id, kp_id, row["n"], row["w"], rev["n"], rev["ok"], wrow["w"], _now_iso()))
 
 
+def _kp_links_for(c, qids):
+    """一批量出题目的标准库关联：{qid: [{id, name, is_primary}]}，主在前。"""
+    if not qids:
+        return {}
+    rows = c.execute(
+        f"""SELECT l.question_id, k.id, k.name, l.is_primary
+            FROM question_knowledge_points l
+            JOIN knowledge_points k ON k.id=l.knowledge_point_id
+            WHERE l.question_id IN ({','.join('?' * len(qids))})
+            ORDER BY l.question_id, l.is_primary DESC, l.id""",
+        tuple(qids)).fetchall()
+    out = {qid: [] for qid in qids}
+    for r in rows:
+        out[r["question_id"]].append(
+            {"id": r["id"], "name": r["name"], "is_primary": bool(r["is_primary"])})
+    return out
+
+
+def _attach_kp_links(c, d):
+    """给一道题的对外形态补上标准库关联：knowledge_point_links（带名字）、
+    knowledge_point_ids、knowledge_points_unlinked（自由文本里没链上库的名字）。"""
+    links = _kp_links_for(c, [d["id"]]).get(d["id"], [])
+    d["knowledge_point_links"] = links
+    d["knowledge_point_ids"] = [l["id"] for l in links]
+    linked_names = {l["name"] for l in links}
+    d["knowledge_points_unlinked"] = [
+        n for n in (d.get("knowledge_points") or []) if n not in linked_names]
+    return d
+
+
+def _attach_kp_links_batch(c, ds):
+    """批量版 _attach_kp_links：列表接口一次查询，不逐题查库。"""
+    m = _kp_links_for(c, [d["id"] for d in ds])
+    for d in ds:
+        links = m.get(d["id"], [])
+        d["knowledge_point_links"] = links
+        d["knowledge_point_ids"] = [l["id"] for l in links]
+        linked_names = {l["name"] for l in links}
+        d["knowledge_points_unlinked"] = [
+            n for n in (d.get("knowledge_points") or []) if n not in linked_names]
+    return ds
+
+
 def _sync_question_kps(c, qid):
     """按题目当前的 knowledge_points（自由文本）匹配标准库，重建关联：
-    第一个匹配到的是主知识点，最多再带 2 个辅助；一个都匹配不到就不建关联
-    （待归类，自由文字保留，允许自定义知识点；匹配失败不算分析失败）。
+    第一个匹配到的是主知识点，最多再带 4 个辅助（共 5 个）；一个都匹配不到
+    就不建关联（待归类，自由文字保留，允许自定义知识点；匹配失败不算分析失败）。
     同时写匹配状态：matched=已链上标准库，pending=还没分析完，
     unmatched=分析完了但没匹配上。"""
     q = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
@@ -456,7 +499,7 @@ def _sync_question_kps(c, qid):
     old = [r[0] for r in c.execute(
         "SELECT knowledge_point_id FROM question_knowledge_points WHERE question_id=?", (qid,))]
     c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
-    for i, kid in enumerate(matched[:3]):
+    for i, kid in enumerate(matched[:5]):
         c.execute("""INSERT INTO question_knowledge_points
                      (question_id, knowledge_point_id, is_primary) VALUES (?,?,?)""",
                   (qid, kid, 1 if i == 0 else 0))
@@ -467,7 +510,7 @@ def _sync_question_kps(c, qid):
     else:
         status = "pending"
     c.execute("UPDATE questions SET kp_match_status=? WHERE id=?", (status, qid))
-    for kid in set(old) | set(matched[:3]):
+    for kid in set(old) | set(matched[:5]):
         _refresh_kp_stats(c, q["profile_id"], kid)
 
 
@@ -3096,7 +3139,7 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
          et, json.dumps(kp_names, ensure_ascii=False), is_wrong,
          needs_review, ai_raw, ans_status, qid))
     _sync_question_kps(c, qid)
-    d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    d = _attach_kp_links(c, row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()))
     d["recognition_warnings"] = []
     d["correctness"] = _correctness_of(sa, res.get("is_wrong"))
     d["analysis"] = {"error_type": et, "error_type_secondary": et2,
@@ -4215,6 +4258,9 @@ class ConfirmBody(BaseModel):
     observed_error: str | None = None
     error_reason: str | None = None
     knowledge_points: list[str] | None = None
+    # 从知识库挑的关联条目 ID（最多 5 个）：给了就按 ID 建关联（第 1 个为主），
+    # 没给（None）就按 knowledge_points 名字走老匹配；空列表=不改关联、走名字匹配。
+    knowledge_point_ids: list[str] | None = None
     solution_steps: list[str] | None = None
     difficulty: str | None = None
     error_type: str | None = None
@@ -4286,7 +4332,7 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
              body.difficulty, body.error_type,
              et2 if body.error_type_secondary is not None else None,
              1 if (body.error_type or "").strip() else 0,
-             1 if body.knowledge_points else 0,
+             1 if (body.knowledge_points or body.knowledge_point_ids) else 0,
              (date.today() + timedelta(days=1)).isoformat(),
              body.correct_answer,
              "confident" if body.correct_answer.strip() else "uncertain",
@@ -4310,8 +4356,18 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
         if dup:
             _link_duplicate(c, qid, dup["id"])
         task = _create_analysis_task(c, qid)
-        _sync_question_kps(c, qid)
-        out = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        if body.knowledge_point_ids:
+            # 家长在卡上从知识库挑了条目：按 ID 建关联；名字里没链上库的
+            # 自由文本（老数据）当 extra_names 保留，不丢。q 是 UPDATE 前的旧行，
+            # 科目可能刚改过，重取再校验。
+            q = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
+            _linked_names = _set_question_kps_validated(
+                c, q, prof, body.knowledge_point_ids,
+                extra_names=[n for n in (kp_eff or [])])
+            c.execute("UPDATE questions SET kp_match_status='matched' WHERE id=?", (qid,))
+        else:
+            _sync_question_kps(c, qid)
+        out = _attach_kp_links(c, row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()))
     out["duplicate_of"] = dup["id"] if dup else None
     _dup_label = {"confirmed": "已确认", "mastered": "已掌握", "draft": "草稿",
                   "failed": "识别失败草稿"}.get(dup["recognition_status"], "") if dup else ""
@@ -4503,12 +4559,15 @@ def _check_manage_status(v):
     return v
 
 
-def _set_question_kps_validated(c, q, prof, kp_ids):
+def _set_question_kps_validated(c, q, prof, kp_ids, extra_names=None):
     """手动归类共用校验+写入（单题接口与批量接口同一份逻辑）：
-    每题 1 主最多 2 辅（共 1–3 个），ID 须在标准库且科目一致、适用该孩子年级；
-    同时把知识点名写回 questions.knowledge_points，并刷新各点统计。"""
-    if not kp_ids or len(kp_ids) > 3:
-        raise HTTPException(400, "每题 1 个主知识点、最多 2 个辅助（共 1-3 个）")
+    每题最多 5 个（第 1 个为主，其余为辅），空列表=清掉全部关联；
+    ID 须在标准库且科目一致、适用该孩子年级；同时把知识点名写回
+    questions.knowledge_points，并刷新各点统计。extra_names 是没链上库的
+    自由文本名（老数据），写回时保留在知识点名列表末尾，不丢。"""
+    kp_ids = list(dict.fromkeys(kp_ids or []))
+    if len(kp_ids) > 5:
+        raise HTTPException(400, "每题最多关联 5 个知识点")
     names = []
     for kid in kp_ids:
         row = c.execute("SELECT * FROM knowledge_points WHERE id=? AND subject=?",
@@ -4522,6 +4581,10 @@ def _set_question_kps_validated(c, q, prof, kp_ids):
         if _grades and prof["grade"] not in _grades:
             raise HTTPException(400, f"这个知识点不适用该孩子年级：{kid}")
         names.append(row["name"])
+    for n in (extra_names or []):
+        n = str(n or "").strip()
+        if n and n not in names:
+            names.append(n)
     c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (q["id"],))
     for i, kid in enumerate(kp_ids):
         c.execute("""INSERT INTO question_knowledge_points
@@ -4604,13 +4667,13 @@ def list_questions(profile: int = Query(...), subject: str | None = None,
             sql += " ORDER BY created_at DESC, id DESC"
         if limit is not None:
             sql += " LIMIT ? OFFSET ?"; args += [limit, offset]
-        return [row2dict(r) for r in c.execute(sql, args)]
+        return _attach_kp_links_batch(c, [row2dict(r) for r in c.execute(sql, args)])
 
 
 @app.get("/api/questions/{qid}")
 def get_one(qid: int, profile: int = Query(...)):
     with conn() as c:
-        return row2dict(get_question(c, qid, profile))
+        return _attach_kp_links(c, row2dict(get_question(c, qid, profile)))
 
 
 class QuestionUpdate(BaseModel):
@@ -4621,6 +4684,9 @@ class QuestionUpdate(BaseModel):
     observed_error: str | None = None
     error_reason: str | None = None
     knowledge_points: list[str] | None = None
+    # 从知识库挑的关联条目 ID（最多 5 个）：给了就按 ID 建关联，空列表=清掉全部
+    # 关联；没给（None）就按 knowledge_points 名字走老匹配。
+    knowledge_point_ids: list[str] | None = None
     solution_steps: list[str] | None = None
     difficulty: str | None = None
     next_review_date: str | None = None
@@ -4682,8 +4748,8 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
             sets.append("review_status='pending'")
             sets.append("archived_at=''")
             sets.append("mastered_at=''")
-        if not sets:
-            return row2dict(q)
+        if not sets and body.knowledge_point_ids is None:
+            return _attach_kp_links(c, row2dict(q))
         # P0 编辑留痕：先记旧值→新值（孩子答案原始记录从最早一条留痕可追溯），
         # 再写库；复习记录不走这里（reviews 表系统自动记，不允许直接改）。
         _by = (_user or {}).get("username", "") if isinstance(_user, dict) else ""
@@ -4705,8 +4771,28 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
                       bool(body.is_wrong), _by)
         sets.append("updated_at=datetime('now','localtime')")
         c.execute(f"UPDATE questions SET {', '.join(sets)} WHERE id=?", (*args, qid))
-        _sync_question_kps(c, qid)
-        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+        if body.knowledge_point_ids is not None:
+            # 编辑抽屉从知识库挑了条目：按 ID 建关联（空列表=清掉全部关联）；
+            # 名字里没链上库的自由文本保留；留痕记新名。
+            _q2 = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
+            _extra = body.knowledge_points if body.knowledge_points is not None else None
+            if _extra is None:
+                try:
+                    _extra = json.loads(_q2["knowledge_points"] or "[]")
+                except (json.JSONDecodeError, TypeError):
+                    _extra = []
+            _new_names = _set_question_kps_validated(
+                c, _q2, get_profile(c, profile), body.knowledge_point_ids,
+                extra_names=_extra)
+            if body.knowledge_points is None:
+                # 上面字段留痕循环只在传了 knowledge_points 时记；没传名字时这里补记。
+                _log_edit(c, qid, profile, "knowledge_points", _old.get("knowledge_points") or "[]",
+                          json.dumps(_new_names, ensure_ascii=False), _by)
+            c.execute("UPDATE questions SET kp_match_status=? WHERE id=?",
+                      ("matched" if body.knowledge_point_ids else "unmatched", qid))
+        else:
+            _sync_question_kps(c, qid)
+        return _attach_kp_links(c, row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()))
 
 
 @app.get("/api/questions/{qid}/edits")
@@ -6383,7 +6469,7 @@ def question_kps(qid: int, profile: int = Query(...)):
         get_question(c, qid, profile)
         rows = c.execute("""SELECT k.*, l.is_primary FROM question_knowledge_points l
                             JOIN knowledge_points k ON k.id=l.knowledge_point_id
-                            WHERE l.question_id=? ORDER BY l.is_primary DESC""", (qid,)).fetchall()
+                            WHERE l.question_id=? ORDER BY l.is_primary DESC, l.id""", (qid,)).fetchall()
         out = []
         for r in rows:
             d = dict(r)
@@ -6403,8 +6489,10 @@ class QuestionKpsBody(BaseModel):
 
 @app.post("/api/questions/{qid}/knowledge-points")
 def set_question_kps(qid: int, body: QuestionKpsBody, profile: int = Query(...), _user=Depends(current_user)):
-    """维护者手动归类：按标准库 ID 指定（第 1 个为主知识点，最多 3 个）；
+    """维护者手动归类：按标准库 ID 指定（第 1 个为主知识点，最多 5 个）；
     同时把知识点名写回 questions.knowledge_points，保证之后自动同步不丢。"""
+    if not body.knowledge_point_ids:
+        raise HTTPException(400, "至少选 1 个知识点")
     with conn() as c:
         q = get_question(c, qid, profile)
         prof = get_profile(c, profile)
@@ -6583,7 +6671,7 @@ def manage_list(profile: int = Query(...), q: str | None = None,
                          + _manage_sort(sort) + " LIMIT ? OFFSET ?",
                          (*args, limit, offset)).fetchall()
         return {"total": total, "limit": limit, "offset": offset,
-                "questions": [_manage_row(r) for r in rows]}
+                "questions": _attach_kp_links_batch(c, [_manage_row(r) for r in rows])}
 
 
 @app.get("/api/admin/manage/questions/{qid}")
@@ -6593,9 +6681,10 @@ def manage_detail(qid: int, profile: int = Query(...), _user=Depends(current_use
     with conn() as c:
         q = get_question(c, qid, profile)
         out = _manage_row(q)
+        _attach_kp_links(c, out)
         kps = c.execute("""SELECT k.*, l.is_primary FROM question_knowledge_points l
                            JOIN knowledge_points k ON k.id=l.knowledge_point_id
-                           WHERE l.question_id=? ORDER BY l.is_primary DESC""", (qid,)).fetchall()
+                           WHERE l.question_id=? ORDER BY l.is_primary DESC, l.id""", (qid,)).fetchall()
         out["knowledge_point_links"] = []
         for r in kps:
             d = dict(r)
@@ -6651,8 +6740,8 @@ def manage_batch_update(body: ManageBatchUpdateBody, _user=Depends(current_user)
         if missing:
             raise HTTPException(400, f"以下题不存在、未确认或已删除：{missing}，整批未改")
         if body.knowledge_point_ids is not None:
-            if not body.knowledge_point_ids or len(body.knowledge_point_ids) > 3:
-                raise HTTPException(400, "每题 1 个主知识点、最多 2 个辅助（共 1-3 个）")
+            if not body.knowledge_point_ids or len(body.knowledge_point_ids) > 5:
+                raise HTTPException(400, "每题 1 个主知识点、最多 4 个辅助（共 1-5 个）")
             for r in rows:
                 for kid in body.knowledge_point_ids:
                     row = c.execute("SELECT * FROM knowledge_points WHERE id=? AND subject=?",
