@@ -193,8 +193,9 @@ def test_frontend_serial_loops_replaced():
     up = up[:up.index("// 直接录入两条线")]
     assert "Promise.all([uploadOne(),uploadOne()])" in up
     assert "歇 2 秒再发下一个" not in up
-    # 首页/学科页/重练页：独立 GET 一次并行取
-    assert "Promise.all([api(`/api/stats?profile=${pid}`),api(`/api/today?profile=${pid}`)])" in SRC
+    # 首页/学科页/重练页：独立 GET 一次并行取（2026-12-04 修“学科页没了”：
+    # stats/today 各带 catch，任一挂了也不把学科页入口一起带走，并行一次取不变）
+    assert "Promise.all([api(`/api/stats?profile=${pid}`).catch(()=>null),api(`/api/today?profile=${pid}`).catch(()=>({questions:[]}))])" in SRC
     assert "Promise.all([api(`/api/stats?profile=${pid}`),api(`/api/questions?profile=${pid}&subject=" in SRC
     assert "Promise.all([api(`/api/review/overview?profile=${pid}`)" in SRC
 

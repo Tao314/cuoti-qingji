@@ -20,6 +20,7 @@ aside h1{font-size:17px;margin:2px 0;color:#f0fdf4;white-space:nowrap}
    不再是原生 select 输入框样式；按钮走 aside a 的导航链接样式） */
 aside nav a#profile-btn{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px;flex:0 0 auto}
 aside .sub{font-size:12px;color:#86efac;margin:14px 6px 6px}
+#subject-nav-list{display:contents}
 aside a{display:block;color:#dcfce7;text-decoration:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
 aside a:hover{background:#166534}
 aside a.on{background:#166534;color:#fff;font-weight:600}
@@ -127,12 +128,18 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   <!-- 侧栏分组（2026-12-04 一期）：顶部标题点回首页 + 孩子选择；学习分组：
        学习总览（首页）、错题重练；管理分组：管理中心（系统设置入口）。
        科目▾不再是全局导航（学科改各页内筛选，学科页从首页学科卡片进）；
-       科目下拉的 JS（toggleSubjectDrop、loadSubject 等）留着，学科页内部筛选还要用。 -->
+       科目下拉的 JS（toggleSubjectDrop、loadSubject 等）留着，学科页内部筛选还要用。
+       2026-12-04 修“学科页没了”：一期撤掉科目▾后，学科页唯一入口是首页
+       “各科统计”里的统计行——行上没有任何可点的样子，手机上 title 也看不见，
+       等于没入口；所以侧栏加回“学科”分组，每科一行直接进学科页（不是下拉），
+       首页卡片行也加“进入 ›”。 -->
   <nav>
     <div class="nav-drop" id="profile-drop"><a id="profile-btn" onclick="toggleProfileDrop(event)">孩子 ▾</a></div>
     <div class="sub">学习</div>
     <a data-page="home" onclick="show('home')">学习总览</a>
     <a data-page="review" onclick="show('review')">错题重练</a>
+    <div class="sub">学科</div>
+    <div id="subject-nav-list"></div>
     <div class="sub">管理</div>
     <a data-page="settings" onclick="show('settings')">管理中心</a>
   </nav>
@@ -164,7 +171,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div class="grid2">
       <div class="card"><h3>整体复习进度</h3><div class="ring" id="ring"></div>
         <p class="muted" id="ring-note"></p></div>
-      <div class="card"><h3>各科统计</h3><div id="subject-cards"><p class="muted">加载中…</p></div></div>
+      <div class="card"><h3>各科统计 <span class="muted" style="font-weight:400">点一行进学科页</span></h3><div id="subject-cards"><p class="muted">加载中…</p></div></div>
     </div>
     <div class="card"><h3>待复习错题</h3><div id="home-due"></div></div>
   </section>
@@ -492,8 +499,9 @@ function toggleSubjectDrop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation();
   try{ const r=b.getBoundingClientRect(); const vw=(typeof window!=='undefined'&&window.innerWidth)||1024;
     if(r){ m.style.left=Math.max(8,Math.min(r.left,vw-170))+'px'; m.style.top=(r.bottom+4)+'px'; } }catch(err){}
   if(m) m.style.display='block'; }
-function renderSubjectNav(){ $('subject-nav').innerHTML=curSubjects.map(s=>`<a data-subject="${esc(s)}" onclick="showSubject('${esc(s)}')">${esc(s)}</a>`).join('');
-  document.querySelectorAll('#subject-nav a').forEach(a=>a.classList.toggle('on',a.dataset.subject===curSubject)); }
+function renderSubjectNav(){ const html=curSubjects.map(s=>`<a data-subject="${esc(s)}" onclick="showSubject('${esc(s)}')">${esc(s)}</a>`).join('');
+  $('subject-nav').innerHTML=html; const l=$('subject-nav-list'); if(l) l.innerHTML=html;
+  document.querySelectorAll('#subject-nav a, #subject-nav-list a').forEach(a=>a.classList.toggle('on',a.dataset.subject===curSubject)); }
 // 孩子档案下拉（2026-12-04：和科目▾同一套自定义下拉——按钮走 aside a 的
 // 导航链接样式，点开是 fixed 菜单；原生 select 输入框样式已去掉）。
 let _profDropBound=false;
@@ -628,14 +636,19 @@ async function delKid(id,btn){ const withQ=$('k-del-questions').checked;
   await withBtn(btn,async()=>{ await api(`/api/profiles/${id}?delete_questions=${withQ}`,{method:'DELETE'}); loadKids(); loadProfiles().then(loadAll); }); }
 function ringHTML(rate){ const r=34,c=2*Math.PI*r,off=c*(1-rate);
   return `<svg width="90" height="90" viewBox="0 0 90 90"><circle cx="45" cy="45" r="${r}" fill="none" stroke="#E7E5D9" stroke-width="9"/><circle cx="45" cy="45" r="${r}" fill="none" stroke="#15803d" stroke-width="9" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 45 45)"/><text x="45" y="50" text-anchor="middle" font-size="16" font-weight="700" fill="#14532d">${Math.round(rate*100)}%</text></svg><div><b>掌握率 ${Math.round(rate*100)}%</b><br><span class="muted">走完 30 天复习档即为已掌握</span></div>`; }
-async function loadHome(){ const [s,t]=await Promise.all([api(`/api/stats?profile=${pid}`),api(`/api/today?profile=${pid}`)]);
-  $('st-total').textContent=s.total; $('st-mastered').textContent=s.mastered;
+async function loadHome(){ const [s,t]=await Promise.all([api(`/api/stats?profile=${pid}`).catch(()=>null),api(`/api/today?profile=${pid}`).catch(()=>({questions:[]}))]);
+  if(s){ $('st-total').textContent=s.total; $('st-mastered').textContent=s.mastered;
   $('st-streak').textContent=s.streak; $('st-rate').textContent=Math.round(s.mastery_rate*100)+'%';
-  $('ring').innerHTML=ringHTML(s.mastery_rate); $('ring-note').textContent=`今日待复习 ${s.due} 道`;
+  $('ring').innerHTML=ringHTML(s.mastery_rate); $('ring-note').textContent=`今日待复习 ${s.due} 道`; }
   // 学科页入口：首页各科卡片点得进去（2026-12-04 一期：科目▾退出全局导航后，
   // 学科页从这里进；重练页仍有自己的科目筛选）。
-  $('subject-cards').innerHTML=(s.by_subject||[]).map(x=>`<div class="kv" style="cursor:pointer" title="进入${esc(x.subject)}学科页" onclick="showSubject('${esc(x.subject)}')"><span>${esc(x.subject)} · ${x.total} 道 · 待复习 ${x.due} 道</span><b>${x.mastered} 已掌握</b></div>`).join('')||'<p class="muted">暂无错题。</p>';
-  $('home-due').innerHTML=t.questions.map(q=>qCard(q,true)).join('')||'<p class="muted">今天没有到期题，休息一下吧。</p>';
+  // 2026-12-04 修“学科页没了”：入口按孩子自己的学科（curSubjects）列，不只依赖
+  // stats.by_subject——stats 或 today 任一挂了也不能把入口一起带走；每行都带
+  // “进入 ›”，光靠 title 提示手机上看不见，行看着像纯统计才是根因。
+  const bs={}; (s&&s.by_subject||[]).forEach(x=>{ bs[x.subject]=x; });
+  $('subject-cards').innerHTML=curSubjects.map(sub=>{ const x=bs[sub]||{total:0,mastered:0,due:0};
+    return `<div class="kv" style="cursor:pointer" title="进入${esc(sub)}学科页" onclick="showSubject('${esc(sub)}')"><span>${esc(sub)} · ${x.total} 道 · 待复习 ${x.due} 道</span><span><b>${x.mastered} 已掌握</b> <span style="color:#15803d;font-weight:700">进入 ›</span></span></div>`; }).join('')||'<p class="muted">暂无错题。</p>';
+  $('home-due').innerHTML=(t.questions||[]).map(q=>qCard(q,true)).join('')||'<p class="muted">今天没有到期题，休息一下吧。</p>';
   tex($('sec-home')); }
 function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><div>${mathHtml(q.student_answer||'（无）')}</div></div><div class="ans-box right"><label>正确答案</label><div>${mathHtml(q.correct_answer||'（无）')}</div></div></div>`; }
 // ---------- 错题卡标准格式（Tristan 2026-12-03 定，全站统一） ----------
