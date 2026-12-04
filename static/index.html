@@ -351,7 +351,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div id="errortypes-list"><p class="muted">加载中…</p></div>
       <label>新分类名</label><input id="et-new-name" placeholder="如：审题不细" maxlength="20">
       <label>解释（含义）</label><input id="et-new-desc" placeholder="这是什么意思">
-      <label>典型案例</label><input id="et-new-ex" placeholder="如：把题目里的 12 抄成 21">
+      <label>典型案例（数学 / 语文 / 英语 / 科学各一个）</label><textarea id="et-new-ex" rows="3" placeholder="如：数学：把题目里的 12 抄成 21；语文：抄写课文漏了一行；英语：抄单词漏了一个字母；科学：实验数据抄错一位小数"></textarea>
       <button onclick="addErrorType()">新增分类</button>
       <p id="errortypes-status" class="muted"></p>
     </div>
@@ -401,7 +401,7 @@ async function loadErrorTypesAdmin(){ const box=$('errortypes-list'); if(!box) r
       ${pend?'<p class="muted">兜底分类，不可改名、不可删除。</p>':`
       <label>改名</label><input id="et-name-${t.id}" value="${esc(t.name)}" maxlength="20">
       <label>解释（含义）</label><input id="et-desc-${t.id}" value="${esc(t.description||'')}">
-      <label>典型案例</label><input id="et-ex-${t.id}" value="${esc(t.example||'')}">
+      <label>典型案例（数学 / 语文 / 英语 / 科学各一个）</label><textarea id="et-ex-${t.id}" rows="3">${esc(t.example||'')}</textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
       <button class="ghost sm" onclick="saveErrorType(${t.id},this)">保存</button>
       <button class="ghost danger sm" onclick="showErrorTypeDel(${t.id},${t.used_count||0},this)">删除…</button></div>

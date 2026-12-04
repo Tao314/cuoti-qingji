@@ -96,6 +96,48 @@ def test_defaults_are_chatgpt_10_plus_pending():
     assert "12 抄成 21" in _by_name("注意检查不足")["example"]
 
 
+def test_defaults_examples_cover_four_subjects():
+    """每类案例按学科各一个：数学 / 语文 / 英语 / 科学（2026-12-04 Tristan 问
+    “你只处理了数学？”后补）；待判断无案例。"""
+    for t in _types():
+        if t["name"] == "待判断":
+            assert not (t["example"] or "").strip()
+            continue
+        ex = t["example"]
+        for subj in ("数学：", "语文：", "英语：", "科学："):
+            assert subj in ex, (t["name"], ex)
+    # 各科各举一例对上类
+    assert "把“比喻”和“拟人”分不清" in _by_name("概念不清")["example"]
+    assert "studyed" in _by_name("公式规则不熟")["example"]
+    assert "an apple" in _by_name("知识点遗漏")["example"]
+    assert "串联还是并联" in _by_name("思路判断错误")["example"]
+    assert "Co（钴）" in _by_name("书写表达错误")["example"]
+
+
+def test_prompt_task_line_shows_four_subject_examples():
+    """提示词清单里每类也带四科案例（AI 预选时按学科区分）。"""
+    line = llm_mod.error_types_task_line(_types())
+    for subj in ("数学：", "语文：", "英语：", "科学："):
+        assert subj in line, subj
+    assert "把“比喻”和“拟人”分不清" in line
+    assert "12 抄成 21" in line
+
+
+def test_migrate_old_math_only_example():
+    """老库升级：案例还等于上一版数学单案例的行换成四科案例；
+    家长改过的案例不动；迁移幂等。"""
+    old = appmod.OLD_ERROR_TYPE_EXAMPLES["计算操作错误"]
+    edited = "家长改过的案例，只改了这一行。"
+    with appmod.conn() as c:
+        c.execute("UPDATE error_types SET example=? WHERE name=?", (old, "计算操作错误"))
+        c.execute("UPDATE error_types SET example=? WHERE name=?", (edited, "注意检查不足"))
+        appmod._seed_error_types(c)
+        appmod._seed_error_types(c)
+    assert "语文：" in _by_name("计算操作错误")["example"]
+    assert "科学：" in _by_name("计算操作错误")["example"]
+    assert _by_name("注意检查不足")["example"] == edited
+
+
 # ---------- 增 / 改名 / 删空分类 ----------
 def test_create_rename_delete_empty():
     r = client.post("/api/error-types", json={
