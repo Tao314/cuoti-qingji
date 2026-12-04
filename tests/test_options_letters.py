@@ -187,6 +187,9 @@ def test_frontend_option_letter_hint_and_confirm_guard():
     assert "选项缺编号，请先补上 A. B. C. D. 再确认" in html
     assert "confirmBodyFor" in html and "optionsMissingMsg(_opts)" in html
     assert "optionsMissingMsg(q.options||[])" in html  # 卡片直接确认 + 一键全部录入同理
-    # 重练/显示用 cleanHtml 原样渲染选项：带编号的选项照常显示
+    # 重练/显示用 cleanHtml 原样渲染选项：带编号的选项照常显示；
+    # 选项先经 normStrList 归一化成数组再 .map（字符串直接 .map 会崩，
+    # 2026-12-04 重练点开始报 q.options.map is not a function）
     assert "function cleanHtml(q)" in html
-    assert "q.options.map(o=>`<div>${esc(o)}</div>`)" in html
+    assert "normStrList(q.options)" in html
+    assert "_opts.map(o=>`<div>${esc(o)}</div>`)" in html

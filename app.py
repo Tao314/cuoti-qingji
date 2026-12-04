@@ -625,13 +625,30 @@ def _start_session(profile_id):
         return _session_public(c.execute("SELECT * FROM review_sessions WHERE id=?", (sid,)).fetchone())
 
 
+def _json_str_list(v):
+    """库里 JSON 文本字段归一化成字符串数组：JSON 数组原样取；纯文本按行拆；
+    其它/空一律 []。重练接口曾直接把 JSON 字符串原样返回，前端 .map 就崩
+    （2026-12-04 Tristan 报 q.options.map is not a function）。"""
+    if isinstance(v, list):
+        return [str(x) for x in v if str(x).strip()]
+    if isinstance(v, str) and v.strip():
+        try:
+            parsed = json.loads(v)
+            if isinstance(parsed, list):
+                return [str(x) for x in parsed if str(x).strip()]
+        except (json.JSONDecodeError, TypeError):
+            pass
+        return [ln.strip() for ln in v.splitlines() if ln.strip()]
+    return []
+
+
 def _public_review_question(q):
     """复习时只给干净题目：题干 + 印刷选项 + 题目配图（重做就看这些），
     不给孩子错解、正确答案、错因、步骤（复习时默认隐藏）。"""
     return {"id": q["id"], "profile_id": q["profile_id"], "subject": q["subject"],
             "question_type": q.get("question_type") or "", "question_text": q["question_text"] or "",
-            "options": q.get("options") or [],
-            "figure_images": q.get("figure_images") or [],
+            "options": _json_str_list(q.get("options")),
+            "figure_images": _json_str_list(q.get("figure_images")),
             "priority": q.get("_prio"), "interval_stage": q["interval_stage"],
             "consecutive_wrong": q.get("consecutive_wrong") or 0,
             "next_review_date": q.get("next_review_date")}
@@ -1327,10 +1344,7 @@ async def auth_middleware(request: Request, call_next):
 def row2dict(r):
     d = dict(r)
     for k in ("knowledge_points", "solution_steps", "options", "figure_images"):
-        try:
-            d[k] = json.loads(d.get(k) or "[]")
-        except json.JSONDecodeError:
-            d[k] = []
+        d[k] = _json_str_list(d.get(k))
     # is_wrong：库里存 1/0/NULL，接口回 True/False/None（None=待判断），
     # 前端按三态显示/决定默认勾选
     if "is_wrong" in d:

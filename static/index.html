@@ -493,7 +493,12 @@ function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><l
 //   与恢复判断）。原图本身含孩子手写解答，图内无法抹掉，2026-12-03 Tristan
 //   定：做题视图不显示原图，题目只认识别出的题干文本+选项文本。
 function fmtDate(s){ return String(s||'').slice(0,10); }
-function kpHtml(q){ return (q.knowledge_points||[]).map(k=>`<span class="tag">${esc(k)}</span>`).join(''); }
+// normStrList：字符串数组兜底——后端本应一律回数组，但老数据/个别接口
+// 曾把 options/figure_images 以 JSON 字符串原样返回，字符串 .map 会崩
+// （2026-12-04 重练点开始报 q.options.map is not a function）；这里再
+// 归一化一次：数组原样，JSON 字符串解析，纯文本按行拆，其它一律 []。
+function normStrList(v){ if(Array.isArray(v)) return v.filter(x=>String(x).trim()); if(typeof v==='string'&&v.trim()){ try{ const p=JSON.parse(v); if(Array.isArray(p)) return p.filter(x=>String(x).trim()); }catch(e){} return v.split(/\r?\n/).map(s=>s.trim()).filter(Boolean); } return []; }
+function kpHtml(q){ return normStrList(q.knowledge_points).map(k=>`<span class="tag">${esc(k)}</span>`).join(''); }
 function errLine(q){ const r=(q.error_reason||'').trim(), t=(q.error_type||'').trim(), t2=(q.error_type_secondary||'').trim();
   if(!r&&!t) return '';
   if(!r) return `<p class="err-line">错因类型：${esc(t)}${t2?`（次：${esc(t2)}）`:''}</p>`;
@@ -1027,7 +1032,7 @@ function testQCard(q,i,miss){ return `<div style="border-top:1px solid #EAECF0;p
   <div>题干：${esc(q.question_text||'（空）')}</div>
   <div class="muted">孩子答案：${esc(q.student_answer||'（空）')}　|　正确答案：${esc(q.correct_answer||'（空）')}</div>
   ${q.error_type?`<div class="muted">错因：${esc(q.error_type)}${q.error_reason?' · '+esc(q.error_reason):''}</div>`:''}
-  ${q.knowledge_points&&q.knowledge_points.length?`<div class="muted">知识点：${q.knowledge_points.map(esc).join('、')}</div>`:''}</div>`; }
+  ${normStrList(q.knowledge_points).length?`<div class="muted">知识点：${normStrList(q.knowledge_points).map(esc).join('、')}</div>`:''}</div>`; }
 async function testLLMPanel(btn){ const box=$('llm-test-result'); if(box) box.innerHTML='<p class="muted">正在测试…（文本 + 视觉，最多约 30 秒）</p>';
   await withBtn(btn,async()=>{ const b={llm_provider:$('s-provider').value};
     if($('s-glm-key').value) b['glm_'+'api_key']=$('s-glm-key').value;
@@ -1181,9 +1186,9 @@ function gateHtml(q){ const p=q.parent_reviewed?1:0; let s='';
   s+=`<span class="tag ${p?'':'warn'}">家长审核：${p?'已通过':'待确认'}</span>`;
   if(q.collection_status==='collected') s+='<span class="tag">已收录</span>';
   return s; }
-function cleanHtml(q){ let s='';
-  if((q.options||[]).length) s+=`<div class="opts">${q.options.map(o=>`<div>${esc(o)}</div>`).join('')}</div>`;
-  if((q.figure_images||[]).length) s+=`<div class="figs">${q.figure_images.map(f=>`<img src="/uploads/${esc(f)}" alt="题目配图">`).join('')}</div>`;
+function cleanHtml(q){ let s=''; const _opts=normStrList(q.options), _figs=normStrList(q.figure_images);
+  if(_opts.length) s+=`<div class="opts">${_opts.map(o=>`<div>${esc(o)}</div>`).join('')}</div>`;
+  if(_figs.length) s+=`<div class="figs">${_figs.map(f=>`<img src="/uploads/${esc(f)}" alt="题目配图">`).join('')}</div>`;
   return s; }
 async function rotateOrig(id,dir,btn){ await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/rotate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,direction:dir})});
   // 只换图不重渲染整张卡：卡上的题干、答案等人工改了一半不能丢；
