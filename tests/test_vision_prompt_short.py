@@ -64,7 +64,7 @@ def test_prompt_is_tristans_sentence_and_under_400_chars():
         "每道题给 bbox（原图按题切分、一题一张）：区域 [x1,y1,x2,y2]，0-1000 左上原点，必须完整覆盖题干、选项、图表、孩子手写答案和演算，不得含其他题；框不准标 uncertain，框不出来标 failed。\n"
         "正确答案只给简洁答案、不写步骤；不确定就留空、不编造，用 answer_status 标 confident / uncertain / not_applicable。\n"
         "干净文本只认印的字：手写答案、批注、涂改不进题干和选项；有配图（图/表/公式图）时给 figure_bbox，和手写分开。\n"
-        "判对错只是初判：is_wrong 按初步判断给，家长审核才是最终确认。\n"
+        "判对错只是初判，请判断孩子答案是否正确；没判断出来就写 null，家长审核才是最终确认。\n"
         "以下输出格式为固定约束，优先级高于上面的任务说明。\n"
         "只输出合法 JSON，不输出其他内容：{\"questions\": [...]}。\n"
         "每道题字段：question_text、student_answer、correct_answer、is_wrong、answer_status、bbox、bbox_status。\n"
@@ -88,7 +88,7 @@ def test_prompt_is_tristans_sentence_and_under_400_chars():
 def test_four_field_only_response_gets_backend_defaults(monkeypatch, tmp_path):
     """模型回了正确答案：第一阶段保留（简洁答案）；知识点仍丢掉，后端补空
     （第二阶段分析再补）；只保留题目 + 孩子答案 + 答案；没回 is_wrong
-    默认 true（没正确答案推断不了）。"""
+    就是待判断（None）。"""
     raw = json.dumps({"questions": [{
         "question_text": "选出读音正确的一项",
         "student_answer": "D", "correct_answer": "B",
@@ -104,7 +104,7 @@ def test_four_field_only_response_gets_backend_defaults(monkeypatch, tmp_path):
     assert q["subject"] == "语文"  # 上传时选的科目
     assert q["question_type"] == "" and q["observed_error"] == "" and q["error_reason"] == ""
     assert q["confidence"] == "medium" and q["needs_review"] is True
-    assert q["is_wrong"] is True  # 没回 is_wrong 默认 true
+    assert q["is_wrong"] is None  # 没回 is_wrong 就是待判断
     # 顶层保留第一道题，默认值同样补齐
     assert out["confidence"] == "medium" and out["needs_review"] is True
 
@@ -179,7 +179,7 @@ def test_upload_four_field_item_uses_uploaded_subject_and_defaults(monkeypatch):
     q = r.json()
     assert q["subject"] == "语文" and q["question_type"] == ""
     assert q["confidence"] == "medium" and q["needs_review"] == 1
-    assert q["is_wrong"] is True  # 没回 is_wrong 默认 true，默认勾选
+    assert q["is_wrong"] is None  # 没回 is_wrong 就是待判断，默认不勾选
     assert q["question_text"] == "选出读音正确的一项"
     assert q["correct_answer"] == "" and q["solution_steps"] == []  # 识别先回空展示草稿
     # 确认时建分析任务，Worker 跑完补分析：轮询等它写库（最多 5 秒）

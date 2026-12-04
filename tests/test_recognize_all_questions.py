@@ -1,11 +1,12 @@
 """识别范围改成所有题目，用户自己选哪些进题库（2026-12-02 Tristan 定）。
 
 以前只认做错的题；现在图上所有题目都认（全对/做错/没做都进结果），每道带
-is_wrong（做错了 true，全对/没做 false），草稿卡上做错的默认勾选、全对/没做
-的默认不勾选，底部“确认勾选的题”只确认勾选的，未勾选的留在草稿里。
-is_wrong 存 questions.is_wrong 列（老库自动加列，默认值 1：老题都是错题）。
+is_wrong（做错了 true，全对/没做 false，没判就是 None=待判断），草稿卡上
+做错的默认勾选、全对/没做/待判断的默认不勾选，底部“确认勾选的题”只确认
+勾选的，未勾选的留在草稿里。
+is_wrong 存 questions.is_wrong 列（可空，NULL=待判断）。
 _llm 层全部 mock，不联网、不用真 Key；上传直接识别（vision_recognize_card），
-一张图一道题，判对错按答案重算。
+一张图一道题，判对错只认模型给的 is_wrong。
 """
 import asyncio
 import io
@@ -94,7 +95,8 @@ def _item(i, wrong=True, subject="语文"):
 
 
 def test_vision_extract_keeps_explicit_is_wrong(monkeypatch, tmp_path):
-    """模型显式回 is_wrong：做错 true、全对 false、没做（答案空）false，原样保留。"""
+    """模型显式回 is_wrong：做错 true、全对 false、没做（答案空）时模型显式
+    回 false，原样保留。"""
     raw = json.dumps({"questions": [
         {"question_text": "第 1 题", "student_answer": "D", "correct_answer": "B",
          "knowledge_points": ["拼音"], "is_wrong": True},
@@ -108,9 +110,9 @@ def test_vision_extract_keeps_explicit_is_wrong(monkeypatch, tmp_path):
     assert out["is_wrong"] is True  # 顶层保留第一道题
 
 
-def test_vision_extract_infers_is_wrong_when_missing(monkeypatch, tmp_path):
-    """没回 is_wrong 默认 true：第一阶段没有正确答案，推断不了是否做错，
-    默认当错题进待审校、用户勾选时再定。"""
+def test_vision_extract_missing_is_wrong_is_unknown(monkeypatch, tmp_path):
+    """没回 is_wrong 就是待判断（None），程序不猜、不默认判错；
+    没写答案的题也不由程序判成没做，只标待判断。"""
     raw = json.dumps({"questions": [
         {"question_text": "第 1 题", "student_answer": "D", "correct_answer": "B",
          "knowledge_points": ["拼音"]},
@@ -119,12 +121,13 @@ def test_vision_extract_infers_is_wrong_when_missing(monkeypatch, tmp_path):
         {"question_text": "第 3 题", "student_answer": "", "correct_answer": "A",
          "knowledge_points": ["字词"]}]}, ensure_ascii=False)
     out = _run_extract(monkeypatch, tmp_path, raw)
-    assert [q["is_wrong"] for q in out["questions"]] == [True, True, True]
+    assert [q["is_wrong"] for q in out["questions"]] == [None, None, None]
 
 
 def test_upload_all_questions_created_with_is_wrong(monkeypatch):
     """上传端到端：3 张单题图各认 1 道，2 道做错、1 道全对，
-    is_wrong 按答案重算存下来带回前端；识别失败的卡 is_wrong 默认 true。"""
+    is_wrong 以模型给的为准存下来带回前端；识别失败的卡 is_wrong 是待判断
+    （None，还没判对错）。"""
     got = [_upload_one(monkeypatch, _item(1, True)),
            _upload_one(monkeypatch, _item(2, True)),
            _upload_one(monkeypatch, _item(3, False))]
@@ -133,14 +136,14 @@ def test_upload_all_questions_created_with_is_wrong(monkeypatch):
     for q in got:
         out = client.get(f"/api/questions/{q['id']}?profile=1").json()
         assert out["is_wrong"] is q["is_wrong"]
-    # 识别失败的卡：还没判对错，is_wrong 默认 true
+    # 识别失败的卡：还没判对错，is_wrong 是待判断（None）
     async def _fail(*a, **k):
         raise llm_mod.LLMError("单题识别失败")
 
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _fail)
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "语文"},
                     files={"file": ("t.jpg", _img(), "image/jpeg")})
-    assert r.json()["questions"][0]["is_wrong"] is True
+    assert r.json()["questions"][0]["is_wrong"] is None
 
 
 def test_confirm_only_checked_questions_enter_bank(monkeypatch):
@@ -166,8 +169,9 @@ def test_re_recognize_updates_is_wrong(monkeypatch):
     assert _recognize(monkeypatch, qid, _item(1, False))["is_wrong"] is False
 
 
-def test_old_rows_default_is_wrong_true():
-    """老库迁移：没写 is_wrong 列就插的行（模拟旧版本数据），读出来默认 true。"""
+def test_rows_without_is_wrong_read_unknown():
+    """没写 is_wrong 列就插的行（模拟旧版本数据），读出来是待判断（None），
+    不再默认当做错。"""
     with appmod.conn() as c:
         cur = c.execute(
             """INSERT INTO questions (profile_id, subject, question_text, correct_answer,
@@ -176,16 +180,16 @@ def test_old_rows_default_is_wrong_true():
             (1, "语文", "老版本建的题", "B", "1/x.jpg", "draft", "low", 1))
         qid = cur.lastrowid
     got = client.get(f"/api/questions/{qid}?profile=1").json()
-    assert got["is_wrong"] is True
+    assert got["is_wrong"] is None
 
 
 def test_frontend_draft_card_default_checked_by_is_wrong():
-    """前端静态：草稿卡勾选按 is_wrong——做错默认勾选、全对/没做默认不勾选，
-    卡上标明“做错了”或“全对/没做”；确认按钮文案同步改了。"""
+    """前端静态：草稿卡勾选按 is_wrong——做错默认勾选、全对/没做/待判断默认
+    不勾选，卡上标明“做错了”/“全对”/“没做”/“待判断”；确认按钮文案同步改了。"""
     html = open(os.path.join(ROOT, "static", "index.html"), encoding="utf-8").read()
     assert "q.is_wrong" in html
-    assert "做错了" in html and "全对/没做" in html
-    assert "做错的默认勾选，全对/没做的默认不勾选" in html
+    assert "做错了" in html and "全对/没做" in html and "待判断" in html
+    assert "做错的默认勾选，全对/没做/待判断的默认不勾选" in html
     assert "默认全勾" not in html
     # 旧的“只认做错的题”文案不再出现
     assert "没有识别出做错的题" not in html

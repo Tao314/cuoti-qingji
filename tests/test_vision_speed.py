@@ -95,7 +95,7 @@ def test_vision_prompt_is_short_and_limits_output():
         "每道题给 bbox（原图按题切分、一题一张）：区域 [x1,y1,x2,y2]，0-1000 左上原点，必须完整覆盖题干、选项、图表、孩子手写答案和演算，不得含其他题；框不准标 uncertain，框不出来标 failed。\n"
         "正确答案只给简洁答案、不写步骤；不确定就留空、不编造，用 answer_status 标 confident / uncertain / not_applicable。\n"
         "干净文本只认印的字：手写答案、批注、涂改不进题干和选项；有配图（图/表/公式图）时给 figure_bbox，和手写分开。\n"
-        "判对错只是初判：is_wrong 按初步判断给，家长审核才是最终确认。\n"
+        "判对错只是初判，请判断孩子答案是否正确；没判断出来就写 null，家长审核才是最终确认。\n"
         "以下输出格式为固定约束，优先级高于上面的任务说明。\n"
         "只输出合法 JSON，不输出其他内容：{\"questions\": [...]}。\n"
         "每道题字段：question_text、student_answer、correct_answer、is_wrong、answer_status、bbox、bbox_status。\n"

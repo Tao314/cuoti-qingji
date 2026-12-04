@@ -421,21 +421,27 @@ def test_analysis_failure_visible_and_retryable(monkeypatch):
     assert got["error_reason"] == "去括号漏乘"
 
 
-def test_confirm_recomputes_is_wrong_from_confirmed_answer(monkeypatch):
-    """确认按家长确认的答案重算 is_wrong：孩子答案和确认答案一致=答对，
-    不再以模型初判为准。"""
+def test_confirm_keeps_is_wrong_unless_parent_changes_it(monkeypatch):
+    """确认不再按答案字符串重算 is_wrong（2026-12-04 Tristan 定：程序不参与
+    对错判断，只认 AI 的判 / 家长显式改的判）：家长不显式改判题，
+    库里的判保留；家长显式传 is_wrong=false 才改成答对。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     r = client.post("/api/questions/manual",
                     json={"profile": 1, "subject": "数学", "question_text": "2+3=?",
                           "student_answer": "5", "correct_answer": "5"})
     qid = r.json()["id"]
-    assert r.json()["is_wrong"] is True  # 手动录入默认按错题
+    assert r.json()["is_wrong"] is None  # 手动录入不经过 AI，没判对错就是待判断
     r = client.post(f"/api/questions/{qid}/confirm?profile=1", json={
         "question_text": "2+3=?", "student_answer": "5", "correct_answer": "5"})
     assert r.status_code == 200, r.text
-    assert r.json()["is_wrong"] is False
+    assert r.json()["is_wrong"] is None  # 没显式改判，不按字符串重算
     assert r.json()["confirmed_answer"] == "5"
+    r = client.post(f"/api/questions/{qid}/confirm?profile=1", json={
+        "question_text": "2+3=?", "student_answer": "5", "correct_answer": "5",
+        "is_wrong": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["is_wrong"] is False  # 家长显式改判才生效
 
 
 def test_empty_analysis_result_counts_as_failure(monkeypatch):

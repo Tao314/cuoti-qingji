@@ -486,7 +486,9 @@ def test_prompt_two_part_vision_and_seed_upgrade():
     assert "questions" in llm_mod.OUTPUT_FORMATS["vision"]
     assert "bbox" in llm_mod.OUTPUT_FORMATS["vision"]
     assert llm_mod.build_system_prompt("vision") != llm_mod.build_system_prompt("analyze")
-    assert "判题" in llm_mod.build_system_prompt("analyze") or "对错" in llm_mod.build_system_prompt("analyze")
+    # 分析只补错因/知识点/步骤，不提判题、不给判题标准。
+    assert "判题" not in llm_mod.build_system_prompt("analyze")
+    assert "对错" not in llm_mod.build_system_prompt("analyze")
 
     with appmod.conn() as c:
         pre = c.execute("SELECT task_instruction, default_instruction, version"

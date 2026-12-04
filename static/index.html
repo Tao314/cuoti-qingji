@@ -178,7 +178,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <label>AI 推测错因（可空）</label><input id="e-e">
       <label>知识点（逗号分隔）</label><input id="e-k">
       <label>选项（印刷选项，每行一个，带 A. B. C. D. 编号）</label><textarea id="e-opt" rows="2"></textarea>
-      <label>判题</label><select id="e-wrong"><option value="1">做错了</option><option value="0">全对/没做</option></select>
+      <label>判题</label><select id="e-wrong"><option value="1">做错了</option><option value="0">全对/没做</option><option value="">待判断</option></select>
       <label>主错因</label><select id="e-et"></select>
       <label>次错因（可选）</label><select id="e-et2"></select>
       <label>正确步骤（每行一步）</label><textarea id="e-steps" rows="3"></textarea>
@@ -515,8 +515,14 @@ let batchSel=new Set(); let subjectQs=[];
 // 显示 is_wrong=1 的题（做错的未确认草稿 + 已确认错题），只影响当前页显示，
 // 不改数据、不改确认/删除逻辑；全选、一键全部录入、清空未确认的计数都跟筛选走。
 let onlyWrong=false;
-// 老草稿没有 is_wrong 字段时按做错了处理（以前只认错题），与 draftCard 的 wrong 口径一致。
-function isWrongPred(q){ return q.is_wrong!==false && q.is_wrong!==0; }
+// 仅显示 AI 预判的错题：只有 AI 明确判错（is_wrong=true）才算；全对、
+// 没做、待判断（is_wrong=null/缺失）都不算，不再把缺失当做错。
+function isWrongPred(q){ return q.is_wrong===true || q.is_wrong===1; }
+// 判题文案：没写答案是没做；AI 没判是待判断，等家长核对时手动判。
+function wrongText(q){ if(!(q.student_answer||'').trim()) return '没做';
+  if(q.is_wrong===true||q.is_wrong===1) return '做错了';
+  if(q.is_wrong===false||q.is_wrong===0) return '全对';
+  return '待判断'; }
 function visibleQs(){ return onlyWrong?(subjectQs||[]).filter(isWrongPred):(subjectQs||[]); }
 function toggleOnlyWrong(cb){ onlyWrong=!!cb.checked; batchSel.clear(); renderSubjectList(); updateBatchBar(); updateConfirmBtn(); }
 // 草稿并进错题列表（同一道题只渲染一次）：未确认的渲染草稿卡（可改、可识别、
@@ -526,7 +532,7 @@ function renderSubjectList(){ const qs=visibleQs(); const un=qs.filter(isUnconfi
   $('subject-list').innerHTML=qs.map((q,i)=>isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)).join('')
     ||`<p class="muted">${onlyWrong?`暂无 AI 预判做错的${curSubject}题，取消勾选“仅显示 AI 预判的错题”可看全部。`:`暂无${curSubject}错题，点右上角“＋ 添加错题”拍照录入；一张图可含多道题，AI 先切题再逐题识别。`}</p>`;
   if(un.length) $('subject-list').insertAdjacentHTML('beforeend',
-    `<div class="card"><button id="btn-confirm-selected" onclick="confirmSelected()">确认勾选的题（${un.length} 道）</button> <span class="muted">做错的默认勾选，全对/没做的默认不勾选；取消勾选的题不进题库，仍留在草稿里。</span></div>`);
+    `<div class="card"><button id="btn-confirm-selected" onclick="confirmSelected()">确认勾选的题（${un.length} 道）</button> <span class="muted">做错的默认勾选，全对/没做/待判断的默认不勾选；取消勾选的题不进题库，仍留在草稿里。</span></div>`);
   const ow=$('only-wrong'); if(ow) ow.checked=onlyWrong; }
 function qStatusLabel(q){ if(q.recognition_status==='failed') return '识别失败';
   if(q.recognition_status==='confirmed'||q.recognition_status==='mastered') return q.collection_status==='collected'?'正式':'待审核';
@@ -582,7 +588,7 @@ async function batchDelete(){ const ids=[...batchSel]; if(!ids.length) return;
 // 卡片上确认/删除（2026-12-03 待审校页删掉后，未确认题的唯一处理口就是
 // 学科页题库卡 + 顶部草稿卡；确认走原 /confirm 接口，逻辑不动；删除走原
 // 单删接口，软删进回收站、可恢复；删/批量删只认管理员，后端 403 时弹提示）。
-function confirmBodyFrom(q){ return {question_text:q.question_text,student_answer:q.student_answer||'',correct_answer:q.correct_answer||'',subject:q.subject,question_type:q.question_type||'',observed_error:q.observed_error||'',error_reason:q.error_reason||'',error_type:q.error_type||'',error_type_secondary:q.error_type_secondary||'',knowledge_points:q.knowledge_points||[],solution_steps:q.solution_steps||[],options:q.options||[],is_wrong:!!q.is_wrong,difficulty:q.difficulty||'normal',teaching_feedback:q.teaching_feedback||''}; }
+function confirmBodyFrom(q){ return {question_text:q.question_text,student_answer:q.student_answer||'',correct_answer:q.correct_answer||'',subject:q.subject,question_type:q.question_type||'',observed_error:q.observed_error||'',error_reason:q.error_reason||'',error_type:q.error_type||'',error_type_secondary:q.error_type_secondary||'',knowledge_points:q.knowledge_points||[],solution_steps:q.solution_steps||[],options:q.options||[],is_wrong:(q.is_wrong==null?null:!!q.is_wrong),difficulty:q.difficulty||'normal',teaching_feedback:q.teaching_feedback||''}; }
 // 题库卡“确认录入”：按卡上现有内容直接确认入库；没题干/待人工切题的确认不了，
 // 先提示、让家长点“编辑”补好或先切题，不要静默 400。
 async function confirmFromCard(id,btn){
@@ -657,7 +663,7 @@ async function loadMath(){ return loadSubject(curSubject); }
 function openEdit(id){ api(`/api/questions/${id}?profile=${pid}`).then(q=>{ editId=id;
   $('e-q').value=q.question_text||''; $('e-s').value=q.student_answer||''; $('e-a').value=q.correct_answer||'';
   $('e-o').value=q.observed_error||''; $('e-e').value=q.error_reason||''; $('e-k').value=(q.knowledge_points||[]).join('，');
-  $('e-opt').value=(q.options||[]).join('\n'); $('e-wrong').value=(q.is_wrong?'1':'0');
+  $('e-opt').value=(q.options||[]).join('\n'); $('e-wrong').value=(q.is_wrong==null?'':(q.is_wrong?'1':'0'));
   $('e-et').innerHTML=errOpts(q.error_type||'',true); $('e-et2').innerHTML=errOpts(q.error_type_secondary||'',false);
   $('e-steps').value=(q.solution_steps||[]).join('\n'); $('e-next').value=q.next_review_date||'';
   const ec=$('edit-card'); if(ec){ ec.style.display='block'; ec.scrollIntoView({behavior:'smooth'}); } showSubject(q.subject||curSubject); }); }
@@ -666,7 +672,7 @@ async function saveEdit(){ const b={question_text:$('e-q').value,student_answer:
   error_type:$('e-et').value,error_type_secondary:$('e-et2').value,
   knowledge_points:$('e-k').value.split(/[,，]/).map(s=>s.trim()).filter(Boolean),
   options:$('e-opt').value.split('\n').map(s=>s.trim()).filter(Boolean),
-  is_wrong:$('e-wrong').value==='1',
+  is_wrong:($('e-wrong').value==='' ? null : $('e-wrong').value==='1'),
   solution_steps:$('e-steps').value.split('\n').map(s=>s.trim()).filter(Boolean),
   next_review_date:$('e-next').value||undefined};
   await withBtn($('btn-save-edit'),async()=>{ await api(`/api/questions/${editId}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
@@ -1017,7 +1023,7 @@ async function testSettings(){ const btn=$('btn-test-settings'); const orig=btn?
 let testPreview=[], testPreviewProfile=0, testPreviewSubject='数学';
 const MISS_LABELS={question_text:'题目内容',student_answer:'孩子答案',correct_answer:'正确答案',knowledge_points:'知识点'};
 function testQCard(q,i,miss){ return `<div style="border-top:1px solid #EAECF0;padding:8px 0">
-  <div><b>第 ${i+1} 道${q.question_no?' · 题号 '+esc(q.question_no):''} · ${q.is_wrong?'做错':'做对'}</b>${miss&&miss.length?` <span class="muted">缺失：${miss.map(m=>MISS_LABELS[m]||m).join('、')}</span>`:''}</div>
+  <div><b>第 ${i+1} 道${q.question_no?' · 题号 '+esc(q.question_no):''} · ${wrongText(q)}</b>${miss&&miss.length?` <span class="muted">缺失：${miss.map(m=>MISS_LABELS[m]||m).join('、')}</span>`:''}</div>
   <div>题干：${esc(q.question_text||'（空）')}</div>
   <div class="muted">孩子答案：${esc(q.student_answer||'（空）')}　|　正确答案：${esc(q.correct_answer||'（空）')}</div>
   ${q.error_type?`<div class="muted">错因：${esc(q.error_type)}${q.error_reason?' · '+esc(q.error_reason):''}</div>`:''}
@@ -1259,15 +1265,16 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   if((q.missing_fields||[]).length) s+=`<p>${missingFieldNames(q).map(n=>`<span class="tag warn">待补充：${esc(n)}</span>`).join(' ')}</p>`;
   if(q.teaching_feedback) s+=`<label>教学反馈（DeepSeek 原文）</label><textarea id="d-fb-${q.id}" rows="2">${esc(q.teaching_feedback)}</textarea>`;
   return s; }
-  // 默认勾选只看 is_wrong：做错了默认勾选，全对/没做的默认不勾选；
-  // 老草稿没有 is_wrong 字段时按做错了处理（以前只认错题）。
+  // 默认勾选只看 is_wrong：做错了默认勾选，全对/没做/待判断的默认不勾选；
   // 还没识别出文字的卡片（题干和答案都空）不能勾选确认。
-  const wrong=q.is_wrong!==false && q.is_wrong!==0;
+  const wrong=q.is_wrong===true||q.is_wrong===1;
+  const wtxt=wrongText(q);
+  const wtag=(wtxt==='做错了'||wtxt==='待判断')?`<span class="warn"> · ${wtxt}</span>`:`<span class="muted"> · ${wtxt}</span>`;
   const hasText=(q.question_text||'').trim()||(q.student_answer||'').trim();
   // Word 文本卡没图也能识别：走纯文本识别补错因/知识点/步骤，正确答案手填。
   const textRecognize=!q.original_image&&(q.question_text||'').trim()&&!(q.correct_answer||'').trim()&&!q.needs_manual_crop&&q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered';
   const imgRecognize=q.original_sliced&&q.original_image&&!q.needs_manual_crop&&q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered';
-  return `<div class="card" id="draft-${id}"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" class="batch-cb" style="width:auto" ${batchSel.has(id)?'checked':''} onchange="toggleBatch(${id},this.checked)"> <span class="muted">选这道题（${failed?'识别失败':q.needs_manual_crop?'待人工切题':'草稿'}）</span></label><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:#14532d;font-weight:700"><input type="checkbox" class="draft-check" data-qid="${id}" ${wrong?'checked':''} ${hasText?'':'disabled'} onchange="updateConfirmBtn()" style="width:auto;margin:0"> 录入这道题（第 ${idx+1} 道）${wrong?'<span class="warn"> · 做错了</span>':'<span class="muted"> · 全对/没做</span>'}</label>
+  return `<div class="card" id="draft-${id}"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" class="batch-cb" style="width:auto" ${batchSel.has(id)?'checked':''} onchange="toggleBatch(${id},this.checked)"> <span class="muted">选这道题（${failed?'识别失败':q.needs_manual_crop?'待人工切题':'草稿'}）</span></label><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:#14532d;font-weight:700"><input type="checkbox" class="draft-check" data-qid="${id}" ${wrong?'checked':''} ${hasText?'':'disabled'} onchange="updateConfirmBtn()" style="width:auto;margin:0"> 录入这道题（第 ${idx+1} 道）${wtag}</label>
   <h3>${failed?'<span class="warn">AI 识别失败或未填 Key，请手动填</span>':q.needs_manual_crop?'待人工切题：还没切出单题原图':hasText?'草稿，确认后才进复习':'单题草稿（只有图，还没识别出文字）'}</h3>
   <p class="muted">请先把图片转正（文字朝上）再上传。</p>
   ${gateHtml(q)}${q.created_at?`<span class="muted">录入 ${fmtDate(q.created_at)}</span>`:''}<br>${q.needs_manual_crop&&q.source_image?cropHtml('row-'+id,q.source_image)+`<button onclick="cropSave('row-${id}',${id},this)">切出这道题</button> <button class="ghost" onclick="directRecognizeRow(${id},this)">直接识别整张图</button> <span class="muted">框选切出单题原图后才能确认；切不出来就直接识别整张图当一道题。</span>`:''}${sliceImgHtml(q)}${analysisHtml(q)}
@@ -1284,7 +1291,7 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   <button class="ghost" onclick="document.getElementById('fig-${id}').click()">${(q.figure_images||[]).length?'替换配图':'补充配图'}</button> <span class="muted">AI 没截出配图、或截得不对时，自己传一张该题的配图（截图）；传了就替换原来的配图。</span>
   ${(q.source_image||q.original_image)?`<button class="ghost" onclick="toggleFigureCrop(${id},this,'${esc(q.source_image||q.original_image)}')">框选配图</button> <span class="muted">在整页图/原图上拖出配图区域，点保存配图；已有配图的会替换。</span><div id="figcrop-${id}"></div>`:''}
   <label>选项（印刷选项，每行一个，带 A. B. C. D. 编号）</label><textarea id="d-opt-${id}" rows="2">${esc((q.options||[]).join('\n'))}</textarea>
-  <label>判题</label><select id="d-wrong-${id}"><option value="1" ${wrong?'selected':''}>做错了</option><option value="0" ${wrong?'':'selected'}>全对/没做</option></select>
+  <label>判题</label><select id="d-wrong-${id}"><option value="1" ${wrong?'selected':''}>做错了</option><option value="0" ${q.is_wrong===false||q.is_wrong===0?'selected':''}>全对/没做</option><option value="" ${q.is_wrong==null?'selected':''}>待判断</option></select>
   <label>看到的错</label><input id="d-o-${id}" value="${esc(q.observed_error||'')}">
   <label>AI 推测错因（可空）</label><input id="d-e-${id}" value="${esc(q.error_reason||'')}">
   <label>学科</label><select class="subject-filter" id="d-sub-${id}">${(curSubjects||[]).map(s=>`<option value="${esc(s)}" ${s===(q.subject||curSubject)?'selected':''}>${esc(s)}</option>`).join('')}</select>
@@ -1330,7 +1337,7 @@ function confirmBodyFor(id,fresh){ // Worker 可能在卡片渲染后才补好�
   subject:($('d-sub-'+id)?$('d-sub-'+id).value:curSubject),observed_error:$('d-o-'+id).value,error_reason:pick('d-e-'+id,fresh&&fresh.error_reason),
   error_type:$('d-et-'+id)?$('d-et-'+id).value:'',error_type_secondary:$('d-et2-'+id)?$('d-et2-'+id).value:'',
   options:_opts,
-  is_wrong:$('d-wrong-'+id).value==='1',
+  is_wrong:($('d-wrong-'+id).value==='' ? null : $('d-wrong-'+id).value==='1'),
   knowledge_points:kps,
   solution_steps:steps,
   teaching_feedback:pick('d-fb-'+id,fresh&&fresh.teaching_feedback)};

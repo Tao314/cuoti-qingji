@@ -143,7 +143,7 @@ def _wait_for(qid, pred, timeout=5):
 def test_backfill_analysis_fills_empty_fields(monkeypatch):
     """上传识别失败留空文本卡、不建分析任务；确认时建任务，Worker 跑完把错因、知识点、
     步骤补进库；正确答案确认时家长补 B；孩子答案 D ≠ 答案 B，
-    is_wrong 仍是 true。"""
+    is_wrong 仍是待判断（确认时家长没判，分析回填不动它）。"""
     async def fake_analyze(*a, **k):
         return {"error_reason": "拼音认错",
                 "knowledge_points": ["拼音"],
@@ -161,22 +161,24 @@ def test_backfill_analysis_fills_empty_fields(monkeypatch):
     assert got["correct_answer"] == "B" and got["error_reason"] == "拼音认错"
     assert got["knowledge_points"] == ["拼音"]
     assert got["solution_steps"] == ["先看拼音", "选 B"]
-    assert got["is_wrong"] is True
+    assert got["is_wrong"] is None
 
 
-def test_backfill_analysis_recomputes_is_wrong(monkeypatch):
-    """确认时按家长确认的答案重算 is_wrong：孩子答案写对了就不是错题，
-    默认勾选随之改（第二阶段不再算答案，判题只看确认答案）。"""
+def test_backfill_analysis_never_changes_is_wrong(monkeypatch):
+    """分析回填不再动 is_wrong（2026-12-04 Tristan 定：判对错只认 AI 的判 /
+    家长确认的判，不按答案字符串重算）：家长确认时显式判答对，
+    分析补完错因/知识点/步骤后判仍是答对。"""
     async def fake_analyze(*a, **k):
         return {"error_reason": "",
                 "knowledge_points": ["拼音"], "solution_steps": ["就是 D"]}
 
     q = _upload_one(monkeypatch, fake_analyze)
-    _confirm(q["id"], correct_answer="D")  # 确认时家长补答案 D，和孩子答案一致
+    _confirm(q["id"], correct_answer="D", is_wrong=False)  # 家长显式判答对
     _drive_worker()
-    got = _wait_for(q["id"], lambda g: g["error_reason"] == "" and g["is_wrong"] is False)
+    got = _wait_for(q["id"], lambda g: g["is_wrong"] is False)
     assert got["correct_answer"] == "D"
     assert got["is_wrong"] is False
+    assert got["solution_steps"] == ["就是 D"]
 
 
 def test_backfill_analysis_never_overwrites_manual_values(monkeypatch):

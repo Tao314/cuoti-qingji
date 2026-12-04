@@ -166,8 +166,8 @@ def test_direct_entry_failed_keeps_card_retryable(monkeypatch):
 
 
 def test_direct_entry_not_done_is_not_wrong(monkeypatch):
-    """没做题：孩子答案空着，模型初判 is_wrong=true 也要纠成不算错；
-    correctness=not_done，answer_status=not_applicable。"""
+    """没做题：孩子答案空着，模型判 is_wrong=true 就原样保留（程序不改判）；
+    correctness=not_done（没写答案=没做），answer_status=not_applicable。"""
     _clean(1)
 
     async def _not_done(*a, **k):
@@ -177,7 +177,7 @@ def test_direct_entry_not_done_is_not_wrong(monkeypatch):
     r = _post_direct(_img_bytes())
     assert r.status_code == 200, r.text
     q = r.json()["questions"][0]
-    assert q["student_answer"] == "" and q["is_wrong"] is False
+    assert q["student_answer"] == "" and q["is_wrong"] is True
     assert r.json()["correctness"] == "not_done"
     assert q["answer_status"] == "not_applicable"
 
@@ -296,7 +296,7 @@ def test_paper_entry_success_multi(monkeypatch):
     assert q1["knowledge_points"] == ["去括号与分配律", "分数运算"]
     assert q1["solution_steps"] == ["2x+6=14", "2x=8", "x=4"]
     assert q2["question_text"] == "第二题：3+4=?"
-    assert q2["student_answer"] == "" and q2["is_wrong"] is False
+    assert q2["student_answer"] == "" and q2["is_wrong"] is True  # 只认 AI 的判，程序不拿“没写答案”改判
     assert q2["correctness"] == "not_done"
     assert q2["answer_status"] == "not_applicable"
     assert q2["knowledge_points"] == ["分数运算"]

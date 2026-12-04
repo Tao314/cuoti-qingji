@@ -91,14 +91,14 @@ VISION_FIELDS = [
 # 干净文本只认印的字——题干和选项只录印刷内容，孩子的手写答案、批注、涂改
 # 一律不进题干和选项；题目本身有配图（图、表、公式图）时给出配图区域
 # （figure_bbox），配图和手写痕迹分开；判断孩子答案对错只是初判
-# （is_wrong：做错 true，全对/没做 false，没写答案就是没做），家长审核
-# 才是最终确认。
+# （is_wrong：做错 true，全对 false；没给判题结果就写 null，程序不猜），
+# 家长审核才是最终确认。
 VISION_TASK_PROMPT = """把图片里的每一道题识别出来，只录题目、孩子答案和简洁正确答案。
 题干只认印的字（含印的拼音），手写不进题干；孩子答案原样录（含手写拼音），认不准写空。
 每道题给 bbox（原图按题切分、一题一张）：区域 [x1,y1,x2,y2]，0-1000 左上原点，必须完整覆盖题干、选项、图表、孩子手写答案和演算，不得含其他题；框不准标 uncertain，框不出来标 failed。
 正确答案只给简洁答案、不写步骤；不确定就留空、不编造，用 answer_status 标 confident / uncertain / not_applicable。
 干净文本只认印的字：手写答案、批注、涂改不进题干和选项；有配图（图/表/公式图）时给 figure_bbox，和手写分开。
-判对错只是初判：is_wrong 按初步判断给，家长审核才是最终确认。"""
+判对错只是初判，请判断孩子答案是否正确；没判断出来就写 null，家长审核才是最终确认。"""
 
 VISION_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
 只输出合法 JSON，不输出其他内容：{"questions": [...]}。
@@ -132,12 +132,12 @@ SLICE_SYSTEM_PROMPT = SLICE_TASK_PROMPT + "\n" + SLICE_FORMAT_PROMPT
 # （vision）/文本分析（analyze）各用各的 key，不混用。
 RECOGNIZE_TASK_PROMPT = """识别这张单题切片图里的这一道题，只认这一道题。
 题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
-给出简洁正确答案（不写步骤），不确定留空、不编造；对照正确答案判对错：孩子答案和正确答案一致是答对，不一致是答错，没写答案是没做（不算做错）。
+给出简洁正确答案（不写步骤），不确定留空、不编造；请判断孩子答案是否正确，没判断出来就写 null。
 错因只从固定 7 类里选，推不出来选待判断，不猜；知识点只从给出的候选里选，1 个主知识点、最多 2 个辅助，选不到留空，不要编新词。
 还要给出这道题的错因分析：主错因就是上面的错因；次错因是固定 7 类里和主错因不同的另一类，推不出来留空、不猜；正确解题步骤最多 3 步，每步一句话，只按题目和正确答案推导，推不出来留空、不编造。"""
 
 RECOGNIZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
-只输出合法 JSON，不输出其他内容：{"question_text": "...", "student_answer": "...", "correct_answer": "...", "is_wrong": true/false, "options": [...], "error_type": "...", "error_type_secondary": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...], "answer_status": "confident / uncertain / not_applicable"}。
+只输出合法 JSON，不输出其他内容：{"question_text": "...", "student_answer": "...", "correct_answer": "...", "is_wrong": true/false/null, "options": [...], "error_type": "...", "error_type_secondary": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...], "answer_status": "confident / uncertain / not_applicable"}。
 error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计算错误/表达错误/粗心失误/待判断；error_type_secondary 只能是上面 7 类真错因之一、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，每步一句话，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []。"""
 
 RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
@@ -152,7 +152,7 @@ RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 # 和单题识别（recognize）/切题（slice）/整图识别（vision）各用各的 key，不混用。
 PAPER_TASK_PROMPT = """识别这张整页试卷图里的所有题目，一道都不要漏，也不要把一道题拆成两道、不要把两道题并成一道；一页最多 50 道题。
 每道题：题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
-给出简洁正确答案（不写步骤），不确定留空、不编造；对照正确答案判对错：孩子答案和正确答案一致是答对，不一致是答错，没写答案是没做（不算做错）。
+给出简洁正确答案（不写步骤），不确定留空、不编造；请判断孩子答案是否正确，没判断出来就写 null。
 题目本身有配图（几何图、实验图、统计图等）时，给出配图区域 figure_bbox；没有配图的题不给配图区域。
 这一步只认题目、答案和对错，不做错因分析、不关联知识点、不给解题步骤（后台另补）。"""
 
@@ -575,9 +575,8 @@ def _normalize_vision_item(item, subject_fallback=""):
     还在，这道题就保留成草稿、等人工补题干。题干和答案双空的才是真空题，
     丢掉。删掉的字段由后端补默认值：题型空、科目用上传时选的科目、
     置信度 medium、needs_review true。
-    is_wrong：模型显式回了就用它的；没回默认 true（第一阶段没有正确答案，
-    推断不了是否做错，默认当错题进待审校、用户勾选时再定）——只是初判，
-    家长审核才是最终确认。
+    is_wrong：模型显式回了就用它的；没回就是 None（待判断），程序不猜、
+    不默认判错判对——只是初判，家长审核才是最终确认。
     bbox：模型对外回 [x1,y1,x2,y2]，这里校验后转内部 [x, y, w, h]；
     不合法/模型标 failed 时 bbox=None、bbox_status='failed'，不生成
     单题图片、不拿整张图兜底；uncertain 时照常裁剪、提示家长检查。"""
@@ -603,7 +602,7 @@ def _normalize_vision_item(item, subject_fallback=""):
     elif isinstance(raw_wrong, str):
         is_wrong = raw_wrong.strip().lower() in ("true", "1", "yes", "是", "对")
     else:
-        is_wrong = True
+        is_wrong = None  # 没回就是待判断，程序不猜
     # 可选字段：印刷选项（只认印的，手写不进选项）、本题区域、配图区域。
     # 选项最多 8 个（A-H 足够）；坐标不合法直接丢掉，不拿坏坐标裁图。
     # 正确答案第一阶段就给（简洁答案，不写步骤）；答案/区域状态一并规范化。
@@ -812,7 +811,7 @@ def _normalize_recognize_item(data):
     题干和孩子答案双空返回 None（调用方按识别失败处理，不拿空字段覆盖原题）。
     错因不在固定 8 值里一律归待判断（不猜）；次错因不在 7 类真错因里、
     或和主错因相同的一律留空；解题步骤最多 3 步；知识点最多 3 个（1 主最多 2 辅）；
-    is_wrong 没给默认 true（有正确答案可再按答案重算，见 app.py）。
+    is_wrong 没给就是 None（待判断），程序不猜；只认模型给的判。
     figure_bbox：题目自己的配图区域 [x,y,w,h]，不合法/没有就是 None
     （调用方按无配图处理，不拿整页图冒充）。
     没写答案（student_answer 为空）时 answer_status 一律记 not_applicable。"""
@@ -838,7 +837,7 @@ def _normalize_recognize_item(data):
     elif isinstance(raw_wrong, str):
         is_wrong = raw_wrong.strip().lower() in ("true", "1", "yes", "是", "对")
     else:
-        is_wrong = True
+        is_wrong = None  # 没回就是待判断，程序不猜
     options = _normalize_options(data.get("options"))
     kps = data.get("knowledge_points")
     kps = [str(x).strip() for x in kps if str(x).strip()][:3] \
@@ -1178,7 +1177,7 @@ async def analyze_question(question_text, student_answer="", subject="",
 ANALYZE_TASK_PROMPT = """你是中小学作业辅导助手，只分析下面这道已经录入的题目。
 正确答案已给出（家长确认的优先，没有就用第一阶段的初判），你不用再算答案，只补错因、知识点和步骤。
 要求：错因只说孩子答案错在哪一步，推不出来写空；知识点最多 2 个；步骤最多 3 步，每步一句话；只看文字推不出来时，对应字段写空或空数组，不要猜。
-判题：对照给出的正确答案判断孩子答案对错——和正确答案一致是答对，不一致是答错，孩子答案为空是没做（不算做错）；只按干净题目文本分析，不看原图。"""
+只按干净题目文本分析，不看原图。"""
 
 ANALYZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
 只输出合法 JSON，不输出其他内容：{"error_reason": "...", "knowledge_points": [...], "solution_steps": [...]}。"""

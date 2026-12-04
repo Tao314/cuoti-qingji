@@ -4,8 +4,9 @@
   “题号：”切分，每段解析 7 个字段（题目内容/配图/孩子答案/正确答案/
   教学反馈/错因/知识点）；解析不到的留空、不猜；题号/题目内容/孩子答案/
   正确答案/知识点缺失的标待补充（missing_fields），不直接入库。
-- 做错的（错因非空/教学反馈含×/孩子答案≠正确答案）默认勾选
-  （is_wrong=1），全对的默认不勾选；拆完进待确认草稿，复用学科页原有
+- 做错的（AI 判错/错因非空/教学反馈含×）默认勾选，全对的默认不勾选；
+  AI 没判、无错因、无× 的是待判断（is_wrong=None），默认不勾选；
+  程序不按孩子答案≠正确答案勾选；拆完进待确认草稿，复用学科页原有
   确认流程（逐张核对/确认勾选/一键全部录入/清空未确认）。
 - 第四组系统字段（孩子/学科/来源日期/题目类型/确认状态/掌握状态/
   复习记录）系统自动填，不从文本里取；无图，不切图。
@@ -93,7 +94,7 @@ def test_text_entry_v1_chinese_colons_and_separators():
     assert q19["is_wrong"] is True and body["questions"][0]["correctness"] == "wrong"
     assert q20["text_entry_no"] == "20"
     assert q20["student_answer"] == "7" and q20["correct_answer"] == "7"
-    assert q20["is_wrong"] is False and q20["correctness"] == "correct"
+    assert q20["is_wrong"] is None and q20["correctness"] == "unknown"  # AI 没判、无错因、无× → 待判断
     assert q20["error_type"] == "" and q20["error_reason"] == ""
     assert q20["missing_fields"] == []
     for q in qs:
@@ -127,8 +128,8 @@ TEXT_V2 = """题号:连线题
 
 def test_text_entry_v2_english_colons_and_compound_numbers():
     """第 2 版：英文冒号、无 --- 分隔也拆得开；题号可以是“连线题”/
-    “1-(1)”这种复合编号；全对的默认不勾选；字段缺了整行（无错因行）
-    也不影响其他字段。"""
+    “1-(1)”这种复合编号；有错因/× 的默认勾选，无判题信号的默认不勾选、
+    标待判断；字段缺了整行（无错因行）也不影响其他字段。"""
     _clean(1)
     r = _post_text(TEXT_V2)
     assert r.status_code == 200, r.text
@@ -139,11 +140,11 @@ def test_text_entry_v2_english_colons_and_compound_numbers():
     assert q1["text_entry_no"] == "连线题"
     assert "（请把对应的连起来）" in q1["question_text"]
     assert q1["student_answer"] == "0.5——1/3" and q1["correct_answer"] == "0.5——1/2"
-    assert q1["is_wrong"] is True  # 孩子答案≠正确答案
+    assert q1["is_wrong"] is True  # 教学反馈含×、错因非空
     assert q1["error_type"] == "概念不清"
     assert q1["knowledge_points"] == ["分数与小数互化"]
     assert q2["text_entry_no"] == "1-(1)"
-    assert q2["is_wrong"] is False and q2["correctness"] == "correct"
+    assert q2["is_wrong"] is None and q2["correctness"] == "unknown"  # AI 没判、无错因、无× → 待判断
     assert q2["error_type"] == "" and q2["error_reason"] == ""
     assert q2["missing_fields"] == []
     # 拆出的草稿在学科页列表里找得到（loadSubject 按档案+学科拉）
@@ -182,7 +183,7 @@ def test_text_entry_v3_missing_fields_marked():
     q1, q2 = qs
     assert q1["text_entry_no"] == "3-(1)"
     assert q1["is_wrong"] is True  # 答案一致，但反馈含 ×
-    assert q1["correctness"] == "correct"  # 答案本身一致，correctness 照答案算
+    assert q1["correctness"] == "wrong"  # correctness 跟判题走，不按字符串算
     assert q1["error_type"] == "待判断" and q1["error_reason"] == "单位没写对"
     assert q1["figure_text"] == "长方形示意图，长边标 8 厘米，宽边标 5 厘米"
     assert q1["missing_fields"] == [] and q1["needs_review"] == 0
@@ -191,7 +192,7 @@ def test_text_entry_v3_missing_fields_marked():
     assert q2["correct_answer"] == ""
     assert q2["missing_fields"] == ["correct_answer", "knowledge_points"]
     assert q2["needs_review"] == 1
-    assert q2["is_wrong"] is False  # 没正确答案比不出≠，不算做错
+    assert q2["is_wrong"] is None  # 没正确答案、AI 没判 → 待判断，不猜对错
     # 待补充的卡仍在待确认里，学科页拉得到
     got = client.get(f"/api/questions/{q2['id']}?profile=1").json()
     assert got["missing_fields"] == ["correct_answer", "knowledge_points"]
@@ -210,7 +211,7 @@ def test_text_entry_parser_unit():
     assert e["question_no"] == "" and e["question_text"] == "1+1=?"
     assert e["knowledge_points"] == ["加法口算", "十以内加法", "进位加法"]
     assert appmod._text_entry_missing(e) == []
-    assert appmod._text_entry_is_wrong(e) is False
+    assert appmod._text_entry_is_wrong(e) is None
     e22 = entries[1]
     assert e22["question_no"] == "22"
     assert appmod._text_entry_missing(e22) == [

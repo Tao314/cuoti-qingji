@@ -150,9 +150,10 @@ def test_rotate_endpoint_turns_slice_and_keeps_text(monkeypatch):
     got = r.json()
     assert got["orientation_status"] == "confirmed"
     assert Image.open(path).size == (100, 200)
-    # 只动图片：文本、判题、两道审核状态都不动（第一步卡片文本还是空的）
+    # 只动图片：文本、判题、两道审核状态都不动（第一步卡片文本还是空的，
+    # 还没判对错，is_wrong 是待判断）
     assert got["question_text"] == ""
-    assert got["is_wrong"] is True
+    assert got["is_wrong"] is None
     assert got["muse_reviewed"] == 0 and got["parent_reviewed"] == 0
     # 再右转转回去
     r = client.post(f"/api/questions/{q['id']}/rotate",

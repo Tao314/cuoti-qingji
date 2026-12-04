@@ -222,8 +222,9 @@ def test_upload_then_recognize_card_fills_fields(monkeypatch):
 
 
 def test_recognize_on_old_fixture_and_empty_answer_not_wrong(monkeypatch):
-    """昨天那张试卷也一样能认；孩子没写答案 = 没做，不算做错（模型初判
-    is_wrong=true 也要按答案重算）。"""
+    """昨天那张试卷也一样能认；孩子没写答案 = 没做，correctness 是 not_done；
+    is_wrong 只认 AI 的判（模型说做错就原样保留 true），程序不拿“没写答案”
+    改判。"""
     assert OLD_FIXTURE.exists()
     _clean(1)
     d = _upload(monkeypatch, OLD_FIXTURE.read_bytes())
@@ -236,7 +237,7 @@ def test_recognize_on_old_fixture_and_empty_answer_not_wrong(monkeypatch):
     assert r.status_code == 200, r.text
     got = r.json()
     assert got["student_answer"] == "" and got["correct_answer"] == "5"
-    assert got["is_wrong"] is False
+    assert got["is_wrong"] is True
     assert got["error_type"] == "待判断"
     assert got["knowledge_points"] == []
 

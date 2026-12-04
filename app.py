@@ -141,8 +141,9 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
 # ---------- AI 任务：分析结果回填 + Worker ----------
 def _apply_analysis_result(c, qid, res):
     """把一次 AI 分析结果写回题目：只补空字段，人工已填不覆盖；
-    第二阶段只补错因、知识点、步骤，正确答案不动；判题按家长确认答案
-    （confirmed_answer）优先、没有就用第一阶段的初判重算 is_wrong。
+    第二阶段只补错因、知识点、步骤，正确答案不动；判题 is_wrong 不动——
+    以第一阶段 AI 的判 / 家长确认的判为准，程序不按孩子答案和正确答案的
+    字符串比对重算。
     调用方负责事务。"""
     row = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
     if not row:
@@ -175,11 +176,6 @@ def _apply_analysis_result(c, qid, res):
     if not (cur["error_type"] or "").strip() and not (cur["error_type_manual"] or 0):
         updates.append("error_type=?")
         params.append(et or "待判断")
-    ca = (cur["confirmed_answer"] or cur["correct_answer"]) or ""
-    sa = cur["student_answer"] or ""
-    if ca:
-        updates.append("is_wrong=?")
-        params.append(1 if (sa.strip() and sa.strip() != ca.strip()) else 0)
     if updates:
         c.execute(f"UPDATE questions SET {', '.join(updates)} WHERE id=?", (*params, qid))
     return bool(updates)
@@ -733,7 +729,7 @@ CREATE TABLE IF NOT EXISTS questions (
   next_review_date TEXT, mastery_status TEXT NOT NULL DEFAULT 'learning'
     CHECK (mastery_status IN ('learning','mastered')),
   wrong_count INTEGER NOT NULL DEFAULT 0, correct_count INTEGER NOT NULL DEFAULT 0,
-  is_wrong INTEGER NOT NULL DEFAULT 1,
+  is_wrong INTEGER,
   variant_generated INTEGER NOT NULL DEFAULT 0,
   variant_of INTEGER REFERENCES questions(id),
   is_variant INTEGER NOT NULL DEFAULT 0,
@@ -941,6 +937,71 @@ def conn():
     return c
 
 
+def _tri_bool(v):
+    """is_wrong 三态归一：True/False 原样；None/缺失 → None（待判断）；
+    数字按真值；字符串只认明确的真/假词，其他 → None（程序不猜）。"""
+    if v is None:
+        return None
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return bool(v)
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("true", "1", "yes"):
+            return True
+        if s in ("false", "0", "no"):
+            return False
+        return None
+    return None
+
+
+def _is_wrong_db(v):
+    """三态 is_wrong 转入库值：True→1、False→0、None→NULL（待判断）。"""
+    w = _tri_bool(v)
+    return None if w is None else (1 if w else 0)
+
+
+def _migrate_is_wrong_nullable(c):
+    """旧库 is_wrong 列是 NOT NULL DEFAULT 1：2026-12-04 起 is_wrong 三态
+    （True/False/None=待判断），AI 没给判题结果时存 NULL。SQLite 改不了
+    列定义，只能重建表：关外键→按现 SCHEMA 建新表→拷数据→换名→
+    开外键→校验。新库建表时已是可空，直接跳过。"""
+    info = c.execute("PRAGMA table_info(questions)").fetchall()
+    col = next((r for r in info if r[1] == "is_wrong"), None)
+    if col is None or not col[3]:  # 没这列（加列循环会补可空列）或已可空
+        return
+    m = re.search(r"CREATE TABLE IF NOT EXISTS questions \((.*?)\n\);", SCHEMA, re.S)
+    if not m:
+        raise RuntimeError("is_wrong 列迁移失败：SCHEMA 里找不到 questions 建表语句")
+    body = m.group(1).replace("is_wrong INTEGER NOT NULL DEFAULT 1,",
+                               "is_wrong INTEGER,")
+    cols = [r[1] for r in info]
+    collist = ", ".join(f'"{x}"' for x in cols)
+    before = c.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
+    c.execute("PRAGMA foreign_keys=OFF")
+    c.execute("CREATE TABLE questions__new (\n" + body + "\n)")
+    c.execute(f"INSERT INTO questions__new ({collist}) SELECT {collist} FROM questions")
+    c.execute("DROP TABLE questions")
+    c.execute("ALTER TABLE questions__new RENAME TO questions")
+    c.commit()
+    c.execute("PRAGMA foreign_keys=ON")
+    after = c.execute("SELECT COUNT(*) FROM questions").fetchone()[0]
+    if after != before:
+        raise RuntimeError(f"is_wrong 列迁移丢数据：迁移前 {before} 行，迁移后 {after} 行")
+    # 新 schema 的 profile_id 有 REFERENCES profiles(id)，旧库里悬空的
+    # profile_id（旧 schema 没这个外键）会在这里报出来——那是旧数据本身
+    # 的问题，不是迁移丢数据，只记警告，不阻断启动。
+    bad = c.execute("PRAGMA foreign_key_check").fetchall()
+    if bad:
+        logger.warning("is_wrong 列迁移后外键校验有 %d 条旧数据悬空引用：%s",
+                       len(bad), [tuple(r) for r in bad])
+    # 重建表会丢掉 questions 上的索引（SCHEMA 里那一个）；init_db 末尾另两
+    # 个索引会重建，这里补建这一个。
+    c.execute("CREATE INDEX IF NOT EXISTS idx_q_profile "
+              "ON questions(profile_id, subject, next_review_date)")
+
+
 def init_db():
     with conn() as c:
         c.executescript(SCHEMA)
@@ -949,7 +1010,7 @@ def init_db():
         for col, ddl in (
                 ("variant_of", "ALTER TABLE questions ADD COLUMN variant_of INTEGER REFERENCES questions(id)"),
                 ("is_variant", "ALTER TABLE questions ADD COLUMN is_variant INTEGER NOT NULL DEFAULT 0"),
-                ("is_wrong", "ALTER TABLE questions ADD COLUMN is_wrong INTEGER NOT NULL DEFAULT 1"),
+                ("is_wrong", "ALTER TABLE questions ADD COLUMN is_wrong INTEGER"),
                 ("needs_review", "ALTER TABLE questions ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0"),
                 ("reviewed_at", "ALTER TABLE questions ADD COLUMN reviewed_at TEXT DEFAULT ''"),
                 ("collection_status", "ALTER TABLE questions ADD COLUMN collection_status TEXT NOT NULL DEFAULT 'collected' CHECK (collection_status IN ('pending_collected','collected','not_collected'))"),
@@ -986,6 +1047,9 @@ def init_db():
                 ("orientation_status", "ALTER TABLE questions ADD COLUMN orientation_status TEXT NOT NULL DEFAULT 'ok' CHECK (orientation_status IN ('ok','unknown','confirmed'))")):
             if col not in cols:
                 c.execute(ddl)
+        # 旧库 is_wrong 列 NOT NULL 改可空（AI 没判时存 NULL=待判断），见
+        # _migrate_is_wrong_nullable；新库已是可空，直接跳过。
+        _migrate_is_wrong_nullable(c)
         # 老行切图回填（2026-12-03 真机 bug：切图功能上线前上传的题，
         # original_image 里是整张试卷，不是切片；original_sliced /
         # needs_manual_crop 列默认值 0，老行没被回填，前端就把它当单题图
@@ -1267,9 +1331,10 @@ def row2dict(r):
             d[k] = json.loads(d.get(k) or "[]")
         except json.JSONDecodeError:
             d[k] = []
-    # is_wrong：库里存 0/1，接口一律回布尔值，前端按它决定默认勾选
+    # is_wrong：库里存 1/0/NULL，接口回 True/False/None（None=待判断），
+    # 前端按三态显示/决定默认勾选
     if "is_wrong" in d:
-        d["is_wrong"] = bool(d["is_wrong"])
+        d["is_wrong"] = None if d["is_wrong"] is None else bool(d["is_wrong"])
     # 文本录入卡：ai_raw_json 里 source='text-entry' 的解析结果随行带回，
     # 前端据此显示题号/配图说明/待补充标记；其他行的 ai_raw_json 不解析。
     try:
@@ -1646,15 +1711,9 @@ async def test_settings(body: SettingsTestBody | None = None, _user=Depends(curr
 # 不写 questions 表、不落 uploads；点“确认入库”才走下面的 confirm 建草稿
 # （再到学科页逐张核对、确认后才进题库/复习，和正常录入同一关口）。
 def _test_recog_is_wrong(item):
-    """测试预览的判对：有孩子答案+正确答案就按答案重算（和 _apply_recognize_result
-    同一口径）；没写答案=没做，不算做错；否则信模型给的 is_wrong。"""
-    sa = (item.get("student_answer") or "").strip()
-    ca = (item.get("correct_answer") or "").strip()
-    if sa and ca:
-        return sa != ca
-    if not sa:
-        return False
-    return bool(item.get("is_wrong", True))
+    """测试预览的判对：只认模型给的 is_wrong；模型没给就是 None（待判断），
+    程序不按答案字符串比对、不默认判错判对。"""
+    return _tri_bool(item.get("is_wrong"))
 
 
 def _test_recog_preview(item, model_used=""):
@@ -1812,7 +1871,7 @@ async def test_confirm(body: TestConfirmBody, _admin=Depends(require_admin)):
                 # error_type 不在 _new_text_entry 字段里，直接从提交的题里取
                 et = (q.get("error_type") or "").strip()
                 et, err_reason = (et, "") if et in ERROR_TYPES else ("", "")
-            wrong = _test_recog_is_wrong({**e, "is_wrong": q.get("is_wrong", True)})
+            wrong = _test_recog_is_wrong({**e, "is_wrong": q.get("is_wrong")})
             sa = (e["student_answer"] or "").strip()
             ai_raw = json.dumps({"source": "test-panel-confirm",
                                  "question_no": e["question_no"],
@@ -1836,7 +1895,7 @@ async def test_confirm(body: TestConfirmBody, _admin=Depends(require_admin)):
                  # 拆卡预览没有，没有就空（分析任务会补）
                  json.dumps(list(q.get("solution_steps") or [])[:3], ensure_ascii=False),
                  e["teaching_feedback"], "", "draft", "low", 1 if miss else 0,
-                 1 if wrong else 0, ai_raw, "pending_collected", "pending",
+                 _is_wrong_db(wrong), ai_raw, "pending_collected", "pending",
                  "[]", "[]", 0, 0, 0, 0, "", "ok",
                  "not_applicable" if not sa else "uncertain", "ok", ""))
             qid = cur.lastrowid
@@ -2263,7 +2322,7 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
             llm_subject = subject
         needs_review = 1 if (status == "failed" or fields_i.get("needs_review", True)
                              or fields_i.get("confidence", "medium") == "low") else 0
-        is_wrong = 1 if fields_i.get("is_wrong", True) else 0
+        is_wrong = _is_wrong_db(fields_i.get("is_wrong"))
         sa = str(fields_i.get("student_answer") or "")
         qtext = _scrub_handwriting_leak(str(fields_i.get("question_text") or ""), sa)
         options = [_scrub_handwriting_leak(str(o), sa)
@@ -2454,10 +2513,10 @@ def _split_docx_questions_with_images(doc):
 
 def _slice_entry_fields(region):
     """切题区域转草稿字段：两步录入第一步只切题、不识别文字——题目文本/
-    孩子答案/正确答案都留空，第二步单题识别再填；is_wrong 默认 true
-    （还没判对错，确认勾选默认勾上，等第二步再定）。"""
+    孩子答案/正确答案都留空，第二步单题识别再填；is_wrong 留空（待判断，
+    还没判对错，等第二步识别再定）。"""
     return {"question_text": "", "student_answer": "", "correct_answer": "",
-            "is_wrong": True, "confidence": "medium", "needs_review": False,
+            "is_wrong": None, "confidence": "medium", "needs_review": False,
             "bbox": (region or {}).get("bbox"),
             "bbox_status": (region or {}).get("bbox_status") or "uncertain",
             "answer_status": "uncertain", "options": [], "figure_images": []}
@@ -2517,7 +2576,7 @@ def _find_same_image_rows(c, profile, path):
 
 
 def _with_analysis_block(d):
-    """给返回行补 correctness 三态 + analysis 一块（确认页直接照这个显示/改）；
+    """给返回行补 correctness 四态 + analysis 一块（确认页直接照这个显示/改）；
     识别失败的行没有分析，correctness 记空（未知，不谎称没做）。"""
     if d.get("recognition_status") == "failed":
         d["correctness"] = ""
@@ -2525,7 +2584,7 @@ def _with_analysis_block(d):
                          "knowledge_points": [], "solution_steps": []}
     else:
         d["correctness"] = _correctness_of(d.get("student_answer") or "",
-                                           d.get("correct_answer") or "")
+                                           d.get("is_wrong"))
         d["analysis"] = {"error_type": d.get("error_type") or "",
                          "error_type_secondary": d.get("error_type_secondary") or "",
                          "error_reason": d.get("error_reason") or "",
@@ -2574,7 +2633,7 @@ def _insert_single_draft(c, profile, subject, rel, orientation_status="ok",
              source_image, orientation_status, answer_status, bbox_status,
              confirmed_answer)
            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (profile, subject, "", "", "", orig_rel, "draft", "medium", 1, 1, "",
+        (profile, subject, "", "", "", orig_rel, "draft", "medium", 1, None, "",
          "pending_collected", "pending", "[]", "[]", 0, 0, sliced, 0, source_rel,
          orientation_status, "uncertain", "ok", ""))
     qid = cur.lastrowid
@@ -2584,24 +2643,24 @@ def _insert_single_draft(c, profile, subject, rel, orientation_status="ok",
     return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
 
 
-def _correctness_of(sa, ca):
-    """判题三态：没写答案=没做（not_done，不算做错）；答案一致=答对
-    （correct）；不一致=答错（wrong）。正确答案空着时有答案也只算答错
-    的初判（is_wrong 由调用方按原逻辑定），这里只看答案是否写了/是否一致。"""
+def _correctness_of(sa, is_wrong=None):
+    """判题四态：没写答案=没做（not_done，不算做错）；有答案时只认 AI 的
+    is_wrong（True=wrong，False=correct）；AI 没给 is_wrong 就是
+    unknown（待判断），程序不按答案字符串比对、不猜。"""
     if not (sa or "").strip():
         return "not_done"
-    if (ca or "").strip() and (sa or "").strip() == (ca or "").strip():
-        return "correct"
-    return "wrong"
+    if is_wrong is None:
+        return "unknown"
+    return "wrong" if _tri_bool(is_wrong) else "correct"
 
 
 def _apply_recognize_result(c, q, res, ai_raw, prof):
     """单题识别结果写回（/recognize、上传直传、直接录入两条线共用）：
-    题干（只认印的字）、孩子答案、正确答案、判对错（有正确答案时按答案
-    重算；没写答案=没做，不算做错）、错因分析（主错因固定 7 类 + 待判断、
+    题干（只认印的字）、孩子答案、正确答案、判对错（只认 AI 返回的 is_wrong，
+    没给就是待判断；没写答案=没做，不算做错）、错因分析（主错因固定 7 类 + 待判断、
     次错因 7 类真错因且不能和主错因相同、错因文字）、知识点（只留能匹配
     上标准库的名字，1 主最多 2 辅）、正确解题步骤（最多 3 步）。只改文本，
-    不动原图文件。返回更新后的行 dict（含 correctness 三态、analysis
+    不动原图文件。返回更新后的行 dict（含 correctness 四态、analysis
     一块：主/次错因、错因文字、知识点、步骤，确认页直接照这个显示/改）。"""
     sa = str(res.get("student_answer") or "")
     ca = str(res.get("correct_answer") or "")
@@ -2609,12 +2668,7 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
     opts = [_scrub_handwriting_leak(str(o), sa)
             for o in (res.get("options") or []) if str(o).strip()]
     opts = llm_mod._normalize_options(opts)
-    if sa.strip() and ca.strip():
-        is_wrong = 1 if sa.strip() != ca.strip() else 0
-    elif not sa.strip():
-        is_wrong = 0
-    else:
-        is_wrong = 1 if res.get("is_wrong", True) else 0
+    is_wrong = _tri_bool(res.get("is_wrong"))  # 只认 AI 的判；没给就是 None（待判断）
     et = str(res.get("error_type") or "待判断")
     if et not in ERROR_TYPES:
         et = "待判断"
@@ -2656,7 +2710,7 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
     _sync_question_kps(c, qid)
     d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
     d["recognition_warnings"] = []
-    d["correctness"] = _correctness_of(sa, ca)
+    d["correctness"] = _correctness_of(sa, res.get("is_wrong"))
     d["analysis"] = {"error_type": et, "error_type_secondary": et2,
                      "error_reason": err_reason, "knowledge_points": kp_names,
                      "solution_steps": steps}
@@ -2754,7 +2808,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
                 fig_rels.append(f"{profile}/{fname}")
             entries.append(({"question_text": ch, "student_answer": "",
                              "confidence": "medium", "needs_review": True,
-                             "is_wrong": True, "figure_images": fig_rels}, "", "", None))
+                             "is_wrong": None, "figure_images": fig_rels}, "", "", None))
         if not entries:
             return {"questions": [], "recognition_status": "failed",
                     "recognition_warnings": ["Word 里没有识别出题目，请手动填写"],
@@ -2888,7 +2942,7 @@ async def direct_entry_question(profile: int = Form(...), subject: str = Form("�
     """直接录入（单题，2026-12-03 Tristan 定）：上传一张单题图片，AI 直接读图
     （recognize key，_recognize_single_upload → vision_recognize_card →
     _apply_recognize_result），一次返回/入库：题目文本（题干+选项）、孩子答案、
-    判对错（对/错/没做）、正确答案、错因分析（主+次错因、错因文字）、知识点
+    判对错（对/错/没做/待判断）、正确答案、错因分析（主+次错因、错因文字）、知识点
     （1 主最多 2 辅）、正确解题步骤（最多 3 步）。
     不切图、不预处理图片、不人工框选；一张图就是一道题。
     录入后进待确认（recognition_status='draft'、collection_status=
@@ -3140,16 +3194,19 @@ def _text_entry_missing(entry):
 
 
 def _text_entry_is_wrong(entry):
-    """做错默认勾选：错因非空，或教学反馈含“×”（老师红笔判错的记号），
-    或孩子答案≠正确答案。三个条件都不满足=全对/没判出来，默认不勾选。
-    注意：正确答案空着时比不出≠，不算做错——缺答案的卡本来就待补充。"""
-    if (entry["error_reason"] or "").strip():
+    """文本录入默认勾选：只认三样——AI 判错（is_wrong true）、错因非空、
+    教学反馈含“×”（老师红笔判错的记号）。AI 明确判对（is_wrong false）
+    且无错因/无× → False；AI 没判、又没错因/× → None（待判断），
+    默认不勾选，等家长逐张核对。程序不按孩子答案≠正确答案勾选。"""
+    if entry.get("is_wrong") is True:
         return True
-    if "×" in (entry["teaching_feedback"] or ""):
+    if (entry.get("error_reason") or "").strip():
         return True
-    sa = (entry["student_answer"] or "").strip()
-    ca = (entry["correct_answer"] or "").strip()
-    return bool(sa and ca and sa != ca)
+    if "×" in (entry.get("teaching_feedback") or ""):
+        return True
+    if entry.get("is_wrong") is False:
+        return False
+    return None
 
 
 class TextEntryBody(BaseModel):
@@ -3208,7 +3265,7 @@ async def text_entry_question(body: TextEntryBody, _user=Depends(current_user)):
                  (e["correct_answer"] or "").strip(), err_reason, et,
                  json.dumps(e["knowledge_points"], ensure_ascii=False), "[]",
                  e["teaching_feedback"], "", "draft", "low", 1 if miss else 0,
-                 1 if wrong else 0, ai_raw, "pending_collected", "pending",
+                 _is_wrong_db(wrong), ai_raw, "pending_collected", "pending",
                  "[]", "[]", 0, 0, 0, 0, "", "ok",
                  "not_applicable" if not sa else "uncertain", "ok", ""))
             qid = cur.lastrowid
@@ -3338,7 +3395,7 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
             return d
     needs_review = 1 if (status == "failed" or fields.get("needs_review", True)
                          or fields.get("confidence", "medium") == "low") else 0
-    is_wrong = 1 if fields.get("is_wrong", True) else 0
+    is_wrong = _is_wrong_db(fields.get("is_wrong"))
     # 重识回来的题干是空的（印的题干认不准、只留手写答案）：不拿空题干覆盖
     # 原来已有的题干，只更新答案等其他字段；原来题干也是空的才保持空。
     # 重识回来的新值是空的不拿空值覆盖原来已填好的（确认时人工补的答案、
@@ -3671,7 +3728,7 @@ def crop_new_card(body: CropNewBody, _user=Depends(current_user)):
                  source_image, orientation_status, answer_status, bbox_status,
                  confirmed_answer)
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (body.profile, body.subject, "", "", "", crop_rel, "draft", "medium", 0, 1, "",
+            (body.profile, body.subject, "", "", "", crop_rel, "draft", "medium", 0, None, "",
              "pending_collected", "pending", "[]", "[]", 0, 0, 1, 0, "", "ok",
              "uncertain", "ok", ""))
         qid = cur.lastrowid
@@ -3853,12 +3910,9 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
             c.execute("UPDATE questions SET is_wrong=? WHERE id=?",
                       (1 if body.is_wrong else 0, qid))
         else:
-            # 家长没显式改判题：按确认的答案重算（孩子答案和确认答案一致=答对，
-            # 没写答案=没做，都不算做错）；模型初判到此为止，家长审核是最终确认。
-            _sa = (body.student_answer or "").strip()
-            _ca = (body.correct_answer or "").strip()
-            c.execute("UPDATE questions SET is_wrong=? WHERE id=?",
-                      (1 if (_sa and _sa != _ca) else 0, qid))
+            # 家长没显式改判题：保留库里已有的判（AI 的判 / 前次家长判），
+            # 程序不按孩子答案和确认答案的字符串比对重算。
+            pass
         _maybe_admit(c, qid)
         if dup:
             _link_duplicate(c, qid, dup["id"])

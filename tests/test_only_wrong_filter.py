@@ -48,7 +48,7 @@ def test_checkbox_exists_and_defaults_off():
 
 def test_visible_list_filters_on_is_wrong():
     assert "function isWrongPred(q)" in HTML
-    assert "q.is_wrong!==false && q.is_wrong!==0" in HTML  # 老草稿无字段按做错处理
+    assert "q.is_wrong===true || q.is_wrong===1" in HTML  # 只有 AI 明确判错才算；待判断不算
     assert "onlyWrong?(subjectQs||[]).filter(isWrongPred):(subjectQs||[])" in _fn("visibleQs")
     lst = _fn("renderSubjectList")
     assert "visibleQs()" in lst

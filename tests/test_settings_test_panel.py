@@ -150,7 +150,7 @@ def test_recognize_test_does_not_write_db(monkeypatch):
     q = b["questions"][0]
     assert q["question_text"] == "2(x+3)=14，x=?"
     assert q["student_answer"] == "x=5" and q["correct_answer"] == "x=4"
-    assert q["is_wrong"] is True  # 答案不同，按答案重算判错
+    assert q["is_wrong"] is True  # 模型判做错
     assert q["error_type"] == "计算错误"
     assert b["elapsed_ms"] >= 0 and b["slice_elapsed_ms"] >= 0
     assert b["vision_model_used"] == "glm-5.3-flash"
@@ -267,7 +267,7 @@ def test_confirm_inserts_drafts_and_skips_empty():
     q = admin.get(f"/api/questions/{b['question_ids'][0]}?profile=1").json()
     assert q["recognition_status"] == "draft"  # 草稿，学科页核对确认后才进题库
     assert q["error_type"] == "计算错误"
-    assert q["is_wrong"] is True
+    assert q["is_wrong"] is None  # 提交里没带 is_wrong，AI 没判 → 待判断
 
 
 # ---------- 4 · 接口自检 ----------
