@@ -755,7 +755,7 @@ async function confirmAllUnconfirmed(btn){
   if(!list.length) return;
   if(!confirm(`确定把当前学科 ${curSubject} 的 ${list.length} 道未确认题${onlyWrong?'（仅 AI 预判做错的）':''}一次性确认录入吗？确认后正式入库、进复习队列；识别失败、没题干、没正确答案、有字段待补充、待人工切题的题会跳过不录入。`)) return;
   await withBtn(btn,async()=>{
-    let ok=0; const skipped=[];
+    let ok=0; const skipped=[]; const dupWarns=[];
     const eligible=[];
     for(const q of list){
       if(q.recognition_status==='failed'){ skipped.push({id:q.id,reason:'识别失败'}); continue; }
@@ -773,10 +773,12 @@ async function confirmAllUnconfirmed(btn){
       try{ const r=await api('/api/questions/batch-confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,items:eligible})});
         ok=(r.confirmed||[]).length;
         (r.failed||[]).forEach(f=>skipped.push({id:f.id,reason:f.reason}));
+        dupWarns.push(...(r.duplicate_warnings||[]));
       }catch(e){ eligible.forEach(it=>skipped.push({id:it.id,reason:e.message||'确认失败'})); }
       finally{ btn.textContent=old; }
     }
     const lines=[`已录入 ${ok} 道，跳过 ${skipped.length} 道。`];
+    if(dupWarns.length) lines.push('重复提醒：'+dupWarns.join(' '));
     if(skipped.length) lines.push('跳过的题：'+skipped.map(s=>`第 ${s.id} 题（${s.reason}）`).join('、')+'。跳过的题仍留在未确认里，可改好再确认，或删除。');
     alert(lines.join('\n'));
     loadHome(); await loadSubject(curSubject); });

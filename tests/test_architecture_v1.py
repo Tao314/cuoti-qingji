@@ -276,6 +276,102 @@ def test_duplicate_check_endpoint(monkeypatch):
     assert r.json()["duplicate_of"] is None
 
 
+def _mk_draft(profile=1, text="2(x+3)=14，x=?", subject="数学"):
+    """手动录入但不确认，返回草稿。"""
+    r = client.post("/api/questions/manual",
+                    json={"profile": profile, "subject": subject, "question_text": text,
+                          "student_answer": "2x+3=14", "correct_answer": "x=4"})
+    assert r.status_code == 200, r.text
+    q = r.json()
+    assert q["recognition_status"] == "draft"
+    return q
+
+
+def _confirm_only(qid, profile=1, text="2(x+3)=14，x=?"):
+    r = client.post(f"/api/questions/{qid}/confirm?profile={profile}", json={
+        "question_text": text, "student_answer": "2x+3=14", "correct_answer": "x=4",
+        "knowledge_points": ["去括号"],
+        "solution_steps": ["2x+6=14", "2x=8", "x=4"]})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_duplicate_draft_vs_draft(monkeypatch):
+    """草稿之间也查重：未确认的草稿题干相同，确认第二道时提示，不拦截。"""
+    _clean(1)
+    monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
+    text = "小明去商店买了 3 支铅笔和 2 本笔记本，一共花了 14 元，求铅笔单价是多少？"
+    d1 = _mk_draft(text=text)
+    d2 = _mk_draft(text=text)
+    out = _confirm_only(d2["id"], text=text)
+    assert out["duplicate_of"] == d1["id"]
+    assert "相似错题" in (out["duplicate_warning"] or "")
+    assert "草稿" in (out["duplicate_warning"] or "")
+    assert out["recognition_status"] == "confirmed"  # 只提示不拦截
+
+
+def test_duplicate_failed_draft_with_stem(monkeypatch):
+    """识别失败但有题干的草稿也参与查重。"""
+    _clean(1)
+    monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
+    text = "小明去商店买了 3 支铅笔和 2 本笔记本，一共花了 14 元，求铅笔单价是多少？"
+    d1 = _mk_draft(text=text)
+    with appmod.conn() as c:
+        c.execute("UPDATE questions SET recognition_status='failed' WHERE id=?", (d1["id"],))
+    d2 = _mk_draft(text=text)
+    out = _confirm_only(d2["id"], text=text)
+    assert out["duplicate_of"] == d1["id"]
+    assert "识别失败草稿" in (out["duplicate_warning"] or "")
+
+
+def test_duplicate_not_across_profiles(monkeypatch):
+    """查重不跨孩子：另一个孩子的同题干草稿不算重复。"""
+    _clean(1)
+    _clean(2)
+    monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
+    text = "小明去商店买了 3 支铅笔和 2 本笔记本，一共花了 14 元，求铅笔单价是多少？"
+    _mk_draft(profile=1, text=text)
+    d2 = _mk_draft(profile=2, text=text)
+    out = _confirm_only(d2["id"], profile=2, text=text)
+    assert out["duplicate_of"] is None
+    assert not out["duplicate_warning"]
+
+
+def test_duplicate_batch_confirm_warns(monkeypatch):
+    """批量确认里草稿之间的重复也要报 duplicate_warnings，且不拦确认。"""
+    _clean(1)
+    monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
+    text = "小明去商店买了 3 支铅笔和 2 本笔记本，一共花了 14 元，求铅笔单价是多少？"
+    d1 = _mk_draft(text=text)
+    d2 = _mk_draft(text=text)
+    body = {"profile": 1, "items": [
+        {"id": d1["id"], "question_text": text, "student_answer": "2x+3=14",
+         "correct_answer": "x=4", "knowledge_points": ["去括号"],
+         "solution_steps": ["2x+6=14", "2x=8", "x=4"]},
+        {"id": d2["id"], "question_text": text, "student_answer": "2x+3=14",
+         "correct_answer": "x=4", "knowledge_points": ["去括号"],
+         "solution_steps": ["2x+6=14", "2x=8", "x=4"]}]}
+    r = client.post("/api/questions/batch-confirm", json=body)
+    assert r.status_code == 200, r.text
+    assert r.json()["confirmed"] == [d1["id"], d2["id"]]
+    # 两道互为重复：各确认时都对另一道报一次，共 2 条
+    assert len(r.json()["duplicate_warnings"]) == 2
+    assert all("相似错题" in w for w in r.json()["duplicate_warnings"])
+
+
+def test_duplicate_check_endpoint_finds_draft(monkeypatch):
+    """确认前预检也查草稿：未确认的同题干草稿能被查出来。"""
+    _clean(1)
+    monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
+    text = "小明去商店买了 3 支铅笔和 2 本笔记本，一共花了 14 元，求铅笔单价是多少？"
+    d1 = _mk_draft(text=text)
+    d2 = _mk_draft(text="一道完全不同的数学题：求圆的面积公式是什么？")
+    r = client.get(f"/api/questions/{d2['id']}/duplicate-check",
+                   params={"profile": 1, "question_text": text})
+    assert r.status_code == 200, r.text
+    assert r.json()["duplicate_of"] == d1["id"]
+
+
 # ---------- 复习引擎关键项 ----------
 def test_independent_correct_advances(monkeypatch):
     """独立答对推进：stage+1，下次时间按艾宾浩斯从今天算，correct_count+1。"""

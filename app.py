@@ -320,12 +320,19 @@ def _norm_dup_text(text):
 
 
 def _find_duplicate(c, profile_id, question_text, exclude_id=None):
-    """按题干查重：去掉空白/标点后完全相同，或前 30 字符相同算重复。"""
+    """按题干查重：去掉空白/标点后完全相同，或前 30 字符相同算重复。
+    比对范围是同一孩子的全部未删题：已确认/已掌握 + 草稿（draft，含识别
+    失败但有题干的 failed）；空题干的题不参与。已确认的优先命中，其次草稿。"""
     norm = _norm_dup_text(question_text)
     if not norm:
         return None
-    rows = c.execute("""SELECT * FROM questions WHERE profile_id=? AND recognition_status='confirmed'
-                        AND deleted_at IS NULL AND id<>?""", (profile_id, exclude_id or -1)).fetchall()
+    rows = c.execute("""SELECT * FROM questions WHERE profile_id=?
+                        AND recognition_status IN ('confirmed','mastered','draft','failed')
+                        AND deleted_at IS NULL AND id<>?
+                        ORDER BY CASE recognition_status
+                            WHEN 'confirmed' THEN 0 WHEN 'mastered' THEN 1
+                            WHEN 'draft' THEN 2 ELSE 3 END, id""",
+                     (profile_id, exclude_id or -1)).fetchall()
     for r in rows:
         other = _norm_dup_text(r["question_text"])
         if not other:
@@ -4253,8 +4260,10 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
         _sync_question_kps(c, qid)
         out = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
     out["duplicate_of"] = dup["id"] if dup else None
-    out["duplicate_warning"] = (f"发现相似错题（第 {dup['id']} 题，题干相同或前 30 字相同），"
-                                f"已关联到已有错题；不想收录可以取消。" if dup else "")
+    _dup_label = {"confirmed": "已确认", "mastered": "已掌握", "draft": "草稿",
+                  "failed": "识别失败草稿"}.get(dup["recognition_status"], "") if dup else ""
+    out["duplicate_warning"] = (f"发现相似错题（第 {dup['id']} 题·{_dup_label}，题干相同或前 30 字相同），"
+                                f"已关联到该题；不想收录可以取消。" if dup else "")
     if not (body.correct_answer or "").strip():
         out["confirm_hint"] = "正确答案还没填：已先进复习，记得在错题列表里编辑补上。"
     out["analysis_task"] = task
@@ -5502,8 +5511,10 @@ def duplicate_check(qid: int, profile: int = Query(...), question_text: str | No
         q = get_question(c, qid, profile)
         text = question_text if question_text is not None else q["question_text"]
         dup = _find_duplicate(c, profile, text, exclude_id=qid)
+        _dup_label = {"confirmed": "已确认", "mastered": "已掌握", "draft": "草稿",
+                      "failed": "识别失败草稿"}.get(dup["recognition_status"], "") if dup else ""
         return {"duplicate_of": dup["id"] if dup else None,
-                "duplicate_warning": (f"发现相似错题（第 {dup['id']} 题），是否关联到已有错题？" if dup else ""),
+                "duplicate_warning": (f"发现相似错题（第 {dup['id']} 题·{_dup_label}），是否关联到已有错题？" if dup else ""),
                 "duplicate_question_text": dup["question_text"] if dup else ""}
 
 

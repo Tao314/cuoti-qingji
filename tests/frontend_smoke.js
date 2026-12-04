@@ -157,6 +157,17 @@ const testCode = `
   await new Promise(r=>setTimeout(r,100));
   assert(document.getElementById('subject-list').innerHTML.includes('draft-check'), 'math drafts should show after switching back');
   assert(document.getElementById('batch-all').disabled===false, 'batch-all should enable when list has questions');
+  // 6b. 一键全部录入：批量确认返回的重复提醒要进结果提示，不丢掉
+  globalThis.__alerts = [];
+  globalThis.alert = (m) => { globalThis.__alerts.push(String(m)); };
+  const origFetch2 = globalThis.fetch;
+  globalThis.fetch = async (url, opts) => { const u = String(url);
+    if (u.includes('/api/questions/batch-confirm')) return { status: 200, ok: true, json: async () => ({ confirmed: [101], failed: [], confirm_hints: [], duplicate_warnings: ['发现相似错题（第 99 题·草稿，题干相同或前 30 字相同），已关联到该题；不想收录可以取消。'] }) };
+    return origFetch2(url, opts); };
+  await confirmAllUnconfirmed(document.getElementById('btn-confirm-all-unconfirmed'));
+  globalThis.fetch = origFetch2;
+  assert(globalThis.__alerts.some(a => a.includes('重复提醒') && a.includes('相似错题')), 'confirm-all must surface duplicate warnings, got ' + JSON.stringify(globalThis.__alerts));
+  globalThis.alert = () => {};
   // 7. 档案切换后重练科目不带旧档案的学科：sessionStorage 里存着旧档案的“物理”，
   // 新档案学科里没有物理时应重置为全部，不拿旧学科去取题
   sessionStorage.setItem('wq-review-subject', '物理');
