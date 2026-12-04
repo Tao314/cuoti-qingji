@@ -65,7 +65,9 @@ def test_homepage_four_subjects_green_style_and_settings_entry():
     r = client.get("/")
     assert r.status_code == 200
     html = r.text
-    assert "系统设置" in html and "＋ 添加错题" in html
+    assert "系统设置" in html and "＋ 添加错题" not in html  # 绿大按钮已删，只留四个录入入口
+    for entry in ("直接录入", "试卷录入", "文本录入", "拍照录入"):
+        assert entry in html, entry
     assert "katex" in html.lower()
     # 学科入口是按当前孩子动态生成的（subject-nav），不是写死四科；
     # 设置页有孩子管理卡片；物理等科只在学科池/知识角里，不写死成导航入口

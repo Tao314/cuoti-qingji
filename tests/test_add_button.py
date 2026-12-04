@@ -1,12 +1,8 @@
-"""“＋ 添加错题”按钮只在学科页出现。
+"""“＋ 添加错题”绿按钮已删（2026-12-04 Tristan 定）。
 
-Tristan（2026-12-02 22:38）真机报：工具区（错题重练、错题分析、举一反三、
-学习计划、待审校）和家长区（系统设置）页面右上角都有“＋ 添加错题”按钮，
-这个没用。随后明确：按钮只在学科区出现——首页右上角的也去掉，学科页是
-唯一入口（一个功能只有一个入口）。
-
-根因：顶栏只有一个全局按钮，所有页面共用，之前没有任何页面切换逻辑管它。
-修法：按钮初始隐藏；showSubject() 显示，show()（首页/工具区/家长区）隐藏。
+只留四个录入入口：直接录入、试卷录入、文本录入、拍照录入（拍照只移动端）。
+按钮本身删掉，上传/切题流程保留（upload()、切题卡片、人工框选不动）。
+录入入口仍只在学科页出现：showSubject() 显示，show()（首页/工具区/家长区）隐藏。
 """
 import os
 import re
@@ -31,41 +27,42 @@ def _fn(name):
     raise AssertionError(f"函数 {name} 大括号不配对")
 
 
-def test_only_one_add_button_and_hidden_by_default():
-    assert HTML.count('id="btn-add"') == 1, "添加按钮全站只能有一个"
-    m = re.search(r'<button[^>]*id="btn-add"[^>]*>', HTML)
-    assert m and 'display:none' in m.group(0), \
-        "按钮初始必须是隐藏的（首页是默认页，首页不留添加按钮）"
+def test_add_button_removed_four_entries_remain():
+    assert "＋ 添加错题" not in HTML, "绿大按钮已删"
+    assert 'id="btn-add"' not in HTML
+    assert 'id="btn-add-hint"' not in HTML
+    for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry", "btn-camera",
+                 "直接录入", "试卷录入", "文本录入", "拍照录入"):
+        assert frag in HTML, f"missing entry: {frag}"
 
 
-def test_show_subject_shows_add_button():
+def test_show_subject_shows_entries():
     body = _fn("showSubject")
-    assert "setAddBtn(true)" in body, "进学科页要显示添加按钮"
+    assert "setAddBtn(true)" in body, "进学科页要显示录入入口"
 
 
-def test_show_hides_add_button_for_home_tools_and_settings():
+def test_show_hides_entries_for_home_tools_and_settings():
     body = _fn("show")
     assert "setAddBtn(false)" in body, \
-        "show() 管首页/工具区/家长区各页，必须隐藏添加按钮"
-    # show() 里不能有显示按钮的调用：首页、重练、分析、变式、计划、待审校、设置都不留
+        "show() 管首页/工具区/家长区各页，必须隐藏录入入口"
+    # show() 里不能有显示入口的调用：首页、重练、分析、变式、计划、待审校、设置都不留
     assert "setAddBtn(true)" not in body
 
 
-def test_set_add_btn_toggles_display():
+def test_set_add_btn_toggles_entries_display():
     body = _fn("setAddBtn")
-    assert "btn-add" in body and "style.display" in body, \
-        "setAddBtn 必须按开关改按钮的 display"
+    for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry", "btn-camera"):
+        assert frag in body, f"setAddBtn 必须管 {frag}"
+    assert "style.display" in body, "setAddBtn 必须按开关改按钮的 display"
+    assert "btn-add" not in body, "绿按钮已删，setAddBtn 不应再管它"
 
 
 def test_single_question_upload_hint():
-    # Tristan（2026-12-03 20:26）定：恢复切图。提示改成
-    # “一张图可含多道题，AI 先切题再逐题识别”，按钮旁、空列表引导、上传进行中
-    # 卡片三处统一；提示只引导、不拒收，多文件仍逐个上传。
+    # Tristan（2026-12-03 20:26）定：恢复切图。提示
+    # “一张图可含多道题，AI 先切题再逐题识别”留在上传进行中卡片里；
+    # 提示只引导、不拒收，多文件仍逐个上传。
     assert "一张图可含多道题，AI 先切题再逐题识别" in HTML
     assert "每次只传一道题" not in HTML and "一张图一道题" not in HTML
-    m = re.search(r'<span[^>]*id="btn-add-hint"[^>]*>(.*?)</span>', HTML)
-    assert m and "一张图可含多道题，AI 先切题再逐题识别" in m.group(1), \
-        "学科页添加按钮旁的提示必须写一张图可含多道题、先切题"
     body = _fn("upload")
     assert "一张图可含多道题" in body, "上传进行中的提示也要写先切题"
     # 2026-12-04 修串行卡顿：多文件两路并行传（上限 2），不拒收；提示只是引导

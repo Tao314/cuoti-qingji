@@ -27,7 +27,7 @@ def _profile():
     return r.json()["id"]
 
 
-def _mk(profile, text, subject="数学", error_type="计算错误", difficulty=None):
+def _mk(profile, text, subject="数学", error_type="计算操作错误", difficulty=None):
     r = client.post("/api/questions/manual", json={
         "profile": profile, "subject": subject, "question_text": text,
         "student_answer": "错解", "correct_answer": "正解"})
@@ -55,7 +55,7 @@ def test_overview_counts_and_weakest():
     p = _profile()
     _mk(p, "总览题一 2(x+3)=14")
     _mk(p, "总览题二 3(x+1)=12")
-    _mk(p, "总览语文题", subject="语文", error_type="审题错误")
+    _mk(p, "总览语文题", subject="语文", error_type="审题理解错误")
     ov = client.get(f"/api/admin/manage/overview?profile={p}").json()
     assert ov["total"] == 3
     assert ov["pending_confirm"] == 0
@@ -172,11 +172,11 @@ def test_manage_detail_reviews_and_edit_log():
 
 def test_manage_stats_and_kp_tree():
     p = _profile()
-    _mk(p, "统计题一", error_type="计算错误")
-    _mk(p, "统计题二", error_type="计算错误")
+    _mk(p, "统计题一", error_type="计算操作错误")
+    _mk(p, "统计题二", error_type="计算操作错误")
     st = client.get(f"/api/admin/manage/stats?profile={p}").json()
     assert st["by_review_status"]["pending"] == 2
-    assert {x["error_type"]: x["count"] for x in st["by_error_type"]}["计算错误"] == 2
+    assert {x["error_type"]: x["count"] for x in st["by_error_type"]}["计算操作错误"] == 2
     assert any(x["name"] == "去括号与分配律" and x["total"] == 2
                for x in st["by_knowledge_point"])
     tree = client.get(f"/api/admin/manage/knowledge-points?profile={p}").json()

@@ -368,7 +368,9 @@ def test_frontend_single_question_upload_and_subject_unconfirmed_markup():
     # 上传/手动录入的科目跟当前学科页（curSubject，导航切换的那一处）；
     # 确认时读草稿卡上的学科下拉（默认当前学科，家长可在卡上改）。
     assert 'id="up-subject"' not in html
-    assert 'id="btn-add"' in html and "＋ 添加错题" in html
+    assert 'id="btn-add"' not in html and "＋ 添加错题" not in html  # 绿大按钮已删，只留四个录入入口
+    for entry in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry", "btn-camera"):
+        assert entry in html, entry
     assert "fd.append('subject',curSubject)" in html
     assert 'class="subject-filter"' in html
     assert "d-sub-" in html

@@ -54,7 +54,7 @@ def _single_item(**over):
     item = {"question_text": "第一题：2(x+3)=14，x=?", "student_answer": "2x+3=14",
             "correct_answer": "x=4", "is_wrong": True,
             "options": ["A. x=3", "B. x=4", "C. x=5"],
-            "error_type": "计算错误", "error_type_secondary": "粗心失误",
+            "error_type": "计算操作错误", "error_type_secondary": "注意检查不足",
             "error_reason": "去括号漏乘 3，计算时进位算错了",
             "knowledge_points": ["去括号", "分数运算"],
             "solution_steps": ["2x+6=14", "2x=8", "x=4"],
@@ -119,12 +119,12 @@ def test_direct_entry_success_full_analysis(monkeypatch):
     assert q["student_answer"] == "2x+3=14" and q["correct_answer"] == "x=4"
     assert q["options"] == ["A. x=3", "B. x=4", "C. x=5"]
     assert q["is_wrong"] is True and body["correctness"] == "wrong"
-    assert q["error_type"] == "计算错误" and q["error_type_secondary"] == "粗心失误"
+    assert q["error_type"] == "计算操作错误" and q["error_type_secondary"] == "注意检查不足"
     assert q["error_reason"] == "去括号漏乘 3，计算时进位算错了"
     # 知识点只留能匹配上标准库的名字（别名“去括号”归到标准名），1 主最多 2 辅
     assert q["knowledge_points"] == ["去括号与分配律", "分数运算"]
     assert q["solution_steps"] == ["2x+6=14", "2x=8", "x=4"]
-    assert body["analysis"] == {"error_type": "计算错误", "error_type_secondary": "粗心失误",
+    assert body["analysis"] == {"error_type": "计算操作错误", "error_type_secondary": "注意检查不足",
                                 "error_reason": "去括号漏乘 3，计算时进位算错了",
                                 "knowledge_points": ["去括号与分配律", "分数运算"],
                                 "solution_steps": ["2x+6=14", "2x=8", "x=4"]}
@@ -183,20 +183,21 @@ def test_direct_entry_not_done_is_not_wrong(monkeypatch):
 
 
 def test_direct_entry_format_rules(monkeypatch):
-    """格式校验（llm 规范化 + _apply 双层）：错因不在固定值里归待判断；
-    次错因和主错因相同/不在 7 类里留空；步骤最多 3 步、知识点最多 3 个。"""
+    """格式校验（llm 规范化 + _apply 双层）：错因不在清单里尽量映射最接近的
+    （错因文字“进位算错了”→ 计算操作错误），映射不了才归待判断；
+    次错因和主错因相同/不在清单里留空；步骤最多 3 步、知识点最多 3 个。"""
     _clean(1)
 
     async def _bad(*a, **k):
-        return _single_item(error_type="瞎编的错因", error_type_secondary="计算错误",
+        return _single_item(error_type="瞎编的错因", error_type_secondary="计算操作错误",
                             knowledge_points=["去括号", "分数运算", "比与比例", "多余的第四个"],
                             solution_steps=["s1", "s2", "s3", "s4"])
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _bad)
     r = _post_direct(_img_bytes())
     assert r.status_code == 200, r.text
     q = r.json()["questions"][0]
-    assert q["error_type"] == "待判断"
-    assert q["error_type_secondary"] == "计算错误"  # 合法且与主错因不同，保留
+    assert q["error_type"] == "计算操作错误"  # AI 给的错因名不在清单里，按错因文字映射最接近的
+    assert q["error_type_secondary"] == ""  # 次错因和映射后的主错因相同，留空
     assert q["knowledge_points"] == ["去括号与分配律", "分数运算", "比与比例"]
     assert q["solution_steps"] == ["s1", "s2", "s3"]
 
@@ -210,7 +211,7 @@ def test_recognize_card_normalizes_secondary_and_steps(monkeypatch):
         captured.append(messages)
         return json.dumps({
             "question_text": "2+3=?", "student_answer": "", "correct_answer": "5",
-            "is_wrong": True, "error_type": "计算错误", "error_type_secondary": "计算错误",
+            "is_wrong": True, "error_type": "计算操作错误", "error_type_secondary": "计算操作错误",
             "error_reason": "", "knowledge_points": ["去括号"],
             "solution_steps": ["a", "b", "c", "d"],
             "answer_status": "confident"}, ensure_ascii=False), "x"
@@ -262,14 +263,14 @@ def test_direct_entry_confirm_can_edit_analysis(monkeypatch):
     q = _post_direct(_img_bytes()).json()["questions"][0]
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=1", json={
         "question_text": "第一题：2(x+3)=14，x=?", "student_answer": "2x+3=14",
-        "correct_answer": "x=4", "error_type": "计算错误",
-        "error_type_secondary": "审题错误", "error_reason": "家长改的错因",
+        "correct_answer": "x=4", "error_type": "计算操作错误",
+        "error_type_secondary": "审题理解错误", "error_reason": "家长改的错因",
         "knowledge_points": ["去括号与分配律"],
         "solution_steps": ["家长改的步骤一", "家长改的步骤二"]})
     assert r.status_code == 200, r.text
     out = r.json()
     assert out["collection_status"] == "collected"
-    assert out["error_type_secondary"] == "审题错误"
+    assert out["error_type_secondary"] == "审题理解错误"
     assert out["error_reason"] == "家长改的错因"
     assert out["solution_steps"] == ["家长改的步骤一", "家长改的步骤二"]
 
@@ -292,7 +293,7 @@ def test_paper_entry_success_multi(monkeypatch):
     q1, q2 = qs
     assert q1["question_text"] == "第一题：2(x+3)=14，x=?"
     assert q1["is_wrong"] is True and q1["correctness"] == "wrong"
-    assert q1["error_type"] == "计算错误" and q1["error_type_secondary"] == "粗心失误"
+    assert q1["error_type"] == "计算操作错误" and q1["error_type_secondary"] == "注意检查不足"
     assert q1["knowledge_points"] == ["去括号与分配律", "分数运算"]
     assert q1["solution_steps"] == ["2x+6=14", "2x=8", "x=4"]
     assert q2["question_text"] == "第二题：3+4=?"
@@ -368,8 +369,8 @@ def test_paper_entry_confirm_one_row_only(monkeypatch):
     qs = _post_paper(_img_bytes()).json()["questions"]
     r = client.post(f"/api/questions/{qs[0]['id']}/confirm?profile=1", json={
         "question_text": qs[0]["question_text"], "student_answer": "2x+3=14",
-        "correct_answer": "x=4", "error_type": "计算错误",
-        "error_type_secondary": "粗心失误",
+        "correct_answer": "x=4", "error_type": "计算操作错误",
+        "error_type_secondary": "注意检查不足",
         "solution_steps": ["2x+6=14", "2x=8", "x=4"]})
     assert r.status_code == 200, r.text
     assert r.json()["collection_status"] == "collected"
@@ -386,7 +387,8 @@ def test_paper_prompt_two_part_mechanism(monkeypatch):
     assert "paper" in stages, stages.keys()
     s = stages["paper"]
     assert "所有题目" in s["task_instruction"]
-    assert "不编造" in s["task_instruction"] and "不做错因分析" in s["task_instruction"]
+    assert "不编造" in s["task_instruction"] and "错因预选" in s["task_instruction"]
+    assert "不关联知识点" in s["task_instruction"]
     assert s["format_prompt"].startswith("以下输出格式为固定约束，优先级高于上面的任务说明")
     for f in ("question_text", "student_answer", "correct_answer", "is_wrong",
               "options", "error_type", "error_type_secondary", "error_reason",
@@ -423,7 +425,7 @@ def test_paper_llm_uses_paper_key(monkeypatch):
         return json.dumps({"questions": [
             {"question_text": "第一题：2+3=?", "student_answer": "6", "correct_answer": "5",
              "is_wrong": True, "options": ["A. 4", "B. 5"],
-             "error_type": "瞎编的错因", "error_type_secondary": "计算错误",
+             "error_type": "瞎编的错因", "error_type_secondary": "计算操作错误",
              "error_reason": "算错了", "knowledge_points": ["去括号"],
              "solution_steps": ["a", "b", "c", "d"], "answer_status": "confident"},
             {"question_text": "", "student_answer": "", "correct_answer": ""},
@@ -442,12 +444,13 @@ def test_paper_llm_uses_paper_key(monkeypatch):
     assert len(out["questions"]) == 1  # 双空的题丢掉，认出几道回几道
     item = out["questions"][0]
     assert item["error_type"] == "待判断"  # 不在固定值里，不猜
-    assert item["error_type_secondary"] == "计算错误"  # 合法且与主错因不同，保留
+    assert item["error_type_secondary"] == "计算操作错误"  # 合法且与主错因不同，保留
     assert item["solution_steps"] == ["a", "b", "c"]
     system = captured[0][0]["content"]
     assert "所有题目" in system and "figure_bbox" in system
-    # 错因分析后台 Worker 另补：格式里明说不要输出这些字段，不是让视觉给
-    assert "不要输出 error_type" in system
+    # paper 也预选错因：任务说明段带当前清单，格式段只禁错因文字/知识点/步骤
+    assert "不要输出 error_reason" in system
+    assert "错因分类清单" in system
     assert system.count("bbox") == system.count("figure_bbox")  # 只有配图区域，没有题目区域
 
 

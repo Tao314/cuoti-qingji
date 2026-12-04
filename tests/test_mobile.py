@@ -56,7 +56,8 @@ def test_mobile_grids_and_no_horizontal_overflow():
     assert ".grid4{grid-template-columns:repeat(2,1fr)}" in compact
     assert ".grid2{grid-template-columns:1fr}" in compact
     assert "overflow-x:hidden" in block
-    assert "button.add{white-space:nowrap" in compact
+    assert "button.add" not in compact  # 绿大按钮已删（2026-12-04），不留它的样式
+    assert ".topbar>div{flex-wrap:wrap" in compact  # 顶栏入口按钮换行，不横向溢出
 
 
 def test_desktop_sidebar_unchanged():

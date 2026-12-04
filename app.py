@@ -160,15 +160,16 @@ def _apply_analysis_result(c, qid, res):
         params.append(json.dumps(res["solution_steps"], ensure_ascii=False))
     # AI 原始判断快照（家长改了也不丢，确认页可对照看）：
     # 知识点只记 AI 给的标准名以内的部分——AI 编的新词进不了快照；
-    # 错因分类由错因文字派生（提示词格式已冻结，AI 不直接输出该字段）。
+    # 错因分类优先用 AI 从清单里选的 error_type（分析提示词里带当前清单），
+    # 没给/不在清单里再按错因文字关键词映射最接近的，映射不了归待判断。
     if res.get("knowledge_points"):
         ai_kps = [str(x).strip() for x in res["knowledge_points"] if str(x).strip()][:2]
         if ai_kps:
             updates.append("ai_knowledge_points=?")
             params.append(json.dumps(ai_kps, ensure_ascii=False))
     et = None
-    if res.get("error_reason"):
-        et = _classify_error_type(res["error_reason"])
+    if res.get("error_reason") or res.get("error_type"):
+        et = _resolve_ai_error_type(c, res.get("error_type"), res.get("error_reason"))
         updates.append("ai_error_type=?")
         params.append(et)
     # 错因字段：人工改过的不覆盖；没填的按 AI 派生填，派生不出就归待判断。
@@ -246,11 +247,12 @@ async def _process_ai_tasks_once():
     cfg = settings.get_llm_config()
     with conn() as c:
         cands = [name for _, name in _kp_candidates(c, q["subject"] or "", prof["grade"] if prof else "")]
+        err_types = _error_types(c)
     try:
         res = await llm_mod.analyze_question(
             q["question_text"] or "", q["student_answer"] or "",
             subject=q["subject"] or "", grade=prof["grade"] if prof else "", config=cfg,
-            candidate_kps=cands,
+            candidate_kps=cands, error_types=err_types,
             correct_answer=(q["confirmed_answer"] or q["correct_answer"] or ""))
     except Exception as e:
         return _fail_ai_task(task, str(e))
@@ -453,58 +455,196 @@ def _kp_weak_score(question_count, repeat_count, review_count, correct_count, la
 
 # ---------- 复习调度：候选池 + 场次 ----------
 # ---------- 错题分类（第一期）：学科必选、标准知识点核心、主错因必选 ----------
-# 错因固定 7 类全学科通用 + 待判断（ChatGPT 分类方案，2026-12-03；上一版 9 类作废）。
-# 粗心不是万能分类：关键词对不上的一律归待判断，不猜、不一律标粗心。
-ERROR_TYPES = ("概念不清", "知识遗忘", "方法错误", "审题错误", "计算错误", "表达错误", "粗心失误", "待判断")
-ERROR_TYPES_REAL = ERROR_TYPES[:-1]  # 去掉待判断：次错因只能是 7 类真错因
+# ---------- 错因分类（可配，存在 error_types 表里） ----------
+# 默认 10 类 + 待判断（ChatGPT 推荐清单，2026-12-04 Tristan 定，取代旧 7 类）：
+# 知识性 5 类 + 非知识性 5 类；每题只选一个主因，AI 预选、家长确认；
+# 不用“粗心/不认真”这类贴标签的词。已有题存的旧错因值不动、不强制迁移。
+# ERROR_TYPES 只是没建表/表空时的兜底默认，真正来源是 error_types 表。
+ERROR_TYPES = ("概念不清", "公式规则不熟", "知识点遗漏", "方法不会", "知识迁移困难",
+               "审题理解错误", "思路判断错误", "计算操作错误", "书写表达错误", "注意检查不足",
+               "待判断")
+ERROR_TYPES_REAL = ERROR_TYPES[:-1]  # 去掉待判断：次错因只能是真错因
+
+# 默认分类的解释 + 典型案例（贴近孩子作业场景；种子数据，存库后随分类可改）。
+DEFAULT_ERROR_TYPES = (
+    ("概念不清", "概念、定义、性质没弄懂，不知道题目说的是什么。",
+     "把“质数”当成“奇数”，认为 9 是质数。"),
+    ("公式规则不熟", "公式、定理、运算规则没记住或记混了，到用的时候想不起来。",
+     "长方形面积公式记混，算成了（长+宽）×2。"),
+    ("知识点遗漏", "解题漏掉了一个条件、一种情况或一个知识点，没考虑全。",
+     "解方程漏了“x≠0”这个条件，只写了一个答案。"),
+    ("方法不会", "不知道这道题该用什么方法、从哪一步下手。",
+     "应用题不知道先设未知数，只会干瞪着题目。"),
+    ("知识迁移困难", "课堂例题会做，换个问法、换个数、换个情境就不会了。",
+     "例题是买 3 支笔，这道题是买 5 本本子，思路就断了。"),
+    ("审题理解错误", "题目要求没看对、没理解对，按理解偏了的意思去做了。",
+     "题目问“最少要几辆车”，他按“最多”去算了。"),
+    ("思路判断错误", "解题方向想偏了，选错了方法或策略，越做越不对。",
+     "该用除法比较大小，他用了减法。"),
+    ("计算操作错误", "思路是对的，计算、口算、进退位、符号这一步算错了。",
+     "12×8 算成 86。"),
+    ("书写表达错误", "意思对，但写出来不对：答案写错、格式不对、单位漏了、符号写错。",
+     "面积算出 24，忘了写单位“平方厘米”。"),
+    ("注意检查不足", "做的时候不留心、做完没检查，小疏忽没发现就交上去了。",
+     "把题目里的 12 抄成 21；算完没验算，错了也没发现。"),
+    ("待判断", "还没看出来错在哪，先放着，等家长核对时再定。",
+     ""),
+)
 
 
-def _check_error_type(v, *, allow_pending=True):
-    """错因校验：空=未填；否则必须是固定分类里的值。"""
+def _error_types(c):
+    """当前错因分类列表（按 sort_order）：[{id, name, is_pending, sort_order,
+    description, example}]；表空时回默认（老库迁移中途也能用）。"""
+    try:
+        rows = c.execute("SELECT * FROM error_types ORDER BY sort_order, id").fetchall()
+    except Exception:
+        rows = []
+    if not rows:
+        return [{"id": None, "name": n, "is_pending": 1 if n == "待判断" else 0,
+                 "sort_order": i + 1, "description": d, "example": e}
+                for i, (n, d, e) in enumerate(DEFAULT_ERROR_TYPES)]
+    return [dict(r) for r in rows]
+
+
+def _error_type_names(c, include_pending=True):
+    """当前错因分类名（按 sort_order，待判断在最后）。"""
+    names = [t["name"] for t in _error_types(c)]
+    return names if include_pending else [n for n in names if n != "待判断"]
+
+
+def _error_type_real_names(c):
+    return _error_type_names(c, include_pending=False)
+
+
+def _seed_error_types(c):
+    """默认分类只在表空时播种一次（新库 / 老库升级）；家长改过名、删过、
+    加过的分类不再重播，不覆盖、不复活。"""
+    try:
+        n = c.execute("SELECT COUNT(*) FROM error_types").fetchone()[0]
+    except Exception:
+        return
+    if n:
+        return
+    for i, (name, desc, ex) in enumerate(DEFAULT_ERROR_TYPES):
+        c.execute("INSERT OR IGNORE INTO error_types "
+                  "(name, is_pending, sort_order, description, example) VALUES (?,?,?,?,?)",
+                  (name, 1 if name == "待判断" else 0, i + 1, desc, ex))
+
+
+def _check_error_type(v, c=None, *, allow_pending=True):
+    """错因校验（以库里分类为准）：空=未填；清单里的值原样；不在清单里的
+    （AI/旧值/手填错别字）归待判断，不 400 拦住入库，原文另存 error_reason。"""
     if v is None or v == "":
         return ""
-    if v not in (ERROR_TYPES if allow_pending else ERROR_TYPES_REAL):
-        raise HTTPException(400, f"错因类型只能是固定分类：{'/'.join(ERROR_TYPES)}")
-    return v
+    v = str(v).strip()
+    if not v:
+        return ""
+    names = _error_type_names(c) if c is not None else list(ERROR_TYPES)
+    if not allow_pending:
+        names = [n for n in names if n != "待判断"]
+    return v if v in names else "待判断"
 
 
-def _check_error_type_secondary(v, primary):
-    """次错因：可选；填了必须是 7 类真错因之一，且不能和主错因相同；
-    填了次错因要先填主错因。"""
+def _check_error_type_secondary(v, primary, c=None):
+    """次错因：可选；填了必须是真错因之一，且不能和主错因相同；
+    填了次错因要先填主错因；不在清单里的留空，不硬塞。"""
     if v is None or v == "":
         return ""
     if not (primary or ""):
         raise HTTPException(400, "填了次错因要先填主错因")
-    if v not in ERROR_TYPES_REAL:
-        raise HTTPException(400, f"次错因只能是固定 7 类之一：{'/'.join(ERROR_TYPES_REAL)}")
+    v = str(v).strip()
+    real = _error_type_real_names(c) if c is not None else list(ERROR_TYPES_REAL)
+    if v not in real:
+        return ""
     if v == primary:
         return ""
     return v
 
 
-# 错因关键词映射（只看错因文字，关键词对不上就归待判断，不猜）：
-# 分析提示词格式已冻结、AI 不直接输出错因字段，所以第一期由错因文字派生；
-# 家长在确认/编辑时可改，人工优先。
+# 旧 7 类名（2026-12-04 之前）：新清单取代了它们，但已有题、旧文本里还
+# 可能出现；归一时尽量映射到最接近的新类，不丢。
+_LEGACY_ERROR_TYPES = ("概念不清", "知识遗忘", "方法错误", "审题错误",
+                       "计算错误", "表达错误", "粗心失误")
+
+
+def _text_entry_error_type(c, et_raw):
+    """文本录入的错因归一：错因栏填的是分类名（新/旧）就归到当前分类；
+    填的是描述文字就按关键词映射最接近的分类，映射不了归待判断，
+    原文保留在 error_reason 里。返回 (error_type, error_reason)。"""
+    et_raw = (et_raw or "").strip()
+    if not et_raw:
+        return "", ""
+    if et_raw in _error_type_real_names(c):
+        return et_raw, ""
+    if et_raw in _LEGACY_ERROR_TYPES:
+        return _resolve_ai_error_type(c, et_raw, ""), ""
+    return _classify_error_type(et_raw, c), et_raw
+# 旧类尽量映射到最接近的新类：知识遗忘→公式规则不熟、方法错误→方法不会、
+# 计算错误→计算操作错误、表达错误→书写表达错误、粗心失误→注意检查不足。
 _ERROR_TYPE_KEYWORDS = (
-    ("概念不清", ("概念", "定义", "理解", "不懂", "不知道是什么")),
-    ("知识遗忘", ("忘记", "忘了", "记不清", "想不起来", "遗忘")),
-    ("方法错误", ("方法", "思路", "策略", "用错方法", "选错")),
-    ("审题错误", ("审题", "看错", "漏看", "题意", "读错", "看漏")),
-    ("计算错误", ("计算", "算错", "口算", "进位", "退位", "小数点", "加减")),
-    ("表达错误", ("书写", "表达", "格式", "单位", "写错", "符号")),
-    ("粗心失误", ("粗心", "马虎", "不小心", "大意")),
+    ("概念不清", ("概念", "定义", "不懂", "不知道是什么", "没弄懂", "不理解")),
+    ("公式规则不熟", ("公式", "定理", "法则", "规则", "口诀", "记错", "记不清",
+                     "忘记", "忘了", "想不起来", "遗忘")),
+    ("知识点遗漏", ("遗漏", "漏掉", "少了", "没考虑到", "没考虑", "少考虑", "漏了个",
+                     "漏了一个", "没想到", "忽略")),
+    ("知识迁移困难", ("迁移", "套用", "变式", "换个题就不会", "举一反三", "换个数就不会",
+                     "换个问法就不会")),
+    ("方法不会", ("方法", "不会做", "不知道怎么做", "没思路", "无从下手", "没办法")),
+    ("审题理解错误", ("审题", "看错", "漏看", "题意", "读错", "看漏", "理解错", "误解")),
+    ("思路判断错误", ("选错", "判断", "想错", "方向错", "用错方法", "策略")),
+    ("计算操作错误", ("计算", "算错", "口算", "进位", "退位", "小数点", "加减")),
+    ("书写表达错误", ("书写", "表达", "格式", "单位", "写错", "符号", "抄错")),
+    ("注意检查不足", ("粗心", "马虎", "不小心", "大意", "没检查", "忘检查", "漏检查")),
 )
 
 
-def _classify_error_type(error_reason):
-    """从错因文字派生固定错因分类；对不上关键词就归待判断（不猜）。"""
+def _classify_error_type(error_reason, c=None):
+    """从错因文字派生错因分类；对不上关键词就归待判断（不猜）。
+    传 c 时只返回库里还在的分类（被删/改名的默认类不再派生）；不传 c 用默认 10 类。"""
     text = (error_reason or "").strip()
     if not text:
         return "待判断"
+    allowed = None
+    if c is not None:
+        try:
+            allowed = set(_error_type_names(c))
+        except Exception:
+            allowed = None
     for name, kws in _ERROR_TYPE_KEYWORDS:
+        if allowed is not None and name not in allowed:
+            continue
         if any(kw in text for kw in kws):
             return name
     return "待判断"
+
+
+def _resolve_ai_error_type(c, et_raw, err_reason):
+    """AI 给的错因归一：清单里的直接用；不在清单里的尽量映射最接近的
+    （先按 AI 给的错因名本身关键词映射，再按错因文字映射），映射不了归
+    待判断；error_reason 原文另存，不丢。"""
+    et = (et_raw or "").strip()
+    names = _error_type_names(c)
+    if et and et in names:
+        return et
+    for text in (et, err_reason):
+        mapped = _classify_error_type(text, c)
+        if mapped != "待判断":
+            return mapped
+    return "待判断"
+
+
+def _resolve_ai_error_type_secondary(c, et2_raw, primary):
+    """AI 给的次错因归一：真错因清单里、且和主错因不同的保留；否则按错因名
+    关键词映射一次，映射不了留空。"""
+    et2 = (et2_raw or "").strip()
+    real = _error_type_real_names(c)
+    if et2 and et2 in real and et2 != primary:
+        return et2
+    if et2:
+        mapped = _classify_error_type(et2, c)
+        if mapped in real and mapped != primary:
+            return mapped
+    return ""
 
 
 def _kp_candidates(c, subject, grade):
@@ -807,6 +947,18 @@ CREATE TABLE IF NOT EXISTS attachments (
 );
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY, value TEXT NOT NULL
+);
+-- 错因分类（2026-12-04 Tristan 定：可配，不写死在代码里）：每类一行，
+-- name 唯一；is_pending=1 只有“待判断”这一行，不可改名、不可删；
+-- sort_order 定下拉和提示词清单里的顺序；description 是含义解释、
+-- example 是典型案例，家长在设置页看得懂、选的时候好区分，随改名一起可改。
+CREATE TABLE IF NOT EXISTS error_types (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE,
+  is_pending INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  description TEXT NOT NULL DEFAULT '',
+  example TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 -- 登录（2026-12-02 Tristan 定：第一个注册的是管理员）。
 -- 密码只存 PBKDF2 哈希（标准库，不引新依赖），不存明文；
@@ -1138,6 +1290,7 @@ def init_db():
                       (json.dumps(default_subjects_for_grade("小学四年级"), ensure_ascii=False),))
         _seed_prompt_configs(c)
         _seed_kp_library(c)
+        _seed_error_types(c)
         c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('source', '内置种子：九个学科常用知识点（手工整理，35 点）')")
         c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('license', '内置种子为手工整理，无第三方许可；cn-math-taxonomy（CC BY-NC 4.0）453 点导入是第二期，导入时署名')")
         c.execute("INSERT OR IGNORE INTO kp_library_meta (key, value) VALUES ('version', 'seed-1')")
@@ -1757,6 +1910,7 @@ async def test_recognize(profile: int = Form(...), subject: str = Form("数学")
     cfg = settings.get_llm_config()
     with conn() as c:
         cands = [name for _, name in _kp_candidates(c, subject, prof["grade"])]
+        err_types = _error_types(c)
     questions, warnings = [], []
     slice_ms, vision_model_used = 0, cfg["vision_model"]
     with tempfile.TemporaryDirectory(prefix="wq-test-recog-") as tmpd:
@@ -1783,7 +1937,7 @@ async def test_recognize(profile: int = Form(...), subject: str = Form("数学")
                 try:
                     res = await llm_mod.vision_recognize_card(
                         str(crop), subject=subject, grade=prof["grade"],
-                        config=cfg, candidate_kps=cands)
+                        config=cfg, candidate_kps=cands, error_types=err_types)
                     vision_model_used = res.get("vision_model_used") or vision_model_used
                     questions.append(_test_recog_preview(res, vision_model_used))
                 except Exception as e:
@@ -1793,7 +1947,7 @@ async def test_recognize(profile: int = Form(...), subject: str = Form("数学")
             try:
                 res = await llm_mod.vision_recognize_card(
                     str(tmp), subject=subject, grade=prof["grade"],
-                    config=cfg, candidate_kps=cands)
+                    config=cfg, candidate_kps=cands, error_types=err_types)
                 vision_model_used = res.get("vision_model_used") or vision_model_used
                 questions.append(_test_recog_preview(res, vision_model_used))
                 if regions:
@@ -1866,14 +2020,13 @@ async def test_confirm(body: TestConfirmBody, _admin=Depends(require_admin)):
                 continue
             miss = _text_entry_missing(e)
             et_raw = (e["error_reason"] or "").strip()
-            if et_raw in ERROR_TYPES_REAL:
-                et, err_reason = et_raw, ""
-            elif et_raw:
-                et, err_reason = "待判断", et_raw
+            if et_raw:
+                et, err_reason = _text_entry_error_type(c, et_raw)
             else:
                 # error_type 不在 _new_text_entry 字段里，直接从提交的题里取
                 et = (q.get("error_type") or "").strip()
-                et, err_reason = (et, "") if et in ERROR_TYPES else ("", "")
+                et, err_reason = ((_resolve_ai_error_type(c, et, ""), "")
+                                  if et else ("", ""))
             wrong = _test_recog_is_wrong({**e, "is_wrong": q.get("is_wrong")})
             sa = (e["student_answer"] or "").strip()
             ai_raw = json.dumps({"source": "test-panel-confirm",
@@ -2649,8 +2802,7 @@ def _correctness_of(sa, is_wrong=None):
 def _apply_recognize_result(c, q, res, ai_raw, prof):
     """单题识别结果写回（/recognize、上传直传、直接录入两条线共用）：
     题干（只认印的字）、孩子答案、正确答案、判对错（只认 AI 返回的 is_wrong，
-    没给就是待判断；没写答案=没做，不算做错）、错因分析（主错因固定 7 类 + 待判断、
-    次错因 7 类真错因且不能和主错因相同、错因文字）、知识点（只留能匹配
+    没给就是待判断；没写答案=没做，不算做错）、错因分析（主错因从当前分类清单里选、次错因清单里和主错因不同的另一类、错因文字）、知识点（只留能匹配
     上标准库的名字，1 主最多 2 辅）、正确解题步骤（最多 3 步）。只改文本，
     不动原图文件。返回更新后的行 dict（含 correctness 四态、analysis
     一块：主/次错因、错因文字、知识点、步骤，确认页直接照这个显示/改）。"""
@@ -2661,12 +2813,11 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
             for o in (res.get("options") or []) if str(o).strip()]
     opts = llm_mod._normalize_options(opts)
     is_wrong = _tri_bool(res.get("is_wrong"))  # 只认 AI 的判；没给就是 None（待判断）
-    et = str(res.get("error_type") or "待判断")
-    if et not in ERROR_TYPES:
-        et = "待判断"
-    et2 = str(res.get("error_type_secondary") or "").strip()
-    if et2 not in ERROR_TYPES_REAL or et2 == et:
-        et2 = ""
+    err_reason = str(res.get("error_reason") or "").strip()
+    # 错因以库里分类为准：清单里的直接用，不在清单里的尽量映射最接近的
+    # （旧类名按关键词映射到新类），映射不了归待判断，error_reason 原文保留。
+    et = _resolve_ai_error_type(c, res.get("error_type"), err_reason)
+    et2 = _resolve_ai_error_type_secondary(c, res.get("error_type_secondary"), et)
     steps = [str(s).strip() for s in (res.get("solution_steps") or [])
              if str(s).strip()][:3]
     err_reason = str(res.get("error_reason") or "").strip()
@@ -2726,10 +2877,11 @@ async def _recognize_single_upload(path_str, qid, prof, cfg):
     with conn() as c:
         q = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
         cands = [name for _, name in _kp_candidates(c, q["subject"] or "", prof["grade"])]
+        err_types = _error_types(c)
     try:
         res = await llm_mod.vision_recognize_card(
             path_str, subject=q["subject"] or "", grade=prof["grade"],
-            config=cfg, candidate_kps=cands)
+            config=cfg, candidate_kps=cands, error_types=err_types)
         ai_raw = res.pop("ai_raw_json", "")
     except Exception as e:
         msg = str(e)
@@ -3017,10 +3169,11 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
     cfg = settings.get_llm_config()
     with conn() as c:
         cands = [n for _, n in _kp_candidates(c, subject, prof["grade"])]
+        err_types = _error_types(c)
     try:
         res = await llm_mod.vision_recognize_paper(
             str(sub / name), subject=subject, grade=prof["grade"],
-            config=cfg, candidate_kps=cands)
+            config=cfg, candidate_kps=cands, error_types=err_types)
         ai_raw = res.pop("ai_raw_json", "")
         warnings = res.get("recognition_warnings") or []
     except Exception as e:
@@ -3214,7 +3367,7 @@ async def text_entry_question(body: TextEntryBody, _user=Depends(current_user)):
     家长逐张核对、补好待补充字段后走原 /confirm 确认入库，不直接进题库。
     第四组系统字段（孩子/学科/来源日期/题目类型/确认状态/掌握状态/
     复习记录）系统自动填，不从文本里取；无图：original_image 留空、不切图、
-    不待人工切题。错因进固定 7 类（对得上就归类、对不上归“待判断”并留
+    不待人工切题。错因进当前分类清单（对得上就归类、对不上归“待判断”并留
     原文）；知识点留 DeepSeek 给的原文（标准库匹配只建关联，不丢词）。
     分析任务照常建：Worker 只补空字段（步骤/错因/知识点），不覆盖已填的。"""
     if not (body.text or "").strip():
@@ -3231,12 +3384,7 @@ async def text_entry_question(body: TextEntryBody, _user=Depends(current_user)):
         for e in entries:
             miss = _text_entry_missing(e)
             et_raw = (e["error_reason"] or "").strip()
-            if et_raw in ERROR_TYPES_REAL:
-                et, err_reason = et_raw, ""
-            elif et_raw:
-                et, err_reason = "待判断", et_raw
-            else:
-                et, err_reason = "", ""
+            et, err_reason = _text_entry_error_type(c, et_raw)
             wrong = _text_entry_is_wrong(e)
             sa = (e["student_answer"] or "").strip()
             ai_raw = json.dumps({"source": "text-entry", "question_no": e["question_no"],
@@ -3473,11 +3621,13 @@ async def _text_recognize_card(qid, q, prof):
     cfg = settings.get_llm_config()
     with conn() as c:
         cands = [name for _, name in _kp_candidates(c, q["subject"] or "", prof["grade"])]
+        err_types = _error_types(c)
     try:
         res = await llm_mod.analyze_question(
             q["question_text"] or "", q["student_answer"] or "",
             subject=q["subject"] or "", grade=prof["grade"], config=cfg,
-            candidate_kps=cands, correct_answer=(q["correct_answer"] or ""))
+            candidate_kps=cands, error_types=err_types,
+            correct_answer=(q["correct_answer"] or ""))
     except Exception as e:
         msg = str(e)
         if "限流 429" in msg:
@@ -3513,7 +3663,7 @@ async def recognize_card(qid: int, profile: int = Query(...), _user=Depends(curr
     知识点/步骤，正确答案留空等家长手填，不再必 400。
     能点：有单题原图的草稿卡（original_sliced=1、没待人工切题，还没确认）；
     已确认/已掌握的题、没原图的题点不了，直接 400。做完写回：题干（只认印的字，
-    选项也转文字）、孩子答案、正确答案、判对错、错因（固定 7 类 + 待判断，
+    选项也转文字）、孩子答案、正确答案、判对错、错因（当前分类清单 + 待判断，
     不猜）、知识点（只从标准库候选里选，1 主最多 2 辅，匹配不上标准库的名字
     直接丢掉、不编新词）、单题原图路径不动（原图底线：只改文本，不动原图文件）。
     识别失败（超时/限流/没返回可用内容）也返回 200 + recognition_status=
@@ -3536,10 +3686,11 @@ async def recognize_card(qid: int, profile: int = Query(...), _user=Depends(curr
     cfg = settings.get_llm_config()
     with conn() as c:
         cands = [name for _, name in _kp_candidates(c, q["subject"] or "", prof["grade"])]
+        err_types = _error_types(c)
     try:
         res = await llm_mod.vision_recognize_card(
             str(path), subject=q["subject"] or "", grade=prof["grade"],
-            config=cfg, candidate_kps=cands)
+            config=cfg, candidate_kps=cands, error_types=err_types)
         ai_raw = res.pop("ai_raw_json", "")
     except Exception as e:
         msg = str(e)
@@ -3840,11 +3991,16 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
     判重只提示、不自动删、不自动合并；知识点按标准库匹配建关联。"""
     if not body.question_text.strip():
         raise HTTPException(400, "题目必须确认后才能进复习计划")
-    et = _check_error_type(body.error_type) if body.error_type is not None else ""
-    et2 = _check_error_type_secondary(body.error_type_secondary, et) if body.error_type_secondary is not None else ""
     with conn() as c:
         q = get_question(c, qid, profile)
         prof = get_profile(c, profile)
+        # 错因以库里分类为准：清单里的原样，不在清单里的归待判断（不 400 拦入库）；
+        # 归一后的值写回 body，后面 UPDATE / 人工标记都用归一后的值。
+        if body.error_type is not None:
+            body.error_type = _check_error_type(body.error_type, c)
+        et = body.error_type or ""
+        et2 = (_check_error_type_secondary(body.error_type_secondary, et, c)
+               if body.error_type_secondary is not None else "")
         if body.subject is not None and body.subject not in profile_subjects(prof):
             raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
         if q["recognition_status"] == "mastered":
@@ -4243,11 +4399,11 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
         if body.difficulty is not None and body.difficulty not in DIFFICULTY_LABELS:
             raise HTTPException(400, "difficulty 只能是 simple/normal/hard（简单/中等/困难）")
         if body.error_type is not None:
-            _check_error_type(body.error_type)
+            body.error_type = _check_error_type(body.error_type, c)
         if body.error_type_secondary is not None:
             body.error_type_secondary = _check_error_type_secondary(
                 body.error_type_secondary,
-                body.error_type if body.error_type is not None else (q["error_type"] or ""))
+                body.error_type if body.error_type is not None else (q["error_type"] or ""), c)
         if body.options is not None:
             body.options = llm_mod._normalize_options(body.options)
         sets, args = [], []
@@ -4623,11 +4779,11 @@ def muse_review(qid: int, body: MuseReviewBody, _user=Depends(current_user)):
         if body.action in ("approve", "fix") and q["needs_manual_crop"]:
             raise HTTPException(400, "这道题还没有单题原图，请重新上传")
         if body.error_type is not None:
-            _check_error_type(body.error_type)
+            body.error_type = _check_error_type(body.error_type, c)
         if body.error_type_secondary is not None:
             body.error_type_secondary = _check_error_type_secondary(
                 body.error_type_secondary,
-                body.error_type if body.error_type is not None else (q["error_type"] or ""))
+                body.error_type if body.error_type is not None else (q["error_type"] or ""), c)
         if body.options is not None:
             body.options = llm_mod._normalize_options(body.options)
         sets, args = [], []
@@ -5279,11 +5435,12 @@ async def dry_run_prompt(key: str, body: PromptDryRunBody | None = None, _user=D
         if key == "analyze":
             with conn() as c:
                 _dry_cands = [name for _, name in _kp_candidates(c, "数学", "初三")]
+                _dry_err_types = _error_types(c)
             out = await llm_mod.analyze_question(
                 "2(x+3)=14，x=？", "2x+3=14", subject="数学", grade="初三",
                 config=cfg, task_instruction=task, candidate_kps=_dry_cands,
-                correct_answer="x=4")
-            required = ["error_reason", "knowledge_points", "solution_steps"]
+                error_types=_dry_err_types, correct_answer="x=4")
+            required = ["error_reason", "error_type", "knowledge_points", "solution_steps"]
             usable = bool((out.get("error_reason") or "").strip()
                           or out.get("knowledge_points") or out.get("solution_steps"))
         elif key == "variant":
@@ -5328,6 +5485,139 @@ async def dry_run_prompt(key: str, body: PromptDryRunBody | None = None, _user=D
     ok = not missing and usable and bool(out)
     return {"ok": ok, "parsed": out, "missing_fields": missing,
             "message": "试运行通过：JSON 合法、必填字段齐全" if ok else "试运行没通过：见 missing_fields 或返回为空"}
+
+
+# ---------- 错因分类管理（2026-12-04 Tristan 定：可配，存在 error_types 表） ----------
+# 权限与设置页一致（查到的结论）：GET/PUT /api/settings 与 PUT /api/prompts
+# 都是 current_user（任何登录用户可看可改），只有知识点库管理是 require_admin；
+# 错因分类跟设置/提示词走，普通用户可看可改，不走 admin。
+def _error_type_used_count(c, name):
+    """在用题数（未删除的题里，主错因或次错因为该分类的去重题数）。"""
+    return c.execute(
+        "SELECT COUNT(*) FROM questions WHERE deleted_at IS NULL"
+        " AND (error_type=? OR error_type_secondary=?)", (name, name)).fetchone()[0]
+
+
+def _error_type_out(c, row):
+    d = dict(row)
+    d["used_count"] = _error_type_used_count(c, row["name"])
+    return d
+
+
+def _fix_secondary_equals_primary(c):
+    """改名/迁移后主次错因撞名（次错因必须和主错因不同）时，次错因留空。"""
+    c.execute("UPDATE questions SET error_type_secondary=''"
+              " WHERE error_type_secondary<>'' AND error_type_secondary=error_type")
+
+
+@app.get("/api/error-types")
+def list_error_types(_user=Depends(current_user)):
+    """错因分类列表（下拉、筛选、提示词清单都读这一份）：含解释、案例、在用题数。"""
+    with conn() as c:
+        return [_error_type_out(c, r) for r in
+                c.execute("SELECT * FROM error_types ORDER BY sort_order, id").fetchall()]
+
+
+class ErrorTypeBody(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    example: str | None = None
+
+
+@app.post("/api/error-types")
+def create_error_type(body: ErrorTypeBody, _user=Depends(current_user)):
+    """新增分类：名必填、1–20 字、不重名；解释/案例可填可空；排在最后。"""
+    name = (body.name or "").strip()
+    if not name:
+        raise HTTPException(400, "分类名必填")
+    if len(name) > 20:
+        raise HTTPException(400, "分类名最多 20 字")
+    with conn() as c:
+        if c.execute("SELECT 1 FROM error_types WHERE name=?", (name,)).fetchone():
+            raise HTTPException(400, f"已有同名分类：{name}")
+        nxt = (c.execute("SELECT COALESCE(MAX(sort_order), 0) FROM error_types")
+               .fetchone()[0] or 0) + 1
+        cur = c.execute("INSERT INTO error_types (name, is_pending, sort_order, description, example)"
+                        " VALUES (?,?,?, ?,?)",
+                        (name, 0, nxt, (body.description or "").strip(),
+                         (body.example or "").strip()))
+        row = c.execute("SELECT * FROM error_types WHERE id=?", (cur.lastrowid,)).fetchone()
+        return _error_type_out(c, row)
+
+
+@app.put("/api/error-types/{tid}")
+def update_error_type(tid: int, body: ErrorTypeBody, _user=Depends(current_user)):
+    """改分类：改名/改解释/改案例；待判断不可改名（解释/案例可改）。
+    改名时已有题的主/次错因、AI 原始判断同步改新名，不断关联。"""
+    with conn() as c:
+        row = c.execute("SELECT * FROM error_types WHERE id=?", (tid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "没有这个错因分类")
+        old_name = row["name"]
+        new_name = (body.name.strip() if body.name is not None else old_name)
+        if not new_name:
+            raise HTTPException(400, "分类名不能为空")
+        if len(new_name) > 20:
+            raise HTTPException(400, "分类名最多 20 字")
+        if row["is_pending"] and new_name != old_name:
+            raise HTTPException(400, "“待判断”是兜底分类，不可改名")
+        if new_name != old_name and c.execute(
+                "SELECT 1 FROM error_types WHERE name=? AND id<>?", (new_name, tid)).fetchone():
+            raise HTTPException(400, f"已有同名分类：{new_name}")
+        c.execute("UPDATE error_types SET name=?, description=?, example=? WHERE id=?",
+                  (new_name,
+                   (body.description.strip() if body.description is not None
+                    else row["description"]),
+                   (body.example.strip() if body.example is not None else row["example"]),
+                   tid))
+        if new_name != old_name:
+            for col in ("error_type", "error_type_secondary", "ai_error_type"):
+                c.execute(f"UPDATE questions SET {col}=? WHERE {col}=?",
+                          (new_name, old_name))
+            _fix_secondary_equals_primary(c)
+        row2 = c.execute("SELECT * FROM error_types WHERE id=?", (tid,)).fetchone()
+        return _error_type_out(c, row2)
+
+
+@app.delete("/api/error-types/{tid}")
+def delete_error_type(tid: int, reassign_to: int | None = None,
+                      _user=Depends(current_user)):
+    """删分类：待判断不可删；有题在用时必须传 reassign_to（接收分类 id），
+    同一事务里把在用题的主/次错因批量移过去再删；不传就 400 并报在用题数。
+    接收分类可以是待判断：主错因移成待判断，次错因移成空（次错因不能是待判断）。"""
+    with conn() as c:
+        row = c.execute("SELECT * FROM error_types WHERE id=?", (tid,)).fetchone()
+        if not row:
+            raise HTTPException(404, "没有这个错因分类")
+        if row["is_pending"]:
+            raise HTTPException(400, "“待判断”是兜底分类，不可删除")
+        used = _error_type_used_count(c, row["name"])
+        if used and reassign_to is None:
+            raise HTTPException(400, f"这个分类还有 {used} 道题在用，不能直接删："
+                                     "先选一个接收分类，把题批量移过去再删")
+        moved = 0
+        if used and reassign_to is not None:
+            if reassign_to == tid:
+                raise HTTPException(400, "接收分类不能是自己")
+            target = c.execute("SELECT * FROM error_types WHERE id=?", (reassign_to,)).fetchone()
+            if not target:
+                raise HTTPException(400, "接收的分类不存在")
+            tname = target["name"]
+            moved = used
+            c.execute("UPDATE questions SET error_type=? WHERE error_type=? AND deleted_at IS NULL",
+                      (tname, row["name"]))
+            if target["is_pending"]:
+                c.execute("UPDATE questions SET error_type_secondary='' "
+                          "WHERE error_type_secondary=? AND deleted_at IS NULL", (row["name"],))
+            else:
+                c.execute("UPDATE questions SET error_type_secondary=? "
+                          "WHERE error_type_secondary=? AND deleted_at IS NULL",
+                          (tname, row["name"]))
+            c.execute("UPDATE questions SET ai_error_type=? WHERE ai_error_type=?",
+                      (tname, row["name"]))
+            _fix_secondary_equals_primary(c)
+        c.execute("DELETE FROM error_types WHERE id=?", (tid,))
+        return {"deleted": tid, "deleted_name": row["name"], "moved_questions": moved}
 
 
 @app.get("/api/admin/prompts")

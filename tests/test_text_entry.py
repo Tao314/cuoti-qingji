@@ -58,7 +58,7 @@ TEXT_V1 = """以下是本次的建卡结果：
 孩子答案：2 个
 正确答案：3 个
 教学反馈：这道题做错了 ×，孩子把“吃了”理解成“还剩”。
-错因：审题错误
+错因：审题理解错误
 知识点：一百以内减法
 ---
 题号：20
@@ -88,7 +88,7 @@ def test_text_entry_v1_chinese_colons_and_separators():
     assert q19["student_answer"] == "2 个" and q19["correct_answer"] == "3 个"
     assert q19["figure_text"] == "一个果盘里有 5 个苹果"
     assert q19["teaching_feedback"].startswith("这道题做错了 ×")
-    assert q19["error_type"] == "审题错误" and q19["error_reason"] == ""
+    assert q19["error_type"] == "审题理解错误" and q19["error_reason"] == ""
     assert q19["knowledge_points"] == ["一百以内减法"]
     assert q19["missing_fields"] == []
     assert q19["is_wrong"] is True and body["questions"][0]["correctness"] == "wrong"
@@ -184,7 +184,7 @@ def test_text_entry_v3_missing_fields_marked():
     assert q1["text_entry_no"] == "3-(1)"
     assert q1["is_wrong"] is True  # 答案一致，但反馈含 ×
     assert q1["correctness"] == "wrong"  # correctness 跟判题走，不按字符串算
-    assert q1["error_type"] == "待判断" and q1["error_reason"] == "单位没写对"
+    assert q1["error_type"] == "书写表达错误" and q1["error_reason"] == "单位没写对"  # 描述文字按关键词映射最接近的分类，原文保留
     assert q1["figure_text"] == "长方形示意图，长边标 8 厘米，宽边标 5 厘米"
     assert q1["missing_fields"] == [] and q1["needs_review"] == 0
     assert q2["text_entry_no"] == "21"
@@ -245,7 +245,7 @@ def test_text_entry_confirm_reuses_flow():
                          (q19["id"],)).fetchone()[0] == 1
     r = client.post(f"/api/questions/{q19['id']}/confirm?profile=1", json={
         "question_text": q19["question_text"], "student_answer": "2 个",
-        "correct_answer": "3 个", "error_type": "审题错误",
+        "correct_answer": "3 个", "error_type": "审题理解错误",
         "knowledge_points": ["一百以内减法"],
         "solution_steps": ["5-2=3"], "teaching_feedback": q19["teaching_feedback"]})
     assert r.status_code == 200, r.text

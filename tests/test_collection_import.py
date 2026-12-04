@@ -100,7 +100,7 @@ def _recognize_fake(**fields):
     """单题识别 mock：一张图认出一道数学题（规范化后的单题字段）。"""
     out = {"question_text": "2(x+3)=14，x=?", "student_answer": "2x+3=14",
            "correct_answer": "x=4", "is_wrong": True,
-           "options": [], "error_type": "计算错误", "error_reason": "计算时进位算错了",
+           "options": [], "error_type": "计算操作错误", "error_reason": "计算时进位算错了",
            "knowledge_points": [], "answer_status": "confident",
            "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
     out.update(fields)
@@ -351,12 +351,13 @@ def test_kp_matched_and_unmatched_states(monkeypatch):
 
 
 def test_error_classification_fixed_7_and_manual_wins(monkeypatch):
-    """错因固定 7 类 + 待判断：AI 错因“计算时进位算错了”→ 计算错误；
+    """错因 10 类 + 待判断：AI 错因“计算时进位算错了”→ 计算操作错误；
     对不上关键词 → 待判断；家长确认时填了主错因，分析不覆盖（人工优先），
     但 AI 原始判断仍存 ai_error_type 备查。"""
-    assert appmod.ERROR_TYPES == ("概念不清", "知识遗忘", "方法错误", "审题错误",
-                                  "计算错误", "表达错误", "粗心失误", "待判断")
-    assert appmod._classify_error_type("计算时进位算错了") == "计算错误"
+    assert appmod.ERROR_TYPES == ("概念不清", "公式规则不熟", "知识点遗漏", "方法不会",
+                                  "知识迁移困难", "审题理解错误", "思路判断错误",
+                                  "计算操作错误", "书写表达错误", "注意检查不足", "待判断")
+    assert appmod._classify_error_type("计算时进位算错了") == "计算操作错误"
     assert appmod._classify_error_type("完全看不出哪里错") == "待判断"
     assert appmod._classify_error_type("概念没弄懂") == "概念不清"
     _clean(1)
@@ -365,26 +366,29 @@ def test_error_classification_fixed_7_and_manual_wins(monkeypatch):
     r = client.post("/api/questions/upload", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
     q = r.json()["questions"][0]
-    _confirm(q["id"], error_type="审题错误")  # 家长确认时改主错因
+    _confirm(q["id"], error_type="审题理解错误")  # 家长确认时改主错因
     _drive_worker()
     got = _wait_for(q["id"], lambda g: g["analysis_status"] == "success")
-    assert got["error_type"] == "审题错误"  # 人工优先，分析不覆盖
-    assert got["ai_error_type"] == "计算错误"  # AI 原始判断保留
+    assert got["error_type"] == "审题理解错误"  # 人工优先，分析不覆盖
+    assert got["ai_error_type"] == "计算操作错误"  # AI 原始判断保留
     assert got["error_type_manual"] == 1
-    # 非法错因拒绝；次错因没主错因拒绝；次错因和主错因相同归空
-    assert client.post(f"/api/questions/{q['id']}/confirm?profile=1", json={
+    # 不在清单里的错因不 400 拦入库，归待判断、原文另存 error_reason；
+    # 次错因没主错因拒绝；次错因和主错因相同归空
+    r = client.post(f"/api/questions/{q['id']}/confirm?profile=1", json={
         "question_text": "2(x+3)=14，x=?", "correct_answer": "x=4",
-        "error_type": "公式记错了"}).status_code == 400
+        "error_type": "公式记错了"})
+    assert r.status_code == 200, r.text
+    assert r.json()["error_type"] == "待判断"
     r = client.put(f"/api/questions/{q['id']}?profile=1",
-                   json={"error_type": "计算错误", "error_type_secondary": "计算错误"})
+                   json={"error_type": "计算操作错误", "error_type_secondary": "计算操作错误"})
     assert r.status_code == 200, r.text
     assert r.json()["error_type_secondary"] == ""
     r = client.put(f"/api/questions/{q['id']}?profile=1",
-                   json={"error_type_secondary": "粗心失误"})
+                   json={"error_type_secondary": "注意检查不足"})
     assert r.status_code == 200, r.text
-    assert r.json()["error_type_secondary"] == "粗心失误"
+    assert r.json()["error_type_secondary"] == "注意检查不足"
     # 错题库按错因筛选
-    lst = client.get("/api/questions?profile=1&error_type=计算错误").json()
+    lst = client.get("/api/questions?profile=1&error_type=计算操作错误").json()
     assert any(x["id"] == q["id"] for x in lst)
     assert client.get("/api/questions?profile=1&error_type=概念不清").json() == []
 

@@ -36,9 +36,15 @@ main{flex:1;padding:18px 20px 40px;max-width:960px;min-width:0}
 button{background:#15803d;color:#fff;border:0;border-radius:8px;padding:9px 16px;cursor:pointer;font-size:14px;min-height:40px}
 button:hover{background:#166534}
 button.ghost{background:#F3F4F6;color:#344054}
-button.danger{background:#B42318}
+/* 按钮三档（2026-12-04 统一样式，只改样式不改功能/文案）：主按钮绿底白字（默认
+   button）、次按钮浅灰底深字（.ghost）、危险操作白底红字红框（.danger）；
+   同级按钮同尺寸（默认 40px 高 / 14px 字 / 8px 圆角 / 9px 16px 内边距）、
+   同间距（按钮组 gap 8px）；小按钮只用在密集行（.sm，32px 高）；
+   图标按钮统一 40px 方形（.icon）。站内不许再写按钮内联尺寸/颜色。 */
+button.danger{background:#fff;color:#B42318;border:1px solid #FECDC2}
+button.sm{min-height:32px;padding:4px 10px}
+button.icon{width:40px;height:40px;min-height:40px;padding:0;display:inline-flex;align-items:center;justify-content:center}
 button:disabled{opacity:.45;cursor:default}
-button.add{font-size:15px;padding:10px 18px}
 input,select,textarea{width:100%;padding:9px 10px;border:1px solid #D0D5DD;border-radius:8px;margin:4px 0 8px;font:inherit;background:#fff}
 label{font-size:12px;color:#667085}
 label.req::after{content:" *";color:#B42318;font-weight:700}
@@ -90,7 +96,6 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   .topbar h2{font-size:18px}
   .topbar>div{flex-wrap:wrap;justify-content:flex-end}
   .topbar select{max-width:110px}
-  button.add{white-space:nowrap;padding:10px 14px}
   .card{padding:12px}
   .grid4{grid-template-columns:repeat(2,1fr)}
   .grid2{grid-template-columns:1fr}
@@ -118,7 +123,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   <select id="profile" onchange="loadAll()"></select></div>
   <div class="meta-item"><label style="color:#bbf7d0">当前用户</label>
   <div style="display:flex;gap:6px;align-items:center;margin-top:4px"><span id="me-name" style="font-size:13px">–</span>
-  <button style="min-height:32px;padding:4px 10px;background:#052e16;color:#dcfce7" onclick="logout()">登出</button></div></div>
+  <button class="sm" style="background:#052e16;color:#dcfce7" onclick="logout()">登出</button></div></div>
   </div>
 </aside>
 <main>
@@ -126,15 +131,13 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <h2 id="page-title">首页总览</h2>
     <div style="display:flex;gap:8px;align-items:center">
       <input type="file" id="photo" accept="image/*,.pdf,.docx" multiple style="display:none" onchange="upload()">
-      <button class="add" id="btn-add" style="display:none" onclick="document.getElementById('photo').click()">＋ 添加错题</button>
       <input type="file" id="direct-photo" accept="image/*" style="display:none" onchange="directEntry()">
       <button class="ghost" id="btn-direct-entry" style="display:none" onclick="document.getElementById('direct-photo').click()" title="一张图就是一道题：AI 直接读图、判对错、给错因和步骤，不切图；录入后待家长确认">直接录入</button>
       <input type="file" id="paper-photo" accept="image/*" style="display:none" onchange="paperEntry()">
-      <button class="ghost" id="btn-paper-entry" style="display:none" onclick="document.getElementById('paper-photo').click()" title="一张整页试卷图：AI 直接读整页、一次最多认出 50 道题，不切图、不存整页图；每道待家长确认；有配图的题只留题目自己的配图">试卷录入</button>
+      <button class="ghost" id="btn-paper-entry" style="display:none" onclick="document.getElementById('paper-photo').click()" title="一张整页试卷图：AI 直接读整页、一次最多认出 50 道题，不切图、不存整页图；先预览确认，确认无误再开始识别；每道待家长确认；有配图的题只留题目自己的配图">试卷录入</button>
       <button class="ghost" id="btn-text-entry" style="display:none" onclick="showTextEntry()" title="粘贴 DeepSeek 按格式回的文本全文，后端按“题号：”拆成草稿卡；拆完待家长逐张核对确认，不直接入库">文本录入</button>
       <input type="file" id="camera-photo" accept="image/*" capture="environment" style="display:none" onchange="cameraPhoto()">
-      <button class="ghost" id="btn-camera" style="display:none" onclick="document.getElementById('camera-photo').click()" title="手机拍照录入：点开直接调相机，拍完选这是单题还是整页试卷，再走对应录入流程">拍照录入</button>
-      <span class="muted" id="btn-add-hint" style="display:none">请先把图片转正（文字朝上）再上传；一张图可含多道题，AI 先切题再逐题识别</span>
+      <button class="ghost" id="btn-camera" style="display:none" onclick="document.getElementById('camera-photo').click()" title="手机拍照录入：点开直接调相机，拍完先预览确认，选这是单题还是整页试卷，确认无误再开始识别">拍照录入</button>
     </div>
   </div>
   <!-- 首页总览 -->
@@ -167,10 +170,10 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="only-wrong" style="width:auto" onchange="toggleOnlyWrong(this)"> 仅显示 AI 预判的错题</label>
       <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="batch-all" style="width:auto" onchange="toggleBatchAll(this)"> 全选</label>
       <span id="batch-count" class="muted"></span>
-      <button class="ghost danger" id="batch-del-btn" style="display:none;background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="batchDelete()">批量删除</button>
+      <button class="ghost danger" id="batch-del-btn" style="display:none" onclick="batchDelete()">批量删除</button>
       <span id="unconfirmed-count" class="muted"></span>
       <button class="ghost" id="btn-confirm-all-unconfirmed" disabled onclick="confirmAllUnconfirmed(this)">一键全部录入</button>
-      <button class="ghost danger" id="btn-clear-unconfirmed" disabled style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="clearUnconfirmed(this)">清空未确认</button>
+      <button class="ghost danger" id="btn-clear-unconfirmed" disabled onclick="clearUnconfirmed(this)">清空未确认</button>
     </div>
     <!-- 学科页暂存反馈区：只放非持久内容（上传进度/失败卡/人工切题源图卡/确认结果），
          持久的未确认草稿不放这里，只在下面错题列表里按当前学科渲染一次。 -->
@@ -238,7 +241,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
         <select id="mg-b-status" style="width:auto"><option value="">状态不变</option><option value="pending">待复习</option><option value="reviewing">复习中</option><option value="consolidating">待巩固</option><option value="mastered">已掌握</option></select>
         <select id="mg-b-kp" style="width:auto"><option value="">知识点不变</option></select>
         <button class="ghost" id="mg-batch-apply-btn" onclick="mgBatchApply(this)">批量应用</button>
-        <button class="ghost danger" id="mg-batch-del-btn" style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="mgBatchDelete(this)">批量删除（进回收站）</button>
+        <button class="ghost danger" id="mg-batch-del-btn" onclick="mgBatchDelete(this)">批量删除（进回收站）</button>
       </div>
       <div id="mg-card-filter" style="display:none;margin-top:8px"></div>
       <div id="mg-list" style="margin-top:8px"><p class="muted">加载中…</p></div>
@@ -265,19 +268,20 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><span class="muted" id="trash-count"></span>
       <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="trash-batch-all" style="width:auto" onchange="toggleTrashBatchAll(this)"> 全选</label>
       <span id="trash-batch-count" class="muted"></span>
-      <button class="ghost danger" id="trash-batch-purge-btn" disabled style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="batchPurgeTrash(this)">批量彻底删除</button>
-      <button class="ghost danger" id="trash-clear-btn" disabled style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="clearTrash(this)">清空回收站</button></div>
+      <button class="ghost danger" id="trash-batch-purge-btn" disabled onclick="batchPurgeTrash(this)">批量彻底删除</button>
+      <button class="ghost danger" id="trash-clear-btn" disabled onclick="clearTrash(this)">清空回收站</button></div>
       <div id="trash-list"></div></div>
   </section>
 
   <!-- 系统设置（家长） -->
   <section id="sec-settings" style="display:none">
     <div class="card" id="settings-menu"><h3>系统设置</h3>
-      <div class="kv"><span>LLM 设置</span><button class="ghost" style="min-height:32px;padding:4px 10px" onclick="showSettingsPage('llm')">进入</button></div>
-      <div class="kv"><span>提示词设置</span><button class="ghost" style="min-height:32px;padding:4px 10px" onclick="showSettingsPage('prompts')">进入</button></div>
-      <div class="kv"><span>孩子管理</span><button class="ghost" style="min-height:32px;padding:4px 10px" onclick="showSettingsPage('kids')">进入</button></div>
-      <div class="kv" id="settings-menu-test" style="display:none"><span>测试端口</span><button class="ghost" style="min-height:32px;padding:4px 10px" onclick="showSettingsPage('test')">进入</button></div>
-      <div class="kv"><span>版本</span><button class="ghost" style="min-height:32px;padding:4px 10px" onclick="showSettingsPage('version')">进入</button></div>
+      <div class="kv"><span>LLM 设置</span><button class="ghost sm" onclick="showSettingsPage('llm')">进入</button></div>
+      <div class="kv"><span>提示词设置</span><button class="ghost sm" onclick="showSettingsPage('prompts')">进入</button></div>
+      <div class="kv"><span>孩子管理</span><button class="ghost sm" onclick="showSettingsPage('kids')">进入</button></div>
+      <div class="kv"><span>错因分类</span><button class="ghost sm" onclick="showSettingsPage('error-types')">进入</button></div>
+      <div class="kv" id="settings-menu-test" style="display:none"><span>测试端口</span><button class="ghost sm" onclick="showSettingsPage('test')">进入</button></div>
+      <div class="kv"><span>版本</span><button class="ghost sm" onclick="showSettingsPage('version')">进入</button></div>
     </div>
     <div id="settings-back" style="display:none;margin-bottom:12px"><button class="ghost" onclick="showSettingsMenu()">← 返回设置菜单</button></div>
     <div class="card" id="settings-card-llm" style="display:none"><h3>系统设置 · LLM</h3>
@@ -342,6 +346,15 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <button class="ghost" id="btn-cancel-kid" onclick="cancelKidEdit()" style="display:none">取消编辑</button>
       <label style="display:block;margin-top:8px"><input type="checkbox" id="k-del-questions" style="width:auto"> 删除时同时彻底删除该孩子的所有错题（默认不勾=只停用，错题保留）</label>
     </div>
+    <div class="card" id="settings-card-errortypes" style="display:none"><h3>错因分类</h3>
+      <p class="muted">错因分类存在系统里：确认卡/编辑抽屉的下拉框、管理页筛选、AI 预选都读这一份，改了立即生效。“待判断”是兜底，不可改名、不可删除。每类带解释和典型案例，家长选的时候好区分。</p>
+      <div id="errortypes-list"><p class="muted">加载中…</p></div>
+      <label>新分类名</label><input id="et-new-name" placeholder="如：审题不细" maxlength="20">
+      <label>解释（含义）</label><input id="et-new-desc" placeholder="这是什么意思">
+      <label>典型案例</label><input id="et-new-ex" placeholder="如：把题目里的 12 抄成 21">
+      <button onclick="addErrorType()">新增分类</button>
+      <p id="errortypes-status" class="muted"></p>
+    </div>
     <div class="card" id="settings-card-version" style="display:none"><h3>版本</h3>
       <p class="muted" id="version-line-settings">错题轻记 · 加载中…</p>
     </div>
@@ -365,10 +378,58 @@ function mathHtml(t){ return esc(t); } // KaTeX 由 tex() 对容器统一渲染
 async function api(p,o){const r=await fetch(p,o);if(r.status===401){location.href='/login';throw new Error('请先登录');}const t=await r.json().catch(()=>({}));if(!r.ok)throw new Error(t.detail||t.message||('HTTP '+r.status));return t}
 async function withBtn(btn,fn){ if(!btn){ try{ await fn(); }catch(e){ alert(e.message); } return; } if(btn.disabled) return; btn.disabled=true; try{ await fn(); }catch(e){ alert(e.message); } finally{ btn.disabled=false; } }
 const TITLES={home:'首页总览',review:'错题重练',trash:'回收站',settings:'系统设置'};
-const ERR_TYPES=['概念不清','知识遗忘','方法错误','审题错误','计算错误','表达错误','粗心失误','待判断'];
-const ERR_TYPES_REAL=ERR_TYPES.slice(0,7);
+// 错因分类动态读 /api/error-types（下面这份新 10 类 + 待判断只是接口没回来前的兜底，
+// 真正来源是数据库 error_types 表；ERR_TYPE_INFO 存每类的解释/案例，供下拉提示用）。
+let ERR_TYPES=['概念不清','公式规则不熟','知识点遗漏','方法不会','知识迁移困难','审题理解错误','思路判断错误','计算操作错误','书写表达错误','注意检查不足','待判断'];
+let ERR_TYPES_REAL=ERR_TYPES.slice(0,10);
+let ERR_TYPE_INFO={};
+function errOptTitle(t){ const i=ERR_TYPE_INFO[t]; if(!i) return ''; const s=[i.description,i.example?('案例：'+i.example):''].filter(Boolean).join('；'); return s?` title="${esc(s)}"`:''; }
+async function loadErrorTypes(){ try{ const list=await api('/api/error-types');
+    if(!Array.isArray(list)||!list.length) return;
+    ERR_TYPES=list.map(x=>x.name); ERR_TYPES_REAL=ERR_TYPES.filter(n=>n!=='待判断');
+    ERR_TYPE_INFO={}; list.forEach(x=>ERR_TYPE_INFO[x.name]={description:x.description||'',example:x.example||''});
+    const mg=$('mg-error'); if(mg){ const cur=mg.value;
+      mg.innerHTML='<option value="">全部错因</option>'+ERR_TYPES.map(t=>`<option value="${esc(t)}">${esc(t)}</option>`).join(''); mg.value=cur; }
+  }catch(e){} }
+async function loadErrorTypesAdmin(){ const box=$('errortypes-list'); if(!box) return;
+  try{ const list=await api('/api/error-types');
+    box.innerHTML=list.map(t=>{ const pend=!!t.is_pending;
+      return `<div style="border-top:1px solid #EAECF0;padding:10px 0">
+      <div class="kv"><span><b>${esc(t.name)}</b>${pend?' · 待判断（兜底）':''}</span><span class="muted">${t.used_count||0} 道题在用</span></div>
+      <p class="muted">含义：${esc(t.description||'（未填）')}</p>
+      <p class="muted">案例：${esc(t.example||'（未填）')}</p>
+      ${pend?'<p class="muted">兜底分类，不可改名、不可删除。</p>':`
+      <label>改名</label><input id="et-name-${t.id}" value="${esc(t.name)}" maxlength="20">
+      <label>解释（含义）</label><input id="et-desc-${t.id}" value="${esc(t.description||'')}">
+      <label>典型案例</label><input id="et-ex-${t.id}" value="${esc(t.example||'')}">
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="ghost sm" onclick="saveErrorType(${t.id},this)">保存</button>
+      <button class="ghost danger sm" onclick="showErrorTypeDel(${t.id},${t.used_count||0},this)">删除…</button></div>
+      <div id="et-del-${t.id}"></div>`}</div>`; }).join('')||'<p class="muted">暂无分类。</p>';
+  }catch(e){ box.innerHTML='<p class="muted">加载失败：'+esc(e.message||e)+'</p>'; } }
+async function addErrorType(){ const st=$('errortypes-status');
+  const name=$('et-new-name').value.trim(); if(!name){ if(st) st.textContent='先填分类名。'; return; }
+  try{ await api('/api/error-types',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,description:$('et-new-desc').value.trim(),example:$('et-new-ex').value.trim()})});
+    $('et-new-name').value=''; $('et-new-desc').value=''; $('et-new-ex').value='';
+    if(st) st.textContent='已新增。'; loadErrorTypesAdmin(); loadErrorTypes();
+  }catch(e){ if(st) st.textContent='新增失败：'+(e.message||e); } }
+async function saveErrorType(id,btn){ const st=$('errortypes-status');
+  try{ await api(`/api/error-types/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('et-name-'+id).value.trim(),description:$('et-desc-'+id).value.trim(),example:$('et-ex-'+id).value.trim()})});
+    if(st) st.textContent='已保存（已有题的错因已同步改名）。'; loadErrorTypesAdmin(); loadErrorTypes();
+  }catch(e){ if(st) st.textContent='保存失败：'+(e.message||e); } }
+async function showErrorTypeDel(id,used,btn){ const box=$('et-del-'+id); if(!box) return;
+  if(!used){ if(!confirm('确定删除这个分类？')) return; delErrorType(id,null); return; }
+  try{ const list=await api('/api/error-types');
+    const others=list.filter(x=>x.id!==id);
+    box.innerHTML=`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px"><span class="muted">还有 ${used} 道题在用，先挪到：</span><select id="et-reassign-${id}" style="width:auto">${others.map(x=>`<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select><button class="ghost danger sm" onclick="delErrorType(${id},+$('et-reassign-${id}').value)">确认挪走并删除</button></div>`;
+  }catch(e){ box.innerHTML='<p class="muted">加载分类失败：'+esc(e.message||e)+'</p>'; } }
+async function delErrorType(id,reassignTo){ const st=$('errortypes-status');
+  try{ const q=reassignTo?`?reassign_to=${reassignTo}`:'';
+    const r=await api(`/api/error-types/${id}${q}`,{method:'DELETE'});
+    if(st) st.textContent=`已删除，${r.moved_questions||0} 道题已挪走。`; loadErrorTypesAdmin(); loadErrorTypes();
+  }catch(e){ if(st) st.textContent='删除失败：'+(e.message||e); } }
 function errOpts(sel,allowPending){ const list=allowPending?ERR_TYPES:ERR_TYPES_REAL;
-  return '<option value="">— 未填 —</option>'+list.map(t=>`<option value="${t}" ${t===sel?'selected':''}>${t}</option>`).join(''); }
+  return '<option value="">— 未填 —</option>'+list.map(t=>`<option value="${t}"${errOptTitle(t)} ${t===sel?'selected':''}>${t}</option>`).join(''); }
 function setSec(id,d){ const el=$(id); if(el) el.style.display=d; }
 function setTitle(t){ const el=$('page-title'); if(el) el.textContent=t; }
 // 科目下拉（2026-12-04：顶栏只留主入口，科目收进“科目”一个入口，点开再选；
@@ -390,10 +451,10 @@ function toggleSubjectDrop(ev){ if(ev&&ev.stopPropagation) ev.stopPropagation();
   if(m) m.style.display='block'; }
 function renderSubjectNav(){ $('subject-nav').innerHTML=curSubjects.map(s=>`<a data-subject="${esc(s)}" onclick="showSubject('${esc(s)}')">${esc(s)}</a>`).join('');
   document.querySelectorAll('#subject-nav a').forEach(a=>a.classList.toggle('on',a.dataset.subject===curSubject)); }
-function setAddBtn(v){ const b=$('btn-add'); if(b) b.style.display=v?'':'none'; const h=$('btn-add-hint'); if(h) h.style.display=v?'':'none'; const d=$('btn-direct-entry'); if(d) d.style.display=v?'':'none'; const p=$('btn-paper-entry'); if(p) p.style.display=v?'':'none'; const t=$('btn-text-entry'); if(t) t.style.display=v?'':'none'; const cm=$('btn-camera'); if(cm) cm.style.display=(v&&isMobile())?'':'none'; }
+function setAddBtn(v){ const d=$('btn-direct-entry'); if(d) d.style.display=v?'':'none'; const p=$('btn-paper-entry'); if(p) p.style.display=v?'':'none'; const t=$('btn-text-entry'); if(t) t.style.display=v?'':'none'; const cm=$('btn-camera'); if(cm) cm.style.display=(v&&isMobile())?'':'none'; }
 // 拍照录入只在移动端出现：粗指针（触屏手机/平板）才显示，桌面端没有这个按钮，上传入口不变。
 function isMobile(){ return !!(window.matchMedia&&window.matchMedia('(pointer: coarse)').matches); }
-// “＋ 添加错题”只在学科页出现：首页、工具区（重练/分析/变式/计划）、
+// 录入入口只在学科页出现：首页、工具区（重练/分析/变式/计划）、
 // 家长区（设置）一律不留，学科页是唯一入口。
 function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'数学'; curSubject=sub;
   closeSubjectDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent=sub+' ▾'; _sb.classList.add('on'); }
@@ -426,8 +487,8 @@ async function logout(){ await api('/api/auth/logout',{method:'POST'}); location
 async function loadUsers(){ const us=await api('/api/admin/users');
   $('users-list').innerHTML=us.map(u=>`<div class="kv"><span>${esc(u.username)} · ${u.role==='admin'?'管理员':'普通用户'} · ${u.active?'启用':'已停用'}</span>
   <span><input id="pw-${u.id}" type="password" placeholder="新密码" style="width:110px;margin:0 4px;padding:4px 6px">
-  <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="setUserPass(${u.id},this)">改密码</button>
-  <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="toggleUser(${u.id},${u.active?0:1},this)">${u.active?'停用':'启用'}</button></span></div>`).join(''); }
+  <button class="ghost sm" onclick="setUserPass(${u.id},this)">改密码</button>
+  <button class="ghost sm" onclick="toggleUser(${u.id},${u.active?0:1},this)">${u.active?'停用':'启用'}</button></span></div>`).join(''); }
 async function addUser(){ const b={username:$('u-name').value.trim(),password:$('u-pass').value,role:$('u-role').value};
   await withBtn($('btn-add-user'),async()=>{ await api('/api/admin/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   $('u-name').value=''; $('u-pass').value=''; loadUsers(); }); }
@@ -473,9 +534,9 @@ async function loadAll(){ pid=+$('profile').value; savePid(); const p=profiles.f
 // 即重拉，草稿找得回来，不只依赖上传响应。
 async function loadKids(){ const ks=await api('/api/profiles?include_inactive=1');
   $('kids-list').innerHTML=ks.map(k=>`<div class="kv"><span>${esc(k.name)} · ${esc(k.grade)} · ${(k.subjects||[]).join('、')} · ${k.active?'启用':'已停用'}</span>
-  <span><button class="ghost" style="min-height:32px;padding:4px 10px" onclick="editKid(${k.id},this)">编辑</button>
-  <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="toggleKid(${k.id},${k.active?0:1},this)">${k.active?'停用':'启用'}</button>
-  <button class="ghost" style="min-height:32px;padding:4px 10px;color:#B42318" onclick="delKid(${k.id},this)">删除</button></span></div>`).join('');
+  <span><button class="ghost sm" onclick="editKid(${k.id},this)">编辑</button>
+  <button class="ghost sm" onclick="toggleKid(${k.id},${k.active?0:1},this)">${k.active?'停用':'启用'}</button>
+  <button class="ghost danger sm" onclick="delKid(${k.id},this)">删除</button></span></div>`).join('');
   $('k-subjects').innerHTML=SUBJECT_POOL.map(s=>`<label style="width:auto"><input type="checkbox" value="${esc(s)}" style="width:auto" ${['数学','语文','英语','科学'].includes(s)?'checked':''}> ${esc(s)}</label>`).join(''); }
 function kidSubjects(){ return [...document.querySelectorAll('#k-subjects input:checked')].map(x=>x.value); }
 async function saveKid(){ const id=$('k-edit-id').value;
@@ -572,7 +633,7 @@ function toggleOnlyWrong(cb){ onlyWrong=!!cb.checked; batchSel.clear(); renderSu
 // 只渲染可见列表 visibleQs()，筛选状态在 loadSubject 重拉后也保留。
 function renderSubjectList(){ const qs=visibleQs(); const un=qs.filter(isUnconfirmed);
   $('subject-list').innerHTML=qs.map((q,i)=>isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)).join('')
-    ||`<p class="muted">${onlyWrong?`暂无 AI 预判做错的${curSubject}题，取消勾选“仅显示 AI 预判的错题”可看全部。`:`暂无${curSubject}错题，点右上角“＋ 添加错题”拍照录入；一张图可含多道题，AI 先切题再逐题识别。`}</p>`;
+    ||`<p class="muted">${onlyWrong?`暂无 AI 预判做错的${curSubject}题，取消勾选“仅显示 AI 预判的错题”可看全部。`:`暂无${curSubject}错题，点右上角的录入入口（直接录入 / 试卷录入 / 文本录入，手机上还有拍照录入）。`}</p>`;
   if(un.length) $('subject-list').insertAdjacentHTML('beforeend',
     `<div class="card"><button id="btn-confirm-selected" onclick="confirmSelected()">确认勾选的题（${un.length} 道）</button> <span class="muted">做错的默认勾选，全对/没做/待判断的默认不勾选；取消勾选的题不进题库，仍留在草稿里。</span></div>`);
   const ow=$('only-wrong'); if(ow) ow.checked=onlyWrong; }
@@ -597,7 +658,7 @@ function qCard(q,home,batch){ return `<div class="card">${batch?`<label style="d
   <button onclick="showSteps(${q.id})">看解析</button>
   <button class="ghost" onclick="markMastered(${q.id},this)">标记已掌握</button>
   <button class="ghost" onclick="openEdit(${q.id})">编辑</button>
-  <button class="ghost danger" style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="delQ(${q.id},this)">删除</button>
+  <button class="ghost danger" onclick="delQ(${q.id},this)">删除</button>
   </div><div id="qa-${q.id}"></div><div id="steps-${q.id}"></div></div>`; }
 async function showSteps(id){ const q=await api(`/api/questions/${id}?profile=${pid}`);
   const el=$('steps-card'); if(el) el.innerHTML=`<div class="qtext">${mathHtml(q.question_text)}</div>${ansPair(q)}${errLine(q)}${kpHtml(q)}<ol class="steps">${(q.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${metaLine(q,{stage:true,created:true})}`;
@@ -754,7 +815,7 @@ let mgCardFilter=null;
 const MG_CARD_LABEL={total:'全部错题',pending:'待确认',due:'待复习（到期）',mastered:'已掌握'};
 const MG_CARD_EMPTY={total:'还没有错题，先去学科页拍照录入。',pending:'没有待确认的题。',due:'没有到期待复习的题。',mastered:'还没有已掌握的题。'};
 function mgOpenCard(key){ mgCardFilter=key; const line=$('mg-card-filter');
-  if(line){ line.style.display=''; line.innerHTML=`当前查看：<b>${esc(MG_CARD_LABEL[key]||key)}</b> <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="mgClearCardFilter()">清除</button>`; }
+  if(line){ line.style.display=''; line.innerHTML=`当前查看：<b>${esc(MG_CARD_LABEL[key]||key)}</b> <button class="ghost sm" onclick="mgClearCardFilter()">清除</button>`; }
   loadManageList(); }
 function mgClearCardFilter(){ mgCardFilter=null; const line=$('mg-card-filter'); if(line) line.style.display='none'; loadManageList(); }
 // 待确认行上的“确认录入”：复用学科页草稿卡同一套确认（confirmFromCard：
@@ -787,7 +848,7 @@ async function loadManageList(){
     mgKpLib=await api('/api/knowledge-points/library'+(sub?`?subject=${encodeURIComponent(sub)}`:''));
     $('mg-b-kp').innerHTML='<option value="">知识点不变</option>'+mgKpLib.map(k=>`<option value="${esc(k.id)}">${esc(k.subject)} · ${esc(k.name)}</option>`).join('');
     $('mg-list').innerHTML=mgQs.map(q=>{ const un=isUnconfirmed(q);
-      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>${kpHtml(q)}${errLine(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${un?`<button onclick="mgConfirmQ(${q.id},this)">确认录入</button>`:''}<button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id})">编辑</button>${un?'':`<button class="ghost" onclick="mgGoReview(${q.id})">去重练</button>`}<button class="ghost danger" style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||`<p class="muted">${MG_CARD_EMPTY[mgCardFilter]||'没有符合条件的已确认错题。'}</p>`;
+      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>${kpHtml(q)}${errLine(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${un?`<button onclick="mgConfirmQ(${q.id},this)">确认录入</button>`:''}<button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id})">编辑</button>${un?'':`<button class="ghost" onclick="mgGoReview(${q.id})">去重练</button>`}<button class="ghost danger" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||`<p class="muted">${MG_CARD_EMPTY[mgCardFilter]||'没有符合条件的已确认错题。'}</p>`;
     mgUpdateBatchBar(); tex($('sec-manage'));
   }catch(e){ $('mg-list').innerHTML='<p class="muted">列表加载失败：'+esc(e.message||e)+'</p>'; }
 }
@@ -832,7 +893,7 @@ async function loadManageKp(){
   try{
     const r=await api(`/api/admin/manage/knowledge-points?profile=${pid}`);
     $('mg-kp-unclassified').textContent=r.unclassified?`未归类 ${r.unclassified} 道`:'';
-    $('mg-kp-tree').innerHTML=Object.entries(r.tree||{}).map(([sub,doms])=>`<h3>${esc(sub)}</h3>`+Object.entries(doms).map(([dom,kps])=>`<p><b>${esc(dom)}</b></p>`+kps.map(k=>`<div class="kv"><span>${esc(k.name)} · ${k.question_count} 道 · ${k.mastered} 已掌握 · ${k.pending_review} 待复习${k.last_wrong_at?` · 最近 ${esc(k.last_wrong_at)}`:''}</span><span><button class="ghost" style="min-height:32px;padding:4px 10px" onclick="mgKpRename('${esc(k.id)}','${esc(k.name)}',this)">改名</button> <button class="ghost" style="min-height:32px;padding:4px 10px;color:#B42318" onclick="mgKpDelete('${esc(k.id)}','${esc(k.name)}',${k.question_count},'${esc(k.subject)}',this)">删除</button></span></div><div id="mg-kp-del-${esc(k.id)}"></div>`).join('')).join('')).join('')||'<p class="muted">暂无知识点。</p>';
+    $('mg-kp-tree').innerHTML=Object.entries(r.tree||{}).map(([sub,doms])=>`<h3>${esc(sub)}</h3>`+Object.entries(doms).map(([dom,kps])=>`<p><b>${esc(dom)}</b></p>`+kps.map(k=>`<div class="kv"><span>${esc(k.name)} · ${k.question_count} 道 · ${k.mastered} 已掌握 · ${k.pending_review} 待复习${k.last_wrong_at?` · 最近 ${esc(k.last_wrong_at)}`:''}</span><span><button class="ghost sm" onclick="mgKpRename('${esc(k.id)}','${esc(k.name)}',this)">改名</button> <button class="ghost danger sm" onclick="mgKpDelete('${esc(k.id)}','${esc(k.name)}',${k.question_count},'${esc(k.subject)}',this)">删除</button></span></div><div id="mg-kp-del-${esc(k.id)}"></div>`).join('')).join('')).join('')||'<p class="muted">暂无知识点。</p>';
   }catch(e){ $('mg-kp-tree').innerHTML='<p class="muted">知识点树加载失败：'+esc(e.message||e)+'</p>'; }
 }
 async function mgKpAdd(btn){
@@ -856,7 +917,7 @@ async function mgKpDelete(kid,name,count,subject,btn){
   if(!mgKpLib.length){ try{ mgKpLib=await api('/api/knowledge-points/library'); }catch(e){ mgKpLib=[]; } }
   const sameSub=(mgKpLib||[]).filter(k=>k.subject===subject&&k.id!==kid);
   if(!sameSub.length){ alert(`「${name}」还有 ${count} 道关联错题，但本科没有其他知识点可接收：请先新增一个同科知识点，再删。`); return; }
-  box.innerHTML=`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0"><span class="muted">「${esc(name)}」还有 ${count} 道关联题，先挪到：</span><select id="mg-kp-reassign-${esc(kid)}" style="width:auto">${sameSub.map(k=>`<option value="${esc(k.id)}">${esc(k.name)}</option>`).join('')}</select><button class="ghost danger" style="min-height:32px;padding:4px 10px" onclick="mgKpDeleteConfirm('${esc(kid)}',this)">确认挪走并删除</button></div>`;
+  box.innerHTML=`<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0"><span class="muted">「${esc(name)}」还有 ${count} 道关联题，先挪到：</span><select id="mg-kp-reassign-${esc(kid)}" style="width:auto">${sameSub.map(k=>`<option value="${esc(k.id)}">${esc(k.name)}</option>`).join('')}</select><button class="ghost danger sm" onclick="mgKpDeleteConfirm('${esc(kid)}',this)">确认挪走并删除</button></div>`;
 }
 async function mgKpDeleteConfirm(kid,btn){
   const target=$('mg-kp-reassign-'+kid).value;
@@ -1006,7 +1067,7 @@ async function loadTrash(){
     ${metaLine(q,{stage:true,created:true,extra:[`删除于 ${esc(q.deleted_at||'')}`,`删除前：${esc(PREV_STATUS[q.prev_review_status]||q.prev_review_status||'待确认')}`]})}<br>
     <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
     <button onclick="restoreTrash(${q.id},this)">恢复</button>
-    <button class="ghost danger" style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="purgeTrash(${q.id},this)">彻底删除</button>
+    <button class="ghost danger" onclick="purgeTrash(${q.id},this)">彻底删除</button>
     </div></div>`).join('')||'<p class="muted">回收站是空的。</p>';
   }catch(e){ trashQs=[]; trashSel.clear(); updateTrashBatchBar(); if(cnt) cnt.textContent=''; list.innerHTML='<p class="muted">回收站只有管理员能看：'+esc(e.message||e)+'</p>'; }
   tex($('sec-trash')); }
@@ -1016,7 +1077,7 @@ async function purgeTrash(id,btn){ if(!confirm('确定彻底删除这道题？�
 // 设置二级菜单（2026-12-04：设置页先列菜单项，点一项再进该项的设置页，返回回菜单；
 // 后端 API 不动，只改前端组织方式；进设置页先回菜单，保存后留在当前子页）。
 let settingsPage=null, settingsTestVisible=false;
-const SETTINGS_PAGES={llm:'settings-card-llm',prompts:'settings-card-prompts',kids:'kids-card',test:'test-panel-card',version:'settings-card-version'};
+const SETTINGS_PAGES={llm:'settings-card-llm',prompts:'settings-card-prompts',kids:'kids-card',test:'test-panel-card',version:'settings-card-version','error-types':'settings-card-errortypes'};
 function showSettingsMenu(){ settingsPage=null;
   const m=$('settings-menu'); if(m) m.style.display='';
   const b=$('settings-back'); if(b) b.style.display='none';
@@ -1027,7 +1088,8 @@ function showSettingsPage(key){ const id=SETTINGS_PAGES[key]; if(!id) return;
   settingsPage=key;
   const m=$('settings-menu'); if(m) m.style.display='none';
   const b=$('settings-back'); if(b) b.style.display='';
-  for(const [k,v] of Object.entries(SETTINGS_PAGES)){ const el=$(v); if(el) el.style.display=(k===key?'':'none'); } }
+  for(const [k,v] of Object.entries(SETTINGS_PAGES)){ const el=$(v); if(el) el.style.display=(k===key?'':'none'); }
+  if(key==='error-types') loadErrorTypesAdmin(); }
 async function loadSettings(){ const s=await api('/api/settings');
   $('s-provider').value=s.llm_provider||'glm';
   $('s-glm-key').placeholder=s.glm_api_key||'未填；已填会显示掩码，留空=不改';
@@ -1057,8 +1119,8 @@ async function loadPrompts(){ const box=$('prompts-list'); if(!box) return;
       <label>输出格式（只读，不能改）</label>
       <pre style="white-space:pre-wrap;background:#F5F6F8;padding:8px;border-radius:8px;font-size:12px;margin:4px 0">${esc(s.format_prompt||'')}</pre>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="savePrompt('${k}',this)">保存这段</button>
-      <button class="ghost" style="min-height:32px;padding:4px 10px" onclick="restorePrompt('${k}',this)">恢复默认</button>
+      <button class="ghost sm" onclick="savePrompt('${k}',this)">保存这段</button>
+      <button class="ghost sm" onclick="restorePrompt('${k}',this)">恢复默认</button>
       </div></div>`; }).join('');
   }catch(e){ box.innerHTML='<p class="muted">提示词加载失败：'+esc(e.message||e)+'</p>'; } }
 async function savePrompt(key,btn){ const el=$('prompts-status'); const ta=$('prompt-task-'+key); if(!ta) return;
@@ -1152,7 +1214,7 @@ function updateConfirmBtn(){ const btn=$('btn-confirm-selected'); if(!btn) retur
 async function upload(){ const files=[...(($('photo')&&$('photo').files)||[])]; if(!files.length) return;
   const btn=$('btn-add'); if(btn&&btn.disabled) return; if(btn) btn.disabled=true;
   const drafts=[], failures=[], sources=[], notices=[]; failedUploads=[];
-  const fbEl=$('subject-feedback'); if(fbEl) fbEl.innerHTML='<div class="card"><p id="upload-progress">正在切题第 1/'+files.length+' 个文件…</p><p class="muted">一张图可含多道题：先 AI 切题，一题一卡；切不出来可人工框选，或直接识别整张图。请先把图片转正（文字朝上）再上传；一个文件失败不影响其他文件。</p></div>';
+  const fbEl=$('subject-feedback'); if(fbEl) fbEl.innerHTML='<div class="card"><p id="upload-progress">正在切题第 1/'+files.length+' 个文件…</p><p class="muted">一张图可含多道题，AI 先切题再逐题识别；切不出来可人工框选，或直接识别整张图。请先把图片转正（文字朝上）再上传；一个文件失败不影响其他文件。</p></div>';
   try{
     // 2026-12-04 修串行卡顿：以前一张一张串行传 + 每张之间歇 2 秒，10 张要等
     // 10 次视觉识别；现两路并行传（上限 2，再多撞 GLM 限流 429，服务端有
@@ -1207,7 +1269,27 @@ async function directEntryUpload(url,inputId,btnId,progress){
   }catch(e){ if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 上传失败：'+esc(e.message||'请重试')+'，请重新选图再传。</p></div>'; }
   finally{ if(btn) btn.disabled=false; if(inp) inp.value=''; } }
 async function directEntry(){ await directEntryUpload('/api/questions/direct-entry','direct-photo','btn-direct-entry','正在直接录入这道题…'); }
-async function paperEntry(){ await directEntryUpload('/api/questions/paper-entry','paper-photo','btn-paper-entry','正在识别整页试卷…（题多时可能要 1–2 分钟，请稍等）'); }
+// 试卷/拍照录入：先预览确认再识别（2026-12-04 Tristan 定）：上传/拍完只存临时预览
+// （File 对象 + 临时 URL），不调识别接口、不写库；预览区有“开始识别”和“取消”；
+// 取消清空文件、释放临时 URL、恢复上传入口，可重新传。两入口共用同一套流程。
+let entryPreview=null; // {file, url, kind}
+function showEntryPreview(file,kind){ if(!file) return;
+  if(entryPreview&&entryPreview.url) URL.revokeObjectURL(entryPreview.url);
+  const url=URL.createObjectURL(file); entryPreview={file,url,kind};
+  const fbEl=$('subject-feedback'); if(!fbEl) return;
+  const go = kind==='camera'
+    ? `<button onclick="cameraUpload('/api/questions/direct-entry','正在直接录入这道题…',this)">单题直接录入</button> <button class="ghost" onclick="cameraUpload('/api/questions/paper-entry','正在识别整页试卷…（题多时可能要 1–2 分钟，请稍等）',this)">整页试卷录入</button>`
+    : `<button onclick="startPaperEntry(this)">开始识别</button>`;
+  fbEl.innerHTML=`<div class="card"><h3>确认图片</h3><p class="muted">看清这是要识别的图再开始：图错了点“取消”，不建卡、不调 AI，可重新传。</p><div class="figs"><img src="${url}" alt="待识别图片预览" style="max-height:60vh;object-fit:contain"></div><p class="muted">${esc(file.name||'图片')} · ${(file.size/1024).toFixed(0)} KB</p><div style="display:flex;gap:8px;flex-wrap:wrap">${go} <button class="ghost" onclick="cancelEntryPreview()">取消</button></div></div>`;
+  showSubject(curSubject); }
+function cancelEntryPreview(){ if(entryPreview&&entryPreview.url) URL.revokeObjectURL(entryPreview.url);
+  entryPreview=null;
+  for(const id of ['paper-photo','camera-photo']){ const inp=$(id); if(inp) inp.value=''; }
+  const fbEl=$('subject-feedback'); if(fbEl) fbEl.innerHTML=''; }
+async function startPaperEntry(btn){ if(!entryPreview||!entryPreview.file) return;
+  const url=entryPreview.url; entryPreview=null; if(url) URL.revokeObjectURL(url);
+  await directEntryUpload('/api/questions/paper-entry','paper-photo','btn-paper-entry','正在识别整页试卷…（题多时可能要 1–2 分钟，请稍等）'); }
+function paperEntry(){ const inp=$('paper-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return; showEntryPreview(files[0],'paper'); }
 // 文本录入（2026-12-04 Tristan 定）：把 DeepSeek 按固定格式回的全文贴进来，
 // 后端按“题号：”拆卡，不调 LLM、不猜字段；拆完进待确认草稿，复用学科页
 // 原有确认流程（逐张核对 / 确认勾选 / 一键全部录入 / 清空未确认）。
@@ -1238,11 +1320,8 @@ async function submitTextEntry(btn){ const ta=$('te-text'); const text=ta?ta.val
   updateConfirmBtn(); }
 // 拍照录入（只移动端）：点开直接调手机相机（capture="environment" 后置摄像头），
 // 拍完先选这是单题还是整页试卷，再走对应接口；桌面端没有这个按钮，上传入口不变。
-function cameraPhoto(){ const inp=$('camera-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return;
-  const fbEl=$('subject-feedback');
-  if(fbEl) fbEl.innerHTML=`<div class="card"><p>已拍好一张图，请选这是单题还是整页试卷：</p><p><button onclick="cameraUpload('/api/questions/direct-entry','正在直接录入这道题…',this)">单题直接录入</button> <button class="ghost" onclick="cameraUpload('/api/questions/paper-entry','正在识别整页试卷…（题多时可能要 1–2 分钟，请稍等）',this)">整页试卷录入</button> <button class="ghost" onclick="document.getElementById('camera-photo').click()">重拍</button></p><p class="muted">选完直接走录入流程，核对后才进题库。</p></div>`;
-  showSubject(curSubject); }
-async function cameraUpload(url,progress,btn){ if(btn) btn.disabled=true; try{ await directEntryUpload(url,'camera-photo','btn-camera',progress); } finally{ if(btn) btn.disabled=false; } }
+function cameraPhoto(){ const inp=$('camera-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return; showEntryPreview(files[0],'camera'); }
+async function cameraUpload(url,progress,btn){ if(btn) btn.disabled=true; try{ if(entryPreview&&entryPreview.url) URL.revokeObjectURL(entryPreview.url); entryPreview=null; await directEntryUpload(url,'camera-photo','btn-camera',progress); } finally{ if(btn) btn.disabled=false; } }
 // 切题/人工切题入口（2026-12-03 恢复切图）：上传先 AI 切题，一题一卡；
 // 切不出来的整张图留在 manual_crop_sources 里，前端渲染人工切题卡，家长在图上
 // 拖出区域再切（cropNewSave 走 /crop-new 出卡）；待人工切题的草稿卡（已有行，
@@ -1378,7 +1457,7 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   <label>主错因</label><select id="d-et-${id}">${errOpts(q.error_type||'',true)}</select>
   <label>次错因（可选）</label><select id="d-et2-${id}">${errOpts(q.error_type_secondary||'',false)}</select>
   <label>正确步骤（每行一步）</label><textarea id="d-steps-${id}" rows="3">${esc((q.solution_steps||[]).join('\n'))}</textarea>
-  <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost danger" style="background:#fff;color:#B42318;border:1px solid #FECDC2" onclick="delDraft(${id},this)">删除（进回收站）</button> <span class="muted">不想要这道题就删掉，删后进回收站、可恢复。</span></div></div>`; }
+  <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost danger" onclick="delDraft(${id},this)">删除（进回收站）</button> <span class="muted">不想要这道题就删掉，删后进回收站、可恢复。</span></div></div>`; }
 // 失败上传的原图暂存：upload() 里失败一张就存一条，失败卡上的
 // “重试识别”直接拿它再调一次上传，不用重新拍；切档案/刷新页面后失效。
 let failedUploads=[];
@@ -1504,5 +1583,5 @@ async function loadVersion(){ try{ const r=await fetch('/api/health'); const h=a
   const t=`错题轻记 v${h.version} · 发布于 ${h.released_at}`;
   const f=$('version-line'); if(f) f.textContent=t;
   const s=$('version-line-settings'); if(s) s.textContent=t; }catch(e){} }
-loadProfiles().then(()=>{loadAll();loadMe();loadVersion();});
+loadErrorTypes().finally(()=>{loadProfiles().then(()=>{loadAll();loadMe();loadVersion();});});
 </script></body></html>

@@ -131,7 +131,7 @@ def test_recognize_test_does_not_write_db(monkeypatch):
     async def fake_card(image_path, subject="", grade="", config=None, **kw):
         return {"question_text": "2(x+3)=14，x=?", "student_answer": "x=5",
                 "correct_answer": "x=4", "is_wrong": True, "options": [],
-                "error_type": "计算错误", "error_type_secondary": "",
+                "error_type": "计算操作错误", "error_type_secondary": "",
                 "error_reason": "去括号漏乘", "knowledge_points": ["去括号"],
                 "solution_steps": ["2x+6=14"], "answer_status": "confident",
                 "figure_bbox": None, "ai_raw_json": "{}",
@@ -151,7 +151,7 @@ def test_recognize_test_does_not_write_db(monkeypatch):
     assert q["question_text"] == "2(x+3)=14，x=?"
     assert q["student_answer"] == "x=5" and q["correct_answer"] == "x=4"
     assert q["is_wrong"] is True  # 模型判做错
-    assert q["error_type"] == "计算错误"
+    assert q["error_type"] == "计算操作错误"
     assert b["elapsed_ms"] >= 0 and b["slice_elapsed_ms"] >= 0
     assert b["vision_model_used"] == "glm-5.3-flash"
     assert _qcount() == before  # 测试结果不进题库
@@ -217,7 +217,7 @@ TEXT_SAMPLE = """题号：1
 题目内容：2(x+3)=14，x=？
 孩子答案：x=5
 正确答案：x=4
-错因：计算错误
+错因：计算操作错误
 知识点：去括号
 ---
 题号：2
@@ -256,7 +256,7 @@ def test_confirm_inserts_drafts_and_skips_empty():
     r = admin.post("/api/settings/test/confirm", json={
         "profile": 1, "subject": "数学", "questions": [
             {"question_text": "2(x+3)=14，x=?", "student_answer": "x=5",
-             "correct_answer": "x=4", "error_type": "计算错误",
+             "correct_answer": "x=4", "error_type": "计算操作错误",
              "error_reason": "", "knowledge_points": ["去括号"],
              "solution_steps": ["2x+6=14"]},
             {"question_text": "   ", "student_answer": "", "correct_answer": ""}]})
@@ -266,7 +266,7 @@ def test_confirm_inserts_drafts_and_skips_empty():
     assert _qcount() == before + 1
     q = admin.get(f"/api/questions/{b['question_ids'][0]}?profile=1").json()
     assert q["recognition_status"] == "draft"  # 草稿，学科页核对确认后才进题库
-    assert q["error_type"] == "计算错误"
+    assert q["error_type"] == "计算操作错误"
     assert q["is_wrong"] is None  # 提交里没带 is_wrong，AI 没判 → 待判断
 
 
@@ -315,14 +315,17 @@ def test_frontend_test_panel_only_in_settings_admin_only():
     html = open(os.path.join(BASE, "static", "index.html"), encoding="utf-8").read()
     i = html.index('id="test-panel-card"')
     assert 'style="display:none"' in html[i:i + 80]  # 默认隐藏
-    # 卡片在设置 section 内（sec-settings 之后、提示词卡片之前）
-    assert html.index('id="sec-settings"') < i < html.index("提示词设置")
+    # 卡片在设置 section 内（sec-settings 之后、提示词卡片之前）；
+    # 2026-12-04 起菜单里也写着“提示词设置”，改按提示词卡片 id 定位。
+    assert html.index('id="sec-settings"') < i < html.index('id="settings-card-prompts"')
     assert "测试端口" in html[i:i + 200]
     assert "不入库" in html[i:i + 800]
     assert "确认入库" in html
-    # 仅管理员可见：loadSettings 里按 ME.role 控制显隐
+    # 仅管理员可见：loadSettings 里按 ME.role 控制显隐（2026-12-04 起只决定
+    # 测试端口菜单项显不显、子页能不能进，卡片显隐归二级菜单管）。
     j = html.index("async function loadSettings()")
-    assert "test-panel-card" in html[j:j + 1200]
+    assert "settingsTestVisible" in html[j:j + 1200]
+    assert "settings-menu-test" in html[j:j + 1200]
     assert "role==='admin'" in html[j:j + 1200]
     # 四块都在：LLM 连通 / 识别测试 / 文本拆卡 / 接口自检
     for name in ("testLLMPanel", "testRecognize", "testTextSplit", "runSelfCheck",

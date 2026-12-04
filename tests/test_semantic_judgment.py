@@ -124,7 +124,7 @@ def test_ai_wrong_judgment_wins_over_identical_text(monkeypatch):
     q = _upload_empty_card(monkeypatch)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card",
                         _recognize_fake(student_answer="x=4", correct_answer="x=4",
-                                        is_wrong=True, error_type="方法错误",
+                                        is_wrong=True, error_type="方法不会",
                                         error_reason="只抄了结论，步骤错"))
     r = client.post(f"/api/questions/{q['id']}/recognize?profile=1")
     assert r.status_code == 200, r.text
@@ -181,7 +181,7 @@ def test_analysis_backfill_never_changes_is_wrong(monkeypatch):
     q = _upload_empty_card(monkeypatch)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card",
                         _recognize_fake(student_answer="x=5", correct_answer="x=4",
-                                        is_wrong=True, error_type="计算错误",
+                                        is_wrong=True, error_type="计算操作错误",
                                         error_reason="算错了"))
     r = client.post(f"/api/questions/{q['id']}/recognize?profile=1")
     assert r.json()["is_wrong"] is True

@@ -71,7 +71,8 @@ def test_analyze_prompt_is_separate_and_text_only(monkeypatch):
     out = asyncio.run(llm_mod.analyze_question(
         "选出读音正确的一项", "D", subject="语文", config=_cfg(),
         correct_answer="B"))
-    assert out == {"error_reason": "拼音认错", "knowledge_points": ["拼音"],
+    assert out == {"error_reason": "拼音认错", "error_type": "",
+                   "error_type_secondary": "", "knowledge_points": ["拼音"],
                    "solution_steps": ["先看拼音", "选 B"]}
     assert "correct_answer" not in out
     blob = json.dumps(captured, ensure_ascii=False)
@@ -86,7 +87,8 @@ def test_analyze_truncates_and_failure_returns_empty(monkeypatch):
         "correct_answer": "B", "error_reason": "错了",
         "knowledge_points": ["点1", "点2", "点3"],
         "solution_steps": ["一", "二", "三", "四"]}, ensure_ascii=False))
-    assert out == {"error_reason": "错了", "knowledge_points": ["点1", "点2"],
+    assert out == {"error_reason": "错了", "error_type": "",
+                   "error_type_secondary": "", "knowledge_points": ["点1", "点2"],
                    "solution_steps": ["一", "二", "三"]}  # 答案字段第二阶段不再回
     assert "correct_answer" not in out
 
@@ -96,7 +98,8 @@ def test_analyze_truncates_and_failure_returns_empty(monkeypatch):
     monkeypatch.setattr(llm_mod, "_call", fake_bad)
     out = asyncio.run(llm_mod.analyze_question(
         "一道题", "A", subject="数学", config=_cfg()))
-    assert out == {"error_reason": "",
+    assert out == {"error_reason": "", "error_type": "",
+                   "error_type_secondary": "",
                    "knowledge_points": [], "solution_steps": []}
 
 

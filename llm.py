@@ -126,19 +126,80 @@ SLICE_SYSTEM_PROMPT = SLICE_TASK_PROMPT + "\n" + SLICE_FORMAT_PROMPT
 
 # 单题识别提示词（2026-12-03 Tristan 定，两步录入第二步：卡片上“识别错题”，
 # 拿单题切片图再识别一次）：只认这一道题——题干/选项只认印的字、孩子答案
-# 原样录、给简洁正确答案、判对错、错因固定 7 类 + 待判断（不猜）、知识点
-# 只从候选里选（1 主最多 2 辅）。第一段任务说明家长可在设置页改；第二段
-# 输出格式固定只读。prompt_key="recognize"，和切题（slice）/整图识别
-# （vision）/文本分析（analyze）各用各的 key，不混用。
+# 原样录、给简洁正确答案、判对错、错因从当前可配分类清单里选一个预填（不猜）、
+# 知识点只从候选里选（1 主最多 2 辅）。第一段任务说明家长可在设置页改；第二段
+# 输出格式固定只读。错因清单属于任务说明段：build_system_prompt 在拼接时
+# 把当前清单（含每类解释）动态缀在任务说明后面、格式段前面，不写死进格式段、
+# 不存进提示词配置表；清单改了提示词跟着变。prompt_key="recognize"，
+# 和切题（slice）/整图识别（vision）/文本分析（analyze）各用各的 key，不混用。
 RECOGNIZE_TASK_PROMPT = """识别这张单题切片图里的这一道题，只认这一道题。
 题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
 给出简洁正确答案（不写步骤），不确定留空、不编造；请判断孩子答案是否正确，没判断出来就写 null。
-错因只从固定 7 类里选，推不出来选待判断，不猜；知识点只从给出的候选里选，1 个主知识点、最多 2 个辅助，选不到留空，不要编新词。
-还要给出这道题的错因分析：主错因就是上面的错因；次错因是固定 7 类里和主错因不同的另一类，推不出来留空、不猜；正确解题步骤最多 3 步，每步一句话，只按题目和正确答案推导，推不出来留空、不编造。"""
+错因只从错因分类清单里选一个最贴合的预填，选不出来写待判断，不猜；知识点只从给出的候选里选，1 个主知识点、最多 2 个辅助，选不到留空，不要编新词。
+还要给出这道题的错因分析：主错因就是上面的错因；次错因是清单里和主错因不同的另一类，推不出来留空、不猜；正确解题步骤最多 3 步，每步一句话，只按题目和正确答案推导，推不出来留空、不编造。"""
 
+# 错因清单默认 10 类 + 待判断（ChatGPT 推荐清单，2026-12-04 Tristan 定，取代旧 7 类；
+# 不要用“粗心/不认真”这类贴标签的词）。清单真正来源是数据库 error_types 表，
+# 这里只是没传清单时的默认；recognize_format_prompt / analyze_format_prompt
+# 按调用方传的清单现拼格式段。
+DEFAULT_ERROR_TYPES = ("概念不清", "公式规则不熟", "知识点遗漏", "方法不会", "知识迁移困难",
+                       "审题理解错误", "思路判断错误", "计算操作错误", "书写表达错误", "注意检查不足",
+                       "待判断")
+DEFAULT_ERROR_TYPES_REAL = DEFAULT_ERROR_TYPES[:-1]  # 去掉待判断：次错因只能是真错因
+
+
+def _error_type_entries(error_types=None):
+    """错因清单归一成 [(name, description, example)]：调用方传数据库
+    error_types 表的行（dict，带解释/案例）或名字串；没传用默认名（无解释）。
+    待判断保证在最后、只出现一次。"""
+    entries = []
+    src = error_types if error_types is not None else DEFAULT_ERROR_TYPES
+    for e in src:
+        if isinstance(e, dict):
+            name = str(e.get("name") or "").strip()
+            desc = str(e.get("description") or "").strip()
+            ex = str(e.get("example") or "").strip()
+        else:
+            name, desc, ex = str(e or "").strip(), "", ""
+        if name and name not in [n for n, _, _ in entries]:
+            entries.append((name, desc, ex))
+    if "待判断" not in [n for n, _, _ in entries]:
+        entries.append(("待判断", "", ""))
+    return entries
+
+
+def _error_type_list(error_types=None):
+    """错因清单归一：调用方传的清单（数据库 error_types 表读出来的行/名字）优先；
+    没传用默认；保证待判断在最后、只出现一次。返回 (真错因列表, 全部列表)。"""
+    names = [n for n, _, _ in _error_type_entries(error_types)]
+    real = [n for n in names if n != "待判断"]
+    return real, names
+
+
+def error_types_task_line(error_types=None):
+    """错因清单任务说明行：属于任务说明段（第一段），build_system_prompt 在
+    拼接时把它缀在任务说明后面、格式段前面；清单从数据库读、调用时现拼，
+    不写死进格式段、不存进提示词配置表，分类改了下次调用就跟着变。
+    每类带解释（有案例也带），供 AI 预选时区分；选不出来写待判断，不猜。"""
+    entries = _error_type_entries(error_types)
+    lines = ["错因分类清单（每道题从下面选一个最贴合的预填 error_type，选不出来写“待判断”，不猜；不要用“粗心/不认真”这类贴标签的词）："]
+    for name, desc, ex in entries:
+        if name == "待判断":
+            lines.append("- 待判断：还没看出来错在哪时写这个。")
+            continue
+        s = f"- {name}：{desc}" if desc else f"- {name}"
+        if ex:
+            s += f"（如：{ex}）"
+        lines.append(s)
+    return "\n".join(lines)
+
+
+# 输出格式段固定只读：只约束 error_type 从“错因分类清单”里选，不枚举清单
+# （清单属于任务说明段，由 build_system_prompt 动态拼在任务说明后面；
+# 清单改了提示词跟着变，不用改格式段、不用改提示词配置表）。
 RECOGNIZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
 只输出合法 JSON，不输出其他内容：{"question_text": "...", "student_answer": "...", "correct_answer": "...", "is_wrong": true/false/null, "options": [...], "error_type": "...", "error_type_secondary": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...], "answer_status": "confident / uncertain / not_applicable"}。
-error_type 只能是：概念不清/知识遗忘/方法错误/审题错误/计算错误/表达错误/粗心失误/待判断；error_type_secondary 只能是上面 7 类真错因之一、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，每步一句话，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []。"""
+error_type 只能从错因分类清单里选一个最贴合的，选不出来写“待判断”；error_type_secondary 只能是清单里除“待判断”外的另一类、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，每步一句话，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []。"""
 
 RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 
@@ -154,14 +215,16 @@ PAPER_TASK_PROMPT = """识别这张整页试卷图里的所有题目，一道都
 每道题：题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
 给出简洁正确答案（不写步骤），不确定留空、不编造；请判断孩子答案是否正确，没判断出来就写 null。
 题目本身有配图（几何图、实验图、统计图等）时，给出配图区域 figure_bbox；没有配图的题不给配图区域。
-这一步只认题目、答案和对错，不做错因分析、不关联知识点、不给解题步骤（后台另补）。"""
+每道题再从错因分类清单里选一个最贴合的错因预填 error_type，选不出来写待判断，不猜；次错因是清单里和主错因不同的另一类，推不出来留空。
+这一步只认题目、答案和对错、错因预选，不关联知识点、不给解题步骤（后台另补）。"""
 
 PAPER_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
 只输出合法 JSON，不输出其他内容：{"questions": [...]}。
-每道题字段：question_text、student_answer、correct_answer、is_wrong、options、answer_status、figure_bbox。
+每道题字段：question_text、student_answer、correct_answer、is_wrong、options、answer_status、figure_bbox、error_type、error_type_secondary。
 options 是印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []；answer_status：confident / uncertain / not_applicable。
 figure_bbox：题目自己的配图区域 [x,y,w,h]，0-1000 整数（x、y 是配图左上角，w、h 是宽高）；没有配图写 null；只要题目自己的配图，不要整页图。
-不要输出 error_type、error_type_secondary、error_reason、knowledge_points、solution_steps（后台文本分析另补）。
+error_type 从错因分类清单里选一个最贴合的预填，选不出来写“待判断”；error_type_secondary 是清单里除“待判断”外的另一类、且不能和主错因相同，推不出来写空字符串。
+不要输出 error_reason、knowledge_points、solution_steps（后台文本分析另补）。
 questions 最多 50 道。"""
 
 PAPER_SYSTEM_PROMPT = PAPER_TASK_PROMPT + "\n" + PAPER_FORMAT_PROMPT
@@ -799,17 +862,18 @@ async def vision_slice_regions(image_path, provider=None, config=None, task_inst
             "ai_raw_json": raw, "vision_model_used": model_used}
 
 
-# 固定错因 8 个值（7 类 + 待判断）：单题识别只许回这些，别的都归待判断。
-RECOGNIZE_ERROR_TYPES = ("概念不清", "知识遗忘", "方法错误", "审题错误",
-                         "计算错误", "表达错误", "粗心失误", "待判断")
-# 次错因只许是 7 类真错因（不含待判断），且不能和主错因相同。
+# 错因清单（单题识别只许回这些，别的都归待判断；清单真正来源是数据库
+# error_types 表，vision_recognize_card 调 _normalize_recognize_item 时传
+# 当前清单；这里只是没传清单时的默认，和 DEFAULT_ERROR_TYPES 同一份）。
+RECOGNIZE_ERROR_TYPES = DEFAULT_ERROR_TYPES
+# 次错因只许是真错因（不含待判断），且不能和主错因相同。
 RECOGNIZE_ERROR_TYPES_SECONDARY = RECOGNIZE_ERROR_TYPES[:-1]
 
 
-def _normalize_recognize_item(data):
+def _normalize_recognize_item(data, error_types=None):
     """单题识别返回规范化：接受裸对象或 {"questions": [一道]}；
     题干和孩子答案双空返回 None（调用方按识别失败处理，不拿空字段覆盖原题）。
-    错因不在固定 8 值里一律归待判断（不猜）；次错因不在 7 类真错因里、
+    错因不在当前清单里一律归待判断（不猜）；次错因不在真错因清单里、
     或和主错因相同的一律留空；解题步骤最多 3 步；知识点最多 3 个（1 主最多 2 辅）；
     is_wrong 没给就是 None（待判断），程序不猜；只认模型给的判。
     figure_bbox：题目自己的配图区域 [x,y,w,h]，不合法/没有就是 None
@@ -842,11 +906,13 @@ def _normalize_recognize_item(data):
     kps = data.get("knowledge_points")
     kps = [str(x).strip() for x in kps if str(x).strip()][:3] \
         if isinstance(kps, list) else []
+    _real, allowed = _error_type_list(error_types)
+    _allowed_secondary = [n for n in allowed if n != "待判断"]
     et = _s("error_type")
-    if et not in RECOGNIZE_ERROR_TYPES:
+    if et not in allowed:
         et = "待判断"
     et2 = _s("error_type_secondary")
-    if et2 not in RECOGNIZE_ERROR_TYPES_SECONDARY or et2 == et:
+    if et2 not in _allowed_secondary or et2 == et:
         et2 = ""
     steps = data.get("solution_steps")
     steps = [str(s).strip() for s in steps if str(s).strip()][:3] \
@@ -865,13 +931,14 @@ def _normalize_recognize_item(data):
 
 
 async def vision_recognize_card(image_path, subject="", grade="", config=None,
-                                task_instruction=None, candidate_kps=None):
+                                task_instruction=None, candidate_kps=None, error_types=None):
     """两步录入第二步：单题识别。拿一张单题切片图再让视觉模型处理一次，
     只认这一道题：题干/选项只认印的字、孩子答案原样录、简洁正确答案、
-    判对错、错因固定 7 类 + 待判断、知识点只从候选里选（1 主最多 2 辅）。
+    判对错、错因从当前可配分类清单里选一个预填（不猜）、知识点只从候选里选（1 主最多 2 辅）。
     走 prompt_key="recognize"（build_system_prompt("recognize")），不走
     切题（slice）/整图识别（vision）的 key；候选知识点名只进 user 消息，
-    不动 system 提示词。返回规范化后的一道题 + ai_raw_json +
+    不动 system 提示词；error_types 是当前错因清单（数据库 error_types 表读出，
+    不传用默认），同时进 system 提示词的格式段和返回规范化。返回规范化后的一道题 + ai_raw_json +
     vision_model_used。题干答案双空、JSON 解析失败、超时/限流都抛
     LLMError，调用方按识别失败处理（不建空题、不覆盖原题）。
     预算走上传那套：55 秒、最多 2 个模型、429 只重试 1 次等 5 秒。"""
@@ -894,7 +961,7 @@ async def vision_recognize_card(image_path, subject="", grade="", config=None,
         if names:
             user_text += ("\n候选知识点（只从下面选 1 个主知识点、最多 2 个辅助；"
                           "选不到就留空，不要编新词）：" + "、".join(names))
-    system_prompt = build_system_prompt("recognize", task_instruction)
+    system_prompt = build_system_prompt("recognize", task_instruction, error_types)
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": [
@@ -918,7 +985,7 @@ async def vision_recognize_card(image_path, subject="", grade="", config=None,
     _log_prompt_call("recognize", model_used, True)
     logger.info("单题识别耗时 %.1fs（模型 %s）", time.monotonic() - started, model_used)
     data = _parse_json(raw)
-    item = _normalize_recognize_item(data)
+    item = _normalize_recognize_item(data, error_types)
     if item is None:
         raise LLMError("单题识别没有返回可用内容（题干和孩子答案都空）")
     item["ai_raw_json"] = raw
@@ -979,16 +1046,19 @@ def _salvage_questions_array(raw):
 
 
 async def vision_recognize_paper(image_path, subject="", grade="", config=None,
-                                 task_instruction=None, candidate_kps=None):
+                                 task_instruction=None, candidate_kps=None, error_types=None):
     """第二个录入接口：整页识别。拿一张整页试卷图再让视觉模型处理一次，
     一次认出里面所有题目，不切图、不框题目区域：这一步只做轻识别——题干/
     选项只认印的字、孩子答案原样录、简洁正确答案、判对错，再加题目自己的
-    配图区域（figure_bbox，[x,y,w,h]）；错因分析（主+次）、知识点、正确步骤
+    配图区域（figure_bbox，[x,y,w,h]），再按错因分类清单给每道题预选一个
+    错因（error_type，选不出来写待判断）；错因文字、知识点、正确步骤
     不由视觉给，由调用方（app.py paper-entry）给每道建分析任务、Worker 用
     文本模型逐题另补。
     走 prompt_key="paper"（build_system_prompt("paper")），不走单题识别
     （recognize）/切题（slice）/整图识别（vision）的 key；候选知识点名
-    只进 user 消息，不动 system 提示词。逐题规范化复用
+    只进 user 消息，不动 system 提示词；error_types 是当前错因清单
+    （数据库 error_types 表读出，带解释/案例），进 system 提示词的任务说明段。
+    逐题规范化复用
     _normalize_recognize_item（和单题同一套校验）；题干答案双空的题丢掉，
     识别出几道就返回几道，最多 PAPER_MAX_QUESTIONS=50 道，超过在
     recognition_warnings 里明说，不静默截断。
@@ -1018,7 +1088,7 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
         if names:
             user_text += ("\n候选知识点（只从下面选 1 个主知识点、最多 2 个辅助；"
                           "选不到就留空，不要编新词）：" + "、".join(names))
-    system_prompt = build_system_prompt("paper", task_instruction)
+    system_prompt = build_system_prompt("paper", task_instruction, error_types)
     messages = [
         {"role": "system", "content": system_prompt},
         {"role": "user", "content": [
@@ -1061,7 +1131,7 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
         raw_items, total = [data], 1
     else:
         raw_items, total = [], 0
-    items = [it for it in (_normalize_recognize_item(x) for x in raw_items) if it]
+    items = [it for it in (_normalize_recognize_item(x, error_types) for x in raw_items) if it]
     if truncated:
         top_warnings = top_warnings + [
             f"整页输出被截断，只认出前 {len(items)} 道，剩下的请分批传或手动补"]
@@ -1122,17 +1192,22 @@ async def generate_solution_steps(question_text, student_answer="", correct_answ
 
 async def analyze_question(question_text, student_answer="", subject="",
                            grade="", provider=None, config=None, task_instruction=None,
-                           candidate_kps=None, correct_answer=""):
+                           candidate_kps=None, correct_answer="", error_types=None):
     """第二阶段：每道题单独做 AI 分析（文本模型，不传图），用另一套提示词
     ANALYZE_SYSTEM_PROMPT。只补错因、知识点、正确步骤（最多 3 步）——
     正确答案第一阶段已给（家长确认的优先，没有就用第一阶段的初判），
-    这里不再算答案，只拿它当判题/分析的依据。
+    这里不再算答案，只拿它当判题/分析的依据；错因分类从当前可配清单里
+    选一个最贴合的预填 error_type（选不出来写待判断，不猜），次错因同理
+    （清单里和主错因不同的另一类，推不出来留空）。
     返回 dict；分析失败（超时、限流、返回不合法）返回全空字段，不丢题、
     字段留空可后补。永不抛异常。只传已识别的文本（题目、孩子答案、正确
     答案），不发图。
     candidate_kps：后端按年级+学科筛出的标准知识点候选名（只从中选，AI 不能
-    编新词；选不到就留空）。只进 user 消息，不动 system 提示词。"""
-    empty = {"error_reason": "", "knowledge_points": [], "solution_steps": []}
+    编新词；选不到就留空）。只进 user 消息，不动 system 提示词。
+    error_types：当前错因清单（数据库 error_types 表读出，不传用默认），
+    进 system 提示词的格式段。"""
+    empty = {"error_reason": "", "error_type": "", "error_type_secondary": "",
+             "knowledge_points": [], "solution_steps": []}
     try:
         provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
         if config:
@@ -1151,7 +1226,7 @@ async def analyze_question(question_text, student_answer="", subject="",
                 ctx += ("\n候选知识点（只从下面选 1 个主知识点、最多 2 个辅助；"
                         "选不到就留空，不要编新词）：" + "、".join(names))
         raw = await _call(text_model,
-                          [{"role": "system", "content": build_system_prompt("analyze", task_instruction)},
+                          [{"role": "system", "content": build_system_prompt("analyze", task_instruction, error_types)},
                            {"role": "user", "content": ctx + "\n请分析这道题，只输出 JSON。"}],
                           base_url, api_key, timeout=TIMEOUT)
         data = _parse_json(raw)
@@ -1165,6 +1240,8 @@ async def analyze_question(question_text, student_answer="", subject="",
         _log_prompt_call("analyze", text_model, True)
         return {
             "error_reason": str(data.get("error_reason") or "").strip(),
+            "error_type": str(data.get("error_type") or "").strip(),
+            "error_type_secondary": str(data.get("error_type_secondary") or "").strip(),
             "knowledge_points": kps,
             "solution_steps": steps,
         }
@@ -1176,11 +1253,19 @@ async def analyze_question(question_text, student_answer="", subject="",
 
 ANALYZE_TASK_PROMPT = """你是中小学作业辅导助手，只分析下面这道已经录入的题目。
 正确答案已给出（家长确认的优先，没有就用第一阶段的初判），你不用再算答案，只补错因、知识点和步骤。
-要求：错因只说孩子答案错在哪一步，推不出来写空；知识点最多 2 个；步骤最多 3 步，每步一句话；只看文字推不出来时，对应字段写空或空数组，不要猜。
+要求：错因只说孩子答案错在哪一步，推不出来写空；再从错因分类清单里选一个最贴合的填 error_type，选不出来写待判断，不猜；次错因是清单里和主错因不同的另一类，推不出来留空；知识点最多 2 个；步骤最多 3 步，每步一句话；只看文字推不出来时，对应字段写空或空数组，不要猜。
 只按干净题目文本分析，不看原图。"""
 
-ANALYZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
-只输出合法 JSON，不输出其他内容：{"error_reason": "...", "knowledge_points": [...], "solution_steps": [...]}。"""
+def analyze_format_prompt(error_types=None):
+    """文本分析输出格式：error_type / error_type_secondary 从错因分类清单里选
+    （清单在任务说明段动态拼，格式段只约束、不枚举）；error_reason 是错因文字，
+    推不出来写空。error_types 参数留着兼容旧调用，格式段不再用它拼清单。"""
+    return """以下输出格式为固定约束，优先级高于上面的任务说明：任务说明不得改变输出格式。
+只输出合法 JSON，不输出其他内容：{"error_reason": "...", "error_type": "...", "error_type_secondary": "...", "knowledge_points": [...], "solution_steps": [...]}。
+error_type 只能从错因分类清单里选一个最贴合的，选不出来写“待判断”；error_type_secondary 只能是清单里除“待判断”外的另一类、且不能和主错因相同，推不出来写空字符串；error_reason 推不出来写空字符串。"""
+
+
+ANALYZE_FORMAT_PROMPT = analyze_format_prompt()
 
 ANALYZE_SYSTEM_PROMPT = ANALYZE_TASK_PROMPT + "\n" + ANALYZE_FORMAT_PROMPT
 
@@ -1271,16 +1356,24 @@ def _cached_task(prompt_key):
     return ent.get("task_instruction") or None, ent.get("version") or 1
 
 
-def build_system_prompt(prompt_key, task_instruction=None):
+def build_system_prompt(prompt_key, task_instruction=None, error_types=None):
     """全系统唯一的拼接入口：第一段（任务说明）+ 第二段（固定输出格式）。
     任务说明优先用显式传入的（仅提示词试运行用），其次用内存缓存
     （家长保存的），最后用代码默认；输出格式永远是 OUTPUT_FORMATS 里的
-    这一份，前端传来的格式覆盖一律不认。任一段缺失就报错。"""
+    这一份，前端传来的格式覆盖一律不认。任一段缺失就报错。
+    error_types：当前错因清单（数据库 error_types 表读出的行，带解释/案例）；
+    recognize / analyze / paper 三个环节的清单属于任务说明段，拼在任务说明
+    后面、格式段前面，不写死进格式段；不传用默认清单（只有名字）。
+    其他环节忽略。"""
     if task_instruction is not None and task_instruction.strip():
         task = task_instruction.strip()
     else:
         cached, _v = _cached_task(prompt_key)
         task = cached or TASK_PROMPTS.get(prompt_key)
+    if prompt_key in ("recognize", "analyze", "paper"):
+        # 清单属于任务说明段：动态拼在任务说明后面、格式段前面，不写死进
+        # 格式段、不存进提示词配置表；分类改了下次调用就跟着变。
+        task = task + "\n" + error_types_task_line(error_types)
     fmt = OUTPUT_FORMATS.get(prompt_key)
     if not task or not fmt:
         raise ValueError(f"提示词不完整（环节 {prompt_key} 缺任务说明或输出格式）")
