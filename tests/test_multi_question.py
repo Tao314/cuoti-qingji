@@ -354,10 +354,12 @@ def test_frontend_single_question_upload_and_subject_unconfirmed_markup():
     assert "recognition_status==='failed'" in html
     assert "没正确答案" in html and "待人工切题" in html
     # 全站扫一遍：学科 <select> 只剩导航那一处（导航是链接不是下拉）；
-    # 其余 <select> 只能是档案/提供商/年级/角色，id 里不许带 subject
+    # 其余 <select> 只能是档案/提供商/年级/角色，id 里不许带 subject；
+    # 例外：文本录入表单的 te-subject（2026-12-04 Tristan 定：贴文本时选
+    # 档案+学科，选项随档案刷新、后端再校验科目归属，不串档案）。
     import re as _re
     _sel_ids = _re.findall(r'<select id="([^"]+)"', html)
-    assert _sel_ids and all('subject' not in s for s in _sel_ids), _sel_ids
+    assert _sel_ids and all('subject' not in s or s == 'te-subject' for s in _sel_ids), _sel_ids
     # 设置页清理空题按钮
     assert "cleanupEmpty" in html and "cleanup-empty-drafts" in html
     # 切档案时学科页按新档案重载（待审校页已删，不再有待审校页的重载分支）

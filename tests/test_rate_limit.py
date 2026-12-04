@@ -130,15 +130,16 @@ def test_429_retries_at_most_3_times(monkeypatch):
     assert "限流 429" in str(e.value) and "已重试 3 次" in str(e.value)
 
 
-def test_compress_image_max_side_1600(tmp_path):
-    """视觉用图压到最长边 1600px：3000x2000 应变成 1600x1067，仍为 JPEG。"""
+def test_store_original_image_keeps_size_and_format(tmp_path):
+    """去压缩（2026-12-04）：上传图原样存，3000x2000 不压到 1600、
+    不转格式——字节与原图完全一致，仍为 JPEG。"""
     src = tmp_path / "src.jpg"
     dst = tmp_path / "dst.jpg"
     Image.new("RGB", (3000, 2000), "white").save(src, "JPEG", quality=95)
-    appmod._compress_image(src, dst)
+    assert appmod._store_original_image(src, dst) is False  # 没 EXIF
+    assert dst.read_bytes() == src.read_bytes()
     out = Image.open(dst)
-    assert max(out.size) <= 1600
-    assert out.size == (1600, 1067)
+    assert out.size == (3000, 2000)
     assert out.format == "JPEG"
 
 

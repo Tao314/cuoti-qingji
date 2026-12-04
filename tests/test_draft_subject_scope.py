@@ -11,8 +11,8 @@
   已确认的渲染题库卡，同一道题只出现一次；全局 #draft/loadDrafts/
   renderDrafts/ensureConfirmBtn 全删；#subject-feedback 只放上传反馈等
   非持久内容；刷新/切档案后进学科页即重拉。
-- 全选/一键全部录入/清空未确认都以同一份 subjectQs 为准；列表为空时
-  全选灰掉并说明原因；草稿卡也有批量勾选框，全选覆盖全列表。
+- 全选/一键全部录入/清空未确认都以可见列表 visibleQs() 为准（当前档案+
+  当前学科，再按“仅显示 AI 预判的错题”筛选）；列表为空时全选灰掉并说明原因。
 - 确认入库、删除/回收站、权限（删只认管理员）一律不动。
 """
 import os
@@ -133,8 +133,11 @@ def test_frontend_subject_list_merges_drafts():
     同一道题只出现一次；有未确认题时才在列表末尾挂确认勾选按钮。"""
     body = _fn("loadSubject")
     assert "/api/questions?profile=${pid}&subject=${encodeURIComponent(sub)}" in body
-    assert "isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)" in body
-    assert "if(un.length)" in body and "btn-confirm-selected" in body
+    assert "renderSubjectList()" in body
+    # 渲染抽到 renderSubjectList（只渲染可见列表，跟筛选走），loadSubject 只拉数
+    lst = _fn("renderSubjectList")
+    assert "isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)" in lst
+    assert "if(un.length)" in lst and "btn-confirm-selected" in lst
     # 上传反馈不再渲染草稿卡：认出的草稿只由 loadSubject 渲染
     fb = _fn("renderUploadFeedback")
     assert "draftCard" not in fb
@@ -142,15 +145,17 @@ def test_frontend_subject_list_merges_drafts():
 
 
 def test_frontend_batch_controls_share_subject_scope():
-    """全选/一键全部录入/清空未确认口径统一：都以同一份 subjectQs
-    （当前档案+当前学科）为准；列表为空时全选灰掉并说明原因。"""
+    """全选/一键全部录入/清空未确认口径统一：都以可见列表 visibleQs()
+    （当前档案+当前学科，再按“仅显示 AI 预判的错题”筛选）为准；列表为空时
+    全选灰掉并说明原因。"""
     bar = _fn("updateBatchBar")
-    assert "a.disabled=subjectQs.length===0" in bar
+    assert "a.disabled=vis.length===0" in bar
     assert "该科暂无错题，全选不可用" in bar
-    # 一键全部录入、清空未确认的可用状态都按 subjectQs 里的未确认题算
-    assert "const un=(subjectQs||[]).filter(isUnconfirmed);" in bar
+    # 一键全部录入、清空未确认的可用状态都按可见列表里的未确认题算
+    assert "const un=vis.filter(isUnconfirmed);" in bar
     assert "ca.disabled=!un.length" in bar and "cl.disabled=!un.length" in bar
     assert "if(!subjectQs.length) return;" in _fn("toggleBatchAll")
+    assert "visibleQs().forEach" in _fn("toggleBatchAll")
     # 草稿卡也有批量勾选框，全选覆盖全列表（不只覆盖已确认的题库卡）
     card = _fn("draftCard")
     assert "batch-cb" in card and "toggleBatch(${id},this.checked)" in card

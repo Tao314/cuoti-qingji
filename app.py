@@ -16,6 +16,7 @@ import os
 import random
 import re
 import secrets
+import shutil
 import sqlite3
 import statistics
 import uuid
@@ -713,7 +714,8 @@ CREATE TABLE IF NOT EXISTS questions (
   subject TEXT NOT NULL DEFAULT '数学', question_type TEXT DEFAULT '',
   question_text TEXT NOT NULL DEFAULT '', student_answer TEXT DEFAULT '',
   correct_answer TEXT DEFAULT '', observed_error TEXT DEFAULT '',
-  error_reason TEXT DEFAULT '', knowledge_points TEXT DEFAULT '[]',
+  error_reason TEXT DEFAULT '', teaching_feedback TEXT DEFAULT '',
+  knowledge_points TEXT DEFAULT '[]',
   solution_steps TEXT DEFAULT '[]', original_image TEXT DEFAULT '',
   options TEXT DEFAULT '[]', figure_images TEXT DEFAULT '[]',
   muse_reviewed INTEGER NOT NULL DEFAULT 0, parent_reviewed INTEGER NOT NULL DEFAULT 0,
@@ -953,6 +955,7 @@ def init_db():
                 ("screen_status", "ALTER TABLE questions ADD COLUMN screen_status TEXT NOT NULL DEFAULT 'include' CHECK (screen_status IN ('include','defer','exclude'))"),
                 ("screen_reason", "ALTER TABLE questions ADD COLUMN screen_reason TEXT DEFAULT ''"),
                 ("error_type", "ALTER TABLE questions ADD COLUMN error_type TEXT DEFAULT ''"),
+                ("teaching_feedback", "ALTER TABLE questions ADD COLUMN teaching_feedback TEXT DEFAULT ''"),
                 ("error_type_secondary", "ALTER TABLE questions ADD COLUMN error_type_secondary TEXT DEFAULT ''"),
                 ("kp_match_status", "ALTER TABLE questions ADD COLUMN kp_match_status TEXT NOT NULL DEFAULT 'pending' CHECK (kp_match_status IN ('matched','pending','unmatched'))"),
                 ("kp_manual", "ALTER TABLE questions ADD COLUMN kp_manual INTEGER NOT NULL DEFAULT 0"),
@@ -1253,6 +1256,26 @@ def row2dict(r):
     # is_wrong：库里存 0/1，接口一律回布尔值，前端按它决定默认勾选
     if "is_wrong" in d:
         d["is_wrong"] = bool(d["is_wrong"])
+    # 文本录入卡：ai_raw_json 里 source='text-entry' 的解析结果随行带回，
+    # 前端据此显示题号/配图说明/待补充标记；其他行的 ai_raw_json 不解析。
+    try:
+        _raw = json.loads(d.get("ai_raw_json") or "")
+    except (json.JSONDecodeError, TypeError):
+        _raw = None
+    if isinstance(_raw, dict) and _raw.get("source") == "text-entry":
+        d["entry_source"] = "text-entry"
+        d["text_entry_no"] = _raw.get("question_no") or ""
+        d["figure_text"] = _raw.get("figure_text") or ""
+        _miss = []
+        if not (d.get("question_text") or "").strip():
+            _miss.append("question_text")
+        if not (d.get("student_answer") or "").strip():
+            _miss.append("student_answer")
+        if not (d.get("correct_answer") or "").strip():
+            _miss.append("correct_answer")
+        if not (d.get("knowledge_points") or []):
+            _miss.append("knowledge_points")
+        d["missing_fields"] = _miss
     return d
 
 
@@ -1735,12 +1758,17 @@ def _apply_rotation_to_file(path: Path, degrees: int):
         # PIL 的 transpose 是逆时针：顺时针 90 = ROTATE_270，顺时针 270 = ROTATE_90。
         method = {90: Image.ROTATE_270, 180: Image.ROTATE_180, 270: Image.ROTATE_90}[degrees]
         im = im.transpose(method)
-        if im.mode in ("RGBA", "P"):
-            im = im.convert("RGB")
-        if path.suffix.lower() == ".png":
+        suffix = path.suffix.lower()
+        if suffix == ".png":
             im.save(path, "PNG")
+        elif suffix == ".webp":
+            im.save(path, "WEBP", lossless=True)
         else:
-            im.save(path, "JPEG", quality=85)
+            # JPEG 旋转重存：quality=100 + 不二次采样，尽量不损画质
+            # （2026-12-04 去压缩；transpose 本身只是旋转，不改尺寸）。
+            if im.mode in ("RGBA", "P"):
+                im = im.convert("RGB")
+            im.save(path, "JPEG", quality=100, subsampling=0)
         return True
     except Exception:
         return False
@@ -1762,7 +1790,10 @@ def _crop_region(src: Path, bbox, dst: Path):
     内、区域不能过小 w/h≥20、图不能为空）；裁剪加 3% 留白（每边扩区域
     宽/高的 3%，夹到图边为止）。不合法、图打不开、裁出来太小都返回 None，
     调用方按待人工切题处理（original_image 留空、整张图暂存 source_image），
-    不拿整张图冒充切片、不拿坏坐标裁图。返回裁后相对路径由调用方拼。"""
+    不拿整张图冒充切片、不拿坏坐标裁图。原图原格式保存（2026-12-04 去压缩）：
+    PNG/WebP 无损存，JPEG 不改尺寸、quality=100 + 不二次采样（裁剪重编码
+     unavoidable，但不做有损压缩）；落盘路径按源格式改后缀，返回实际存下的
+    路径（可能和传入的 dst 后缀不同），调用方用返回值拼相对路径。"""
     if Image is None or not bbox or not src.exists():
         return None
     try:
@@ -1776,7 +1807,11 @@ def _crop_region(src: Path, bbox, dst: Path):
         return None
     try:
         from PIL import ImageOps
-        im = ImageOps.exif_transpose(Image.open(src))
+        src_im = Image.open(src)
+        fmt = (src_im.format or "JPEG").upper()
+        # bbox 是相对展示方向（转正后）的坐标，先按 EXIF 转正再裁，
+        # 否则横拍图的框会对不上（转正只是摆方向，不压尺寸画质）。
+        im = ImageOps.exif_transpose(src_im)
         W, H = im.size
         if W <= 0 or H <= 0:
             return None
@@ -1789,10 +1824,18 @@ def _crop_region(src: Path, bbox, dst: Path):
         if box[2] - box[0] < 10 or box[3] - box[1] < 10:
             return None
         crop = im.crop(box)
-        if crop.mode in ("RGBA", "P"):
-            crop = crop.convert("RGB")
-        crop.save(dst, "JPEG", quality=85)
-        return dst
+        if fmt == "PNG":
+            actual_dst = dst.with_suffix(".png")
+            crop.save(actual_dst, "PNG")
+        elif fmt == "WEBP":
+            actual_dst = dst.with_suffix(".webp")
+            crop.save(actual_dst, "WEBP", lossless=True)
+        else:
+            actual_dst = dst.with_suffix(".jpg")
+            if crop.mode in ("RGBA", "P"):
+                crop = crop.convert("RGB")
+            crop.save(actual_dst, "JPEG", quality=100, subsampling=0)
+        return actual_dst
     except Exception:
         return None
 
@@ -1813,27 +1856,28 @@ def _scrub_handwriting_leak(text, answer):
     return text
 
 
-def _compress_image(src: Path, dst: Path):
-    """压缩上传图：返回原图有没有 EXIF 方向信息（True=有，False=没有）。
-    有 EXIF 就按它转正再存（EXIF 本身不保留，存出来的图方向就是正的）；
-    没有 EXIF 的图方向没法凭空判断——调用方把这道题标 orientation_status
-    ='unknown'（方向待确认），歪了等审核页人工旋转（不自动摆正，2026-12-03 定）。"""
-    if Image is None:
-        dst.write_bytes(src.read_bytes())
+def _store_original_image(src: Path, dst: Path):
+    """原样存上传图（2026-12-04 Tristan 定：去掉图片压缩，怀疑压缩出问题）：
+    字节原样复制到 dst，不改尺寸、不转格式、不重编码；返回原图有没有
+    EXIF 方向信息（True=有，False=没有）——调用方照旧记
+    orientation_status（有='ok'，没有='unknown'）。注意：EXIF 方向不再代为
+    转正，带 orientation=6 的横拍图按原始方向发给视觉模型，歪了等审核页
+    人工旋转（上传前用户自己转正，2026-12-03 定）。"""
+    try:
+        shutil.copyfile(src, dst)
+    except Exception:
         return False
-    from PIL import ImageOps
-    had_exif = _exif_orientation(src) is not None
-    im = Image.open(src)
-    # 手机横拍的照片常带 EXIF 方向：先按 EXIF 转正再压缩，否则发给视觉模型的图
-    # 本身就是横着的，文字方向不正、识别率大跌（真实失败照片就是横拍的语文卷）。
-    im = ImageOps.exif_transpose(im)
-    # 视觉用图压到最长边 1600px、JPEG 80：降 token 量、少撞 GLM 限流，
-    # 手写字仍够清晰（再小会糊，1600 是经验平衡点）。
-    im.thumbnail((1600, 1600))
-    if im.mode in ("RGBA", "P"):
-        im = im.convert("RGB")
-    im.save(dst, "JPEG", quality=80)
-    return had_exif
+    return _exif_orientation(src) is not None
+
+
+def _large_image_warning(nbytes):
+    """原图过大提示（2026-12-04 去压缩后新增）：图片不再压缩、原样发给 AI，
+    超过 3MB 的大图识别更慢、更容易超时；只提示，不拦截（5MB 上限另在
+    各入口校验，AI 超时/失败提示保留）。返回提示文本或空串。"""
+    if nbytes > 3 * 1024 * 1024:
+        return (f"原图较大（{nbytes / 1024 / 1024:.1f}MB），已原样上传不再压缩，"
+                "识别可能较慢，超时请点“重试识别”，不要重新拍")
+    return ""
 
 
 def _has_content(it):
@@ -1958,18 +2002,18 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
         skip_row = False
         if src_abs is not None and Path(src_abs).exists():
             crop_dst = sub / f"{uuid.uuid4().hex}-crop.jpg"
-            if _crop_region(Path(src_abs), fields_i.get("bbox"), crop_dst) is not None \
-                    and crop_dst.stat().st_size > 0:
-                _h = _file_sha256(crop_dst)
+            crop_path = _crop_region(Path(src_abs), fields_i.get("bbox"), crop_dst)
+            if crop_path is not None and crop_path.stat().st_size > 0:
+                _h = _file_sha256(crop_path)
                 if _h and _h in seen_hashes:
                     # 同一张图重复上传：这道题已在库里，不重复建卡。
-                    crop_dst.unlink(missing_ok=True)
+                    crop_path.unlink(missing_ok=True)
                     dup_count += 1
                     skip_row = True
                 else:
                     if _h:
                         seen_hashes.add(_h)
-                    orig_rel = f"{profile}/{crop_dst.name}"
+                    orig_rel = f"{profile}/{crop_path.name}"
                     sliced = 1
             else:
                 # 区域无效/裁出来是空图：不建卡片、不建空题行，只计数；
@@ -1980,8 +2024,9 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
                 skip_row = True
             if not skip_row:
                 fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
-                if _crop_region(Path(src_abs), fields_i.get("figure_bbox"), fig_dst) is not None:
-                    figure_rels = [f"{profile}/{fig_dst.name}"]
+                fig_path = _crop_region(Path(src_abs), fields_i.get("figure_bbox"), fig_dst)
+                if fig_path is not None:
+                    figure_rels = [f"{profile}/{fig_path.name}"]
         if rel and rel not in whole_rels:
             whole_rels.append(rel)
         if skip_row:
@@ -2207,16 +2252,22 @@ def _with_analysis_block(d):
     return d
 
 
-def _direct_entry_save_image(profile, raw):
-    """直接录入两条线共用的落盘：只支持图片；压缩只按 EXIF 转一次+限宽
-    1600（复用 _compress_image），不切图、不摆正、不做其他预处理。
+def _direct_entry_save_image(profile, raw, ext=".jpg"):
+    """直接录入两条线共用的落盘：只支持图片；原图按上传格式原样保存
+    （2026-12-04 去压缩），不切图、不摆正、不做其他预处理。
+    ext 按上传文件名取（.jpg/.png/.webp，.jpeg 归一成 .jpg）。
     返回 (sub, name, rel, orient_status)。"""
     sub = UPLOAD_DIR / str(profile)
     sub.mkdir(exist_ok=True)
-    name = f"{uuid.uuid4().hex}.jpg"
+    ext = (ext or ".jpg").lower()
+    if ext == ".jpeg":
+        ext = ".jpg"
+    if ext not in (".jpg", ".png", ".webp"):
+        ext = ".jpg"
+    name = f"{uuid.uuid4().hex}{ext}"
     tmp = sub / f"tmp-{name}"
     tmp.write_bytes(raw)
-    orient_status = "ok" if _compress_image(tmp, sub / name) else "unknown"
+    orient_status = "ok" if _store_original_image(tmp, sub / name) else "unknown"
     tmp.unlink(missing_ok=True)
     return sub, name, f"{profile}/{name}", orient_status
 
@@ -2469,16 +2520,15 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
                 failed_count += 1
                 warnings.append(f"第 {i+1} 页：{w}")
     else:
-        # 图片：落盘→压缩（只按 EXIF 转一次）→AI 切题一题一卡；切题调用本身
+        # 图片：原样落盘（2026-12-04 去压缩）→AI 切题一题一卡；切题调用本身
         # 失败走单题直接识别兜底（整张图当一道题），切出 0 道留整张图人工框选。
-        name = f"{uuid.uuid4().hex}.jpg"
-        tmp = sub / f"tmp-{name}"
-        tmp.write_bytes(raw)
-        # 压缩时按 EXIF 转正；返回值=原图有没有 EXIF 方向信息——没有的
-        # 标 'unknown'（方向待确认），歪了等审核页人工旋转（不自动摆正）。
-        orient_status = "ok" if _compress_image(tmp, sub / name) else "unknown"
-        tmp.unlink(missing_ok=True)
-        rel = f"{profile}/{name}"
+        # 方向只看 EXIF 有没有（有='ok'，没有='unknown' 方向待确认），
+        # 不按 EXIF 转正、不自动摆正，歪了等审核页人工旋转。
+        sub, name, rel, orient_status = _direct_entry_save_image(
+            profile, raw, os.path.splitext(filename)[1])
+        large_warning = _large_image_warning(len(raw))
+        if large_warning:
+            warnings.append(large_warning)
         # 同一张图重复上传：已在库里的直接回那张卡，不重复建卡。
         with conn() as c:
             dup = _find_same_image_draft(c, profile, sub / name)
@@ -2563,7 +2613,9 @@ async def direct_entry_question(profile: int = Form(...), subject: str = Form("�
     raw = await file.read()
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(400, "文件超过 5MB")
-    sub, name, rel, orient_status = _direct_entry_save_image(profile, raw)
+    sub, name, rel, orient_status = _direct_entry_save_image(
+        profile, raw, os.path.splitext(filename)[1])
+    large_warning = _large_image_warning(len(raw))
     with conn() as c:
         dup = _find_same_image_draft(c, profile, sub / name)
     if dup is not None:
@@ -2577,10 +2629,11 @@ async def direct_entry_question(profile: int = Form(...), subject: str = Form("�
         q = _insert_single_draft(c, profile, subject, rel, orient_status)
     d, w = await _recognize_single_upload(str(sub / name), q["id"], prof, cfg)
     d = _with_analysis_block(d)
+    rec_warnings = ([w] if w else []) + ([large_warning] if large_warning else [])
     return {"questions": [d], **d, "duplicates": 0,
             "recognition_status": d["recognition_status"],
-            "recognition_warnings": [w] if w else [],
-            "message": w or ""}
+            "recognition_warnings": rec_warnings,
+            "message": w or large_warning}
 
 
 @app.post("/api/questions/paper-entry")
@@ -2610,7 +2663,9 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
     raw = await file.read()
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(400, "文件超过 5MB")
-    sub, name, rel, orient_status = _direct_entry_save_image(profile, raw)
+    sub, name, rel, orient_status = _direct_entry_save_image(
+        profile, raw, os.path.splitext(filename)[1])
+    large_warning = _large_image_warning(len(raw))
     with conn() as c:
         dups = _find_same_image_rows(c, profile, sub / name)
     if dups:
@@ -2643,7 +2698,8 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
         return {"questions": [d], **d, "recognized_count": 0, "sliced_count": 0,
                 "duplicates": 0, "manual_crop_sources": [],
                 "recognition_status": "failed",
-                "recognition_warnings": [warning], "message": warning}
+                "recognition_warnings": [warning] + ([large_warning] if large_warning else []),
+                "message": warning}
     rows = []
     with conn() as c:
         for item in res["questions"]:
@@ -2657,8 +2713,9 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
             fig = item.get("figure_bbox")
             if fig:
                 fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
-                if _crop_region(sub / name, fig, fig_dst) is not None:
-                    frel = f"{profile}/{fig_dst.name}"
+                fig_path = _crop_region(sub / name, fig, fig_dst)
+                if fig_path is not None:
+                    frel = f"{profile}/{fig_path.name}"
                     c.execute("UPDATE questions SET figure_images=? WHERE id=?",
                               (json.dumps([frel], ensure_ascii=False), q["id"]))
                     c.execute("INSERT INTO attachments (question_id, file_path, file_type) "
@@ -2666,11 +2723,213 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
                     d["figure_images"] = [frel]
             rows.append(d)
     asyncio.create_task(_ai_worker_kick())
+    if large_warning:
+        warnings.append(large_warning)
     return {"questions": rows, **rows[0], "recognized_count": len(rows),
             "sliced_count": 0, "duplicates": 0, "manual_crop_sources": [],
             "recognition_status": "draft",
             "recognition_warnings": warnings,
             "message": warnings[0] if warnings else ""}
+
+
+# ---------- 文本录入（2026-12-04 Tristan 定） ----------
+# Tristan 的流程：拿试卷图问 DeepSeek（提示词已定），DeepSeek 按固定格式回
+# 文本，他把全文贴进系统，系统按“题号：”拆卡。解析只做文本切分，不调 LLM、
+# 不猜字段；解析不到的留空，必填缺失的标待补充，卡片进待确认、家长逐张
+# 核对后才能入库。
+_TEXT_ENTRY_FIELD_LABELS = {
+    "题目内容": "question_text", "题目": "question_text",
+    "配图": "figure_text", "图片": "figure_text",
+    "孩子答案": "student_answer", "学生答案": "student_answer",
+    "正确答案": "correct_answer",
+    "教学反馈": "teaching_feedback", "反馈": "teaching_feedback",
+    "错因": "error_reason", "错误原因": "error_reason",
+    "知识点": "knowledge_points",
+}
+_TEXT_ENTRY_NO_RE = re.compile(r"^题号\s*[：:]\s*(.*)$")
+_TEXT_ENTRY_FIELD_RE = re.compile(
+    r"^(题目内容|题目|配图|图片|孩子答案|学生答案|正确答案|教学反馈|反馈|错因|错误原因|知识点)\s*[：:]\s*(.*)$")
+_TEXT_ENTRY_SEP_RE = re.compile(r"^\s*[-*=]{3,}\s*$")
+_TEXT_ENTRY_REQUIRED = ("question_text", "student_answer", "correct_answer",
+                        "knowledge_points")
+
+
+def _split_kp_text(text):
+    """知识点行：按 、 ， , ； ; 切分，去重保序，最多 3 个（和单题识别同一口径）。"""
+    out = []
+    for part in re.split(r"[、，,；;\n]+", text or ""):
+        p = part.strip()
+        if p and p not in out:
+            out.append(p)
+    return out[:3]
+
+
+def _new_text_entry():
+    return {"question_no": "", "question_text": "", "figure_text": "",
+            "student_answer": "", "correct_answer": "", "teaching_feedback": "",
+            "error_reason": "", "knowledge_points": []}
+
+
+def parse_text_entry(text):
+    """按“题号：”切分 DeepSeek 文本，每段解析 7 个字段。
+    容忍：中文/英文冒号、每段 --- 分隔、字段跨行（续行拼进当前字段）、
+    字段名前有 - / * / • 列表符。题号行之后没标字段的第一行内容当题目内容。
+    解析不到的字段留空、不猜；只有题号、一个字段都没有的段也留卡
+    （全字段待补充，家长补）；题号和字段全空的段丢掉。"""
+    entries = []
+    cur = None
+    cur_field = None
+
+    def _flush():
+        nonlocal cur, cur_field
+        if cur is not None:
+            entries.append(cur)
+        cur = None
+        cur_field = None
+
+    for raw in (text or "").replace("\r\n", "\n").split("\n"):
+        line = raw.strip()
+        if not line or _TEXT_ENTRY_SEP_RE.match(line):
+            continue
+        line = re.sub(r"^[-*•]\s+", "", line)
+        m = _TEXT_ENTRY_NO_RE.match(line)
+        if m:
+            _flush()
+            cur = _new_text_entry()
+            cur["question_no"] = m.group(1).strip()
+            cur_field = None
+            continue
+        if cur is None:
+            continue  # 第一个“题号：”之前的引导语/标题直接忽略
+        fm = _TEXT_ENTRY_FIELD_RE.match(line)
+        if fm:
+            key = _TEXT_ENTRY_FIELD_LABELS[fm.group(1)]
+            cur_field = key
+            v = fm.group(2).strip()
+            if key == "knowledge_points":
+                cur[key] = _split_kp_text(v)
+            else:
+                cur[key] = v
+            continue
+        if cur_field is None:
+            # 题号后没标字段的第一行内容：最可能就是题干，当题目内容收下
+            cur_field = "question_text"
+            cur["question_text"] = line
+        elif cur_field == "knowledge_points":
+            cur["knowledge_points"] = (cur["knowledge_points"] + _split_kp_text(line))[:3]
+        else:
+            cur[cur_field] = (cur[cur_field] + "\n" + line).strip() \
+                if cur[cur_field] else line
+    _flush()
+    out = []
+    for e in entries:
+        if e["question_no"] or e["question_text"] or e["student_answer"] \
+                or e["correct_answer"] or e["teaching_feedback"] \
+                or e["error_reason"] or e["knowledge_points"]:
+            out.append(e)
+    return out
+
+
+def _text_entry_missing(entry):
+    """必填缺失清单：题目内容/孩子答案/正确答案/知识点（配图/教学反馈/
+    错因选填，不进清单）。题号只做展示用，不进清单（题号是贴过来的编号，
+    卡上没有可填它的字段；入库关口是下面这四个内容字段）。"""
+    miss = []
+    for k in _TEXT_ENTRY_REQUIRED:
+        v = entry[k]
+        if isinstance(v, list):
+            if not v:
+                miss.append(k)
+        elif not (v or "").strip():
+            miss.append(k)
+    return miss
+
+
+def _text_entry_is_wrong(entry):
+    """做错默认勾选：错因非空，或教学反馈含“×”（老师红笔判错的记号），
+    或孩子答案≠正确答案。三个条件都不满足=全对/没判出来，默认不勾选。
+    注意：正确答案空着时比不出≠，不算做错——缺答案的卡本来就待补充。"""
+    if (entry["error_reason"] or "").strip():
+        return True
+    if "×" in (entry["teaching_feedback"] or ""):
+        return True
+    sa = (entry["student_answer"] or "").strip()
+    ca = (entry["correct_answer"] or "").strip()
+    return bool(sa and ca and sa != ca)
+
+
+class TextEntryBody(BaseModel):
+    profile: int
+    subject: str = "数学"
+    text: str
+
+
+@app.post("/api/questions/text-entry")
+async def text_entry_question(body: TextEntryBody, _user=Depends(current_user)):
+    """文本录入：DeepSeek 答复全文 → 按“题号：”拆卡，每道进待确认草稿
+    （recognition_status='draft'、collection_status='pending_collected'），
+    家长逐张核对、补好待补充字段后走原 /confirm 确认入库，不直接进题库。
+    第四组系统字段（孩子/学科/来源日期/题目类型/确认状态/掌握状态/
+    复习记录）系统自动填，不从文本里取；无图：original_image 留空、不切图、
+    不待人工切题。错因进固定 7 类（对得上就归类、对不上归“待判断”并留
+    原文）；知识点留 DeepSeek 给的原文（标准库匹配只建关联，不丢词）。
+    分析任务照常建：Worker 只补空字段（步骤/错因/知识点），不覆盖已填的。"""
+    if not (body.text or "").strip():
+        raise HTTPException(400, "文本不能为空：请把 DeepSeek 返回的全文粘贴进来")
+    with conn() as c:
+        prof = get_profile(c, body.profile)
+        if body.subject not in profile_subjects(prof):
+            raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}，可选 {','.join(profile_subjects(prof))}")
+    entries = parse_text_entry(body.text)
+    if not entries:
+        raise HTTPException(400, "没找到“题号：”：请按 DeepSeek 返回的格式粘贴，每道题以“题号：”开头")
+    rows = []
+    with conn() as c:
+        for e in entries:
+            miss = _text_entry_missing(e)
+            et_raw = (e["error_reason"] or "").strip()
+            if et_raw in ERROR_TYPES_REAL:
+                et, err_reason = et_raw, ""
+            elif et_raw:
+                et, err_reason = "待判断", et_raw
+            else:
+                et, err_reason = "", ""
+            wrong = _text_entry_is_wrong(e)
+            sa = (e["student_answer"] or "").strip()
+            ai_raw = json.dumps({"source": "text-entry", "question_no": e["question_no"],
+                                 "figure_text": e["figure_text"],
+                                 "teaching_feedback": e["teaching_feedback"]},
+                                ensure_ascii=False)
+            cur = c.execute(
+                """INSERT INTO questions (profile_id, subject, question_type, question_text,
+                     student_answer, correct_answer, error_reason, error_type,
+                     knowledge_points, solution_steps, teaching_feedback,
+                     original_image, recognition_status, confidence, needs_review,
+                     is_wrong, ai_raw_json, collection_status, analysis_status,
+                     options, figure_images, muse_reviewed, parent_reviewed,
+                     original_sliced, needs_manual_crop, source_image,
+                     orientation_status, answer_status, bbox_status, confirmed_answer)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (body.profile, body.subject, "", e["question_text"], sa,
+                 (e["correct_answer"] or "").strip(), err_reason, et,
+                 json.dumps(e["knowledge_points"], ensure_ascii=False), "[]",
+                 e["teaching_feedback"], "", "draft", "low", 1 if miss else 0,
+                 1 if wrong else 0, ai_raw, "pending_collected", "pending",
+                 "[]", "[]", 0, 0, 0, 0, "", "ok",
+                 "not_applicable" if not sa else "uncertain", "ok", ""))
+            qid = cur.lastrowid
+            _sync_question_kps(c, qid)
+            _create_analysis_task(c, qid)
+            d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+            rows.append(_with_analysis_block(d))
+    asyncio.create_task(_ai_worker_kick())
+    incomplete = sum(1 for r in rows if r.get("missing_fields"))
+    return {"questions": rows, **rows[0], "recognized_count": len(rows),
+            "incomplete_count": incomplete,
+            "recognition_status": "draft", "recognition_warnings": [],
+            "message": f"已拆出 {len(rows)} 道题" + (
+                f"，其中 {incomplete} 道有字段待补充，请逐张核对补好再确认。"
+                if incomplete else "，请逐张核对后确认入库。")}
 
 
 class ManualBody(BaseModel):
@@ -2810,12 +3069,14 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     sub = UPLOAD_DIR / str(q["profile_id"])
     if q["needs_manual_crop"] and src_rel == (q["source_image"] or ""):
         crop_dst = sub / f"{uuid.uuid4().hex}-crop.jpg"
-        if _crop_region(path, fields.get("bbox"), crop_dst) is not None:
-            _orig = f"{q['profile_id']}/{crop_dst.name}"
+        crop_path = _crop_region(path, fields.get("bbox"), crop_dst)
+        if crop_path is not None:
+            _orig = f"{q['profile_id']}/{crop_path.name}"
             _sliced, _need_crop, _src = 1, 0, ""
     fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
-    if _crop_region(path, fields.get("figure_bbox"), fig_dst) is not None:
-        _figs = [f"{q['profile_id']}/{fig_dst.name}"]
+    fig_path = _crop_region(path, fields.get("figure_bbox"), fig_dst)
+    if fig_path is not None:
+        _figs = [f"{q['profile_id']}/{fig_path.name}"]
     # 答案/区域状态跟着这次重识走：模型给了有效值就用它的，没给留库里的；
     # 刚切出切片、模型却说 ok 的才算 ok，没切出来的 ok 降级（待切 failed）。
     _ans_status = fields.get("answer_status") \
@@ -2976,7 +3237,8 @@ async def upload_figure(qid: int, profile: int = Query(...),
     raw = await file.read()
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(400, "文件超过 5MB")
-    sub, name, rel, _orient = _direct_entry_save_image(profile, raw)
+    sub, name, rel, _orient = _direct_entry_save_image(
+        profile, raw, os.path.splitext(filename)[1])
     with conn() as c:
         old = json.loads(q["figure_images"] or "[]")
         for frel in old:
@@ -3016,9 +3278,10 @@ def manual_crop(qid: int, body: CropBody, _user=Depends(current_user)):
     if not bbox:
         raise HTTPException(400, "框选区域不合法")
     dst = UPLOAD_DIR / str(q["profile_id"]) / f"{uuid.uuid4().hex}-crop.jpg"
-    if _crop_region(path, bbox, dst) is None:
+    crop_path = _crop_region(path, bbox, dst)
+    if crop_path is None:
         raise HTTPException(400, "裁剪失败，请重新框选")
-    rel = f"{q['profile_id']}/{dst.name}"
+    rel = f"{q['profile_id']}/{crop_path.name}"
     with conn() as c:
         c.execute("""UPDATE questions SET original_image=?, original_sliced=1,
                      needs_manual_crop=0, source_image='', bbox_status='ok',
@@ -3054,9 +3317,10 @@ def figure_crop(qid: int, body: CropBody, _user=Depends(current_user)):
     if not bbox:
         raise HTTPException(400, "框选区域不合法")
     dst = UPLOAD_DIR / str(q["profile_id"]) / f"{uuid.uuid4().hex}-fig.jpg"
-    if _crop_region(path, bbox, dst) is None:
+    fig_path = _crop_region(path, bbox, dst)
+    if fig_path is None:
         raise HTTPException(400, "裁剪失败，请重新框选")
-    rel = f"{q['profile_id']}/{dst.name}"
+    rel = f"{q['profile_id']}/{fig_path.name}"
     with conn() as c:
         old = json.loads(q["figure_images"] or "[]")
         for frel in old:
@@ -3099,9 +3363,10 @@ def crop_new_card(body: CropNewBody, _user=Depends(current_user)):
     if not bbox:
         raise HTTPException(400, "框选区域不合法")
     dst = UPLOAD_DIR / str(body.profile) / f"{uuid.uuid4().hex}-crop.jpg"
-    if _crop_region(path, bbox, dst) is None or dst.stat().st_size == 0:
+    crop_path = _crop_region(path, bbox, dst)
+    if crop_path is None or crop_path.stat().st_size == 0:
         raise HTTPException(400, "裁剪失败，请重新框选")
-    crop_rel = f"{body.profile}/{dst.name}"
+    crop_rel = f"{body.profile}/{crop_path.name}"
     with conn() as c:
         cur = c.execute(
             """INSERT INTO questions (profile_id, subject, question_text,
@@ -3217,6 +3482,7 @@ class ConfirmBody(BaseModel):
     error_type_secondary: str | None = None
     options: list[str] | None = None
     is_wrong: bool | None = None
+    teaching_feedback: str | None = None
 
 
 @app.post("/api/questions/{qid}/confirm")
@@ -3256,6 +3522,7 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
             """UPDATE questions SET question_text=?, student_answer=?, correct_answer=?,
                  subject=COALESCE(?,subject), question_type=COALESCE(?,question_type),
                  observed_error=COALESCE(?,observed_error), error_reason=COALESCE(?,error_reason),
+                 teaching_feedback=COALESCE(?,teaching_feedback),
                  knowledge_points=COALESCE(?,knowledge_points),
                  solution_steps=COALESCE(?,solution_steps),
                  difficulty=COALESCE(?,difficulty), error_type=COALESCE(?,error_type),
@@ -3269,6 +3536,7 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
                  updated_at=datetime('now','localtime') WHERE id=?""",
             (body.question_text, body.student_answer, body.correct_answer,
              body.subject, body.question_type, body.observed_error, err_eff,
+             body.teaching_feedback,
              json.dumps(kp_eff, ensure_ascii=False) if kp_eff is not None else None,
              json.dumps(steps_eff, ensure_ascii=False) if steps_eff is not None else None,
              body.difficulty, body.error_type,

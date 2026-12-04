@@ -1,5 +1,6 @@
-"""原图方向（2026-12-03 Tristan 定：不自动摆正、不做方向检测）：
-- 保存时只按 EXIF 方向自动摆正（_compress_image 原有逻辑）；
+"""原图方向（2026-12-03 Tristan 定：不自动摆正、不做方向检测；
+2026-12-04 去压缩：保存时原样存，不按 EXIF 转正）：
+- 保存时原图原样存（_store_original_image），只返回有没有 EXIF；
   没 EXIF 的标 orientation_status='unknown'，审核页显示“方向待确认”。
 - 上传前用户自己把图转正（入口有提示）；审核页每张原图有左转/右转
   90° 按钮（POST /api/questions/{id}/rotate），只动图片文件，
@@ -79,15 +80,16 @@ def test_exif_orientation_and_compress_return(tmp_path):
     src.write_bytes(_img_exif_bytes(100, 50, 6))
     assert appmod._exif_orientation(src) == 6
     dst = tmp_path / "out.jpg"
-    # 有 EXIF：压缩返回 True，100x50 横拍图按 EXIF 转正成 50x100
-    assert appmod._compress_image(src, dst) is True
-    assert Image.open(dst).size == (50, 100)
+    # 有 EXIF：原样存返回 True，100x50 横拍图不再按 EXIF 转正，尺寸不变
+    assert appmod._store_original_image(src, dst) is True
+    assert dst.read_bytes() == src.read_bytes()
+    assert Image.open(dst).size == (100, 50)
     # 没 EXIF：返回 False，方向没法凭空判断
     src2 = tmp_path / "noexif.jpg"
     src2.write_bytes(_half_img_bytes())
     assert appmod._exif_orientation(src2) is None
     dst2 = tmp_path / "out2.jpg"
-    assert appmod._compress_image(src2, dst2) is False
+    assert appmod._store_original_image(src2, dst2) is False
 
 
 # ---------- 手动旋转只动图片 ----------
@@ -113,8 +115,9 @@ def test_upload_with_exif_is_ok(monkeypatch):
     q = _upload(_img_exif_bytes(100, 50, 6), monkeypatch)
     assert q["orientation_status"] == "ok"
     assert q["original_image"].endswith(".jpg")
-    # EXIF 6：100x50 横拍图转正成 50x100，单题原图也是 50x100
-    assert Image.open(appmod.UPLOAD_DIR / q["original_image"]).size == (50, 100)
+    # EXIF 6：去压缩后不再按 EXIF 转正，100x50 横拍图原样存仍是 100x50；
+    # orientation_status='ok' 只表示有 EXIF，方向歪了等审核页人工旋转
+    assert Image.open(appmod.UPLOAD_DIR / q["original_image"]).size == (100, 50)
     assert q["question_text"] == ""  # 识别失败留卡、文本全空
 
 

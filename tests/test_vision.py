@@ -112,7 +112,7 @@ def test_vision_extracts_json_from_non_json_text(tmp_path, monkeypatch):
     img.write_bytes(_img_bytes())
     _patch(monkeypatch, [FakeResp(200, "```json\n" + GOOD_JSON + "\n```")])
     out = _run(llm_mod.vision_extract(str(img), subject_hint="语文", config=CFG))
-    assert out["correct_answer"] == ""  # 第一阶段只录题目+孩子答案，不输出正确答案
+    assert out["correct_answer"] == "B"  # 第一阶段一次调用就给简洁正确答案
     assert out["knowledge_points"] == []  # 第一阶段不输出知识点，后端补空
 
 
@@ -163,17 +163,20 @@ def test_test_ping_both_ok(monkeypatch):
     assert "glm-4.7-flash" in msg and "glm-4.6v-flash" in msg
 
 
-def test_compress_image_applies_exif_orientation(tmp_path):
-    """横拍照片（EXIF orientation=6）压缩后转正：100x50 应变成 50x100。"""
+def test_store_original_image_keeps_bytes_and_exif_flag(tmp_path):
+    """去压缩（2026-12-04）：横拍照片（EXIF orientation=6）原样存，
+    不再按 EXIF 转正——100x50 保持 100x50、字节与原图一致；
+    返回值仍只表示有没有 EXIF（有=True）。"""
     src = tmp_path / "src.jpg"
     dst = tmp_path / "dst.jpg"
     im = Image.new("RGB", (100, 50), "white")
     exif = Image.Exif()
     exif[274] = 6  # orientation: 顺时针转 90 度才是正向
     im.save(src, "JPEG", exif=exif)
-    appmod._compress_image(src, dst)
+    assert appmod._store_original_image(src, dst) is True
+    assert dst.read_bytes() == src.read_bytes()
     out = Image.open(dst)
-    assert out.size == (50, 100)
+    assert out.size == (100, 50)
     assert out.format == "JPEG"
 
 

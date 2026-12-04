@@ -159,6 +159,45 @@ const testCode = `
   const kidsHtml = document.getElementById('kids-list').innerHTML;
   assert(kidsHtml.includes('初三孩子'), 'kids list should load on settings page, got ' + kidsHtml);
   assert(kidsHtml.includes('编辑') && kidsHtml.includes('停用') && kidsHtml.includes('删除'), 'kids list should have edit/toggle/delete buttons');
+  // 9. 仅显示 AI 预判的错题：默认全显；勾选后只剩做错的（未确认草稿+已确认错题），
+  // 全对的隐藏；未确认计数、全选都跟筛选走；取消勾选恢复全部
+  const wrongDraft = { id: 101, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',
+    question_text: '测试题 2(x+3)=14', student_answer: 'x=5', correct_answer: 'x=4', is_wrong: true,
+    options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
+    observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
+    created_at: '2026-12-03' };
+  const rightDraft = { id: 102, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',
+    question_text: '全对题 1+1=2', student_answer: '2', correct_answer: '2', is_wrong: false,
+    options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
+    observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
+    created_at: '2026-12-03' };
+  const confirmedRight = { id: 103, subject: '数学', recognition_status: 'confirmed', collection_status: 'collected',
+    question_text: '已确认全对题', student_answer: '2', correct_answer: '2', is_wrong: false,
+    options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
+    observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
+    wrong_count: 1, interval_stage: 0, next_review_date: '2026-12-10', created_at: '2026-12-03' };
+  const confirmedWrong = { id: 104, subject: '数学', recognition_status: 'confirmed', collection_status: 'collected',
+    question_text: '已确认错题', student_answer: 'x=5', correct_answer: 'x=4', is_wrong: true,
+    options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
+    observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
+    wrong_count: 2, interval_stage: 1, next_review_date: '2026-12-05', created_at: '2026-12-03' };
+  subjectQs = [wrongDraft, rightDraft, confirmedRight, confirmedWrong];
+  onlyWrong = false; batchSel.clear(); renderSubjectList(); updateBatchBar();
+  let lh = document.getElementById('subject-list').innerHTML;
+  assert(lh.includes('测试题') && lh.includes('全对题') && lh.includes('已确认全对题') && lh.includes('已确认错题'), 'default should show all questions, got ' + lh);
+  assert(document.getElementById('unconfirmed-count').textContent.includes('未确认 2 道'), 'unconfirmed count should be 2 without filter, got ' + document.getElementById('unconfirmed-count').textContent);
+  toggleOnlyWrong({ checked: true });
+  lh = document.getElementById('subject-list').innerHTML;
+  assert(lh.includes('测试题') && lh.includes('已确认错题'), 'filtered list should keep wrong questions, got ' + lh);
+  assert(!lh.includes('全对题') && !lh.includes('已确认全对题'), 'filtered list should hide correct questions, got ' + lh);
+  assert(document.getElementById('unconfirmed-count').textContent.includes('未确认 1 道'), 'unconfirmed count should follow filter, got ' + document.getElementById('unconfirmed-count').textContent);
+  assert(document.getElementById('batch-all').disabled === false, 'batch-all should enable when filtered list has questions');
+  toggleBatchAll({ checked: true });
+  assert(batchSel.has(101) && batchSel.has(104) && !batchSel.has(102) && !batchSel.has(103), 'batch-all should only select visible wrong questions, got ' + JSON.stringify([...batchSel]));
+  toggleOnlyWrong({ checked: false });
+  lh = document.getElementById('subject-list').innerHTML;
+  assert(lh.includes('全对题') && lh.includes('已确认全对题'), 'unchecking filter should restore all questions, got ' + lh);
+  assert(batchSel.size === 0, 'toggling filter should clear batch selection');
   console.log('FRONTEND_SMOKE_PASS');
 })().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
 `;
