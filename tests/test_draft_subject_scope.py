@@ -156,9 +156,11 @@ def test_frontend_batch_controls_share_subject_scope():
     assert "mg-batch-count" in bar
     assert "if(cb.checked) mgQs.forEach" in _fn("mgToggleAll")
     assert "mgBatchDelete" in HTML
-    # 草稿卡也有批量勾选框（本批视图里逐张选）
+    # 草稿卡只留一个勾选框（2026-12-05 19:34：上面那个“选这道题”旧框已撤，
+    # 它只记一个没人消费的集合；录入只认“录入这道题”）
     card = _fn("draftCard")
-    assert "batch-cb" in card and "toggleBatch(${id},this.checked)" in card
+    assert "batch-cb" not in card
+    assert "draft-check" in card and "录入这道题" in card
     # 学科页旧工具栏不在了
     assert "updateBatchBar" not in HTML
     assert "toggleBatchAll" in HTML  # 录入页全选框（2026-12-05 最终定）：本批卡全选录入

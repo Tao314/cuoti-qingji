@@ -154,7 +154,9 @@ def test_batch_delete_ui_in_subject_list_only():
     assert 'id="mg-batch-all"' in src and 'id="mg-batch-del-btn"' in src
     assert 'id="mg-batch-count"' in src
     assert "mgToggleAll(" in src and "mgBatchDelete(" in src
-    assert "batch-cb" in src and "选这道题" in src
+    # 2026-12-05 19:34：识别区卡上只留“录入这道题”一个框，旧“选这道题”框已撤
+    # （只记一个没人消费的集合）；“选这道题”文案只剩管理页批量删那一套。
+    assert "batch-cb" not in src and "选这道题" in src
     assert "api('/api/questions/batch-delete'" in src
     assert "删后无法恢复" in src
     # 学科页旧工具栏不在了

@@ -36,6 +36,11 @@ main{flex:1;padding:18px 20px 40px;max-width:960px;min-width:0}
 .topbar h2{margin:0;font-size:20px;color:#14532d}
 .topbar-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
 .card{background:#fff;border:1px solid #E7E5D9;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(20,83,45,.04)}
+/* 2026-12-05 19:32 Tristan 定：识别结果区“只看错题”——打开只显示批复
+   “做错了”的卡，正确/没做/待判断的隐藏，关掉恢复全部；只隐藏、不改勾选、
+   不改顺序、不改入库。卡片根节点带 data-batch-wrong，容器 class 控制显隐，
+   卡片重渲染/就地替换后依然生效。 */
+#subject-list.batch-only-wrong .card[data-batch-wrong="0"]{display:none}
 .card h3{margin:0 0 10px;font-size:15px;color:#14532d}
 .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
@@ -151,9 +156,11 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
        这里；先选孩子、选科目，再点两个按钮之一——选择图片录入错题 /
        拍照录入错题；选图/拍完先预览确认，确认后才发给 AI 识别；AI 反馈
        后下面展示本次识别的全部题卡（顶部识别概况 + 全选 + 录入按钮），
-       只显示这次新识别的卡，已入库的旧卡不显示、去错题管理看。 -->
+       只显示这次新识别的卡，已入库的旧卡不显示、去错题管理看。
+       识别结果出来后顶部错题录入卡片隐藏（2026-12-05 19:40 Tristan 定），
+       取消录入或录入完成回首页时再出现。 -->
   <section id="sec-home">
-    <div class="card"><h3>错题录入</h3>
+    <div class="card" id="entry-card"><h3>错题录入</h3>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <label style="width:auto">孩子 <select id="entry-profile" style="width:auto;display:inline-block" onchange="selectEntryProfile(this.value)"></select></label>
         <label style="width:auto">科目 <select id="entry-subject" style="width:auto;display:inline-block" onchange="selectEntrySubject(this.value)"></select></label>
@@ -615,6 +622,7 @@ async function loadHome(){ // 2026-12-05 最终定：首页就是错题录入页
   const ep=$('entry-profile'); if(ep) ep.innerHTML=profiles.map(p=>`<option value="${p.id}"${p.id===pid?' selected':''}>${esc(p.name)}（${esc(p.grade)}）</option>`).join('');
   const es=$('entry-subject'); if(es) es.innerHTML=curSubjects.map(s=>`<option value="${esc(s)}"${s===curSubject?' selected':''}>${esc(s)}</option>`).join('');
   updateEntryBatchHead();
+  updateEntryCardVisibility(); // 回首页时按本批视图推导：有本批结果在就藏卡，没本批就显
   tex($('sec-home')); }
 function entryChildName(){ const p=profiles.find(x=>x.id===pid); return p?p.name:'孩子'; }
 function updateEntryBatchHead(){ const h=$('entry-batch-head'); if(h) h.textContent=entryChildName()+' · '+curSubject; }
@@ -735,13 +743,27 @@ function metaLine(q,o){ o=o||{}; const p=[];
 }
 // 2026-12-03 Tristan 定：做题视图不显示单题原图（原图只在审阅视图核对用，
 // 做题视图的题目只认识别出的题干文本+选项文本），loadReviewSlice 已删，不要加回。
-let batchSel=new Set(); let subjectQs=[];
+let subjectQs=[];
 // 2026-12-05 Tristan 定：学科页不展示已入库的错题卡，只呈现本次录入
 // 新识别的卡。lastBatchIds：本次录入新建的卡 id，按 AI 返回顺序；
 // null=无本批视图，只显示去错题库的提示。切学科/切孩子/确认/删除时清掉。
 let lastBatchIds=null, lastBatchSubject=null;
-function setBatchView(ids){ lastBatchIds=(ids||[]).filter(x=>x!=null); lastBatchSubject=curSubject; show('home'); loadSubject(curSubject); }
-function clearBatchView(){ lastBatchIds=null; lastBatchSubject=null; }
+// 2026-12-05 19:32 Tristan 定：识别结果区“只看错题”开关状态；新一批识别
+// 开始时清掉（setBatchView/clearBatchView），不带到下一批。
+let batchOnlyWrong=false;
+function setBatchView(ids){ batchOnlyWrong=false; lastBatchIds=(ids||[]).filter(x=>x!=null); lastBatchSubject=curSubject; show('home'); loadSubject(curSubject); }
+function clearBatchView(){ batchOnlyWrong=false; lastBatchIds=null; lastBatchSubject=null; }
+// 2026-12-05 19:40 Tristan 定：识别结果出来后（本批新卡展示区出现时），
+// 隐藏页面顶部那张“错题录入”卡片（孩子/科目选择 + 选择图片/拍照两个
+// 按钮 + 提示文字），只留本批识别概况、只看错题开关、全选+录入/取消
+// 录入按钮、题卡列表；点取消录入或录入完成回到录入首页时卡片再出现。
+// show 不传时按本批视图推导（有本批=藏、无本批=显）：loadHome 回首页时
+// 用推导；renderSubjectList 按实际渲染结果显式传（本批卡真渲染出来才藏，
+// 没渲染出来——如 id 对不上——就显出来）。预览/识别进度/报错反馈不调
+// 这里，卡片留着，用户还能重选图。
+function updateEntryCardVisibility(show){ const c=$('entry-card');
+  if(show===undefined) show=!(lastBatchIds&&lastBatchIds.length);
+  if(c) c.style.display=show?'block':'none'; }
 // 本批总览（2026-12-05 17:26 最终定）：识别概况——总计识别多少题、
 // 多少错题、多少正确、多少没做、多少题在题库内有相同题目；只算本批新卡；
 // 待判断（is_wrong=null）算没做；重复只提醒不拦截不合并。
@@ -767,23 +789,45 @@ function wrongText(q){ if(!(q.student_answer||'').trim()) return '没做';
 // 已入库的卡一律不渲染。确认勾选按钮只在本批有未确认题时挂。
 function renderSubjectList(){ const box=$('subject-list'); if(!box) return;
   const sum=$('batch-summary'); const res=$('entry-results');
+  box.classList.toggle('batch-only-wrong', !!(lastBatchIds&&lastBatchIds.length&&batchOnlyWrong));
   if(lastBatchIds&&lastBatchIds.length){
     const qs=lastBatchIds.map(id=>subjectQs.find(q=>q.id===id)).filter(Boolean);
     if(qs.length){
       if(res) res.style.display='block'; updateEntryBatchHead();
+      updateEntryCardVisibility(false); // 本批卡真渲染出来了，顶部录入卡藏掉
       if(sum) sum.innerHTML=batchSummaryHtml(qs);
       refreshBatchDupCount(qs);
       const un=qs.filter(isUnconfirmed);
       box.innerHTML=qs.map((q,i)=>isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)).join('')
-        +(un.length?`<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:8px"><input type="checkbox" id="batch-select-all" style="width:auto" onchange="toggleBatchAll(this.checked)"> 全选</label><button id="btn-confirm-selected" onclick="confirmSelected()">录入勾选的题（${un.length} 道）</button> <span class="muted">做错的默认勾选，全对/没做/待判断的默认不勾选；取消勾选的题不进题库，仍留在草稿里。</span></div>`:'');
+        +(un.length?`<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:8px"><input type="checkbox" id="batch-only-wrong" style="width:auto" ${batchOnlyWrong?'checked':''} onchange="toggleBatchOnlyWrong(this.checked)"> 只看错题</label><label style="display:flex;align-items:center;gap:4px;margin-bottom:8px"><input type="checkbox" id="batch-select-all" style="width:auto" onchange="toggleBatchAll(this.checked)"> 全选</label><button id="btn-confirm-selected" onclick="confirmSelected()">录入勾选的题（${un.length} 道）</button> <button class="ghost" onclick="cancelBatchEntry()">取消录入</button> <span class="muted">做错的默认勾选，全对/没做/待判断的默认不勾选；取消勾选的题不进题库，仍留在草稿里。只看错题只隐藏卡片、不改勾选；全选点一下全选、再点一下只留错题。点“取消录入”放弃这批，不入库、不留卡。</span></div>`:'');
       updateConfirmBtn(); return; } }
   if(sum) sum.innerHTML='';
   const fb=$('subject-feedback');
   if(res) res.style.display=(fb&&fb.innerHTML.trim())?'block':'none';
+  updateEntryCardVisibility(true); // 没本批卡可渲染（无本批/ id 对不上），顶部录入卡显出来
   box.innerHTML=`<p class="muted">这里只显示这次新识别的题卡，还没录入。已入库的错题在错题库查看。</p><p><button class="ghost" onclick="show('manage')">去错题库查看全部</button></p>`;
   updateConfirmBtn(); }
-// 全选框：勾/去勾本批全部待录入题卡的“录入这道题”勾选框。
-function toggleBatchAll(checked){ document.querySelectorAll('.draft-check:not(:disabled)').forEach(x=>{ x.checked=checked; }); updateConfirmBtn(); }
+// 全选框（2026-12-05 19:32 Tristan 定）：点一下全选本批全部可录入的题，
+// 再点一下恢复默认——只留做错的勾选（不是全清空）；录入仍走 confirmSelected
+// 一次调 /api/questions/batch-confirm 全部入库，不分批、不逐张确认。
+function toggleBatchAll(checked){ document.querySelectorAll('.draft-check:not(:disabled)').forEach(x=>{ x.checked=checked?true:(x.closest('.card')&&x.closest('.card').dataset.batchWrong==='1'); }); updateConfirmBtn(); }
+// 只看错题（2026-12-05 19:32 Tristan 定）：打开只显示批复“做错了”的卡，
+// 正确/没做/待判断的隐藏；关掉恢复全部。只隐藏、不改勾选、不改顺序、
+// 不改入库逻辑；卡片根节点带 data-batch-wrong，容器 class 控制显隐。
+function toggleBatchOnlyWrong(checked){ batchOnlyWrong=!!checked; const box=$('subject-list'); if(box) box.classList.toggle('batch-only-wrong',batchOnlyWrong); }
+// 取消录入（2026-12-05 19:36 Tristan 定）：放弃这批识别结果，回到错题录入
+// 首页；本批未入库的卡一次批量硬删（走 /api/questions/batch-delete，不调
+// batch-confirm），不入库、不留卡；已入库的卡不在未确认里，不动。删前确认
+// 一次，写清删几道；一批最多 200 道，分段删。
+async function cancelBatchEntry(){
+  const qs=(lastBatchIds||[]).map(id=>subjectQs.find(q=>q.id===id)).filter(Boolean);
+  const un=qs.filter(isUnconfirmed);
+  if(!un.length){ clearBatchView(); show('home'); loadHome(); loadSubject(curSubject); return; }
+  if(!confirm(`确定放弃这批识别结果？${un.length} 道题直接删掉，不进题库，删后无法恢复。`))return;
+  for(let i=0;i<un.length;i+=200){ await api('/api/questions/batch-delete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,ids:un.slice(i,i+200).map(q=>q.id)})}); }
+  clearBatchView();
+  const el=$('subject-feedback'); if(el) el.insertAdjacentHTML('beforeend',`<div class="card"><p>已取消录入，这批的 ${un.length} 道题已删除，没有入库。</p></div>`);
+  show('home'); loadHome(); loadSubject(curSubject); }
 function qStatusLabel(q){ if(q.recognition_status==='failed') return '识别失败';
   if(q.recognition_status==='confirmed'||q.recognition_status==='mastered') return q.collection_status==='collected'?'正式':'待审核';
   return '草稿'; }
@@ -794,7 +838,7 @@ function isUnconfirmed(q){ return q.collection_status!=='collected'||(q.recognit
 // 知识点 + 元信息；错解/正确答案/步骤默认不展开，点“看解析”才进
 // #steps-{id} 折叠区（showSteps 填）。未确认的题卡上多一个“确认录入”按钮，
 // 点了直接按卡上现有内容确认入库（确认接口不变）；不想要就点“删除”直接删。
-function qCard(q,home,batch){ return `<div class="card">${batch?`<label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" class="batch-cb" style="width:auto" ${batchSel.has(q.id)?'checked':''} onchange="toggleBatch(${q.id},this.checked)"> <span class="muted">选这道题（${esc(qStatusLabel(q))}）</span></label>`:''}${qStatusLabel(q)==='正式'?'':`<span class="tag warn">${esc(qStatusLabel(q))}</span> `}${q.card_no?`<span class="tag">卡号 ${esc(q.card_no)}</span> `:''}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
+function qCard(q,home,batch){ return `<div class="card"${batch?` data-batch-wrong="${(q.is_wrong===true||q.is_wrong===1)?'1':'0'}"`:''}>${qStatusLabel(q)==='正式'?'':`<span class="tag warn">${esc(qStatusLabel(q))}</span> `}${q.card_no?`<span class="tag">卡号 ${esc(q.card_no)}</span> `:''}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
   ${cleanHtml(q,true)}
   ${sliceImgHtml(q)}
   ${errLine(q)}
@@ -813,9 +857,11 @@ async function showSteps(id){ const q=await api(`/api/questions/${id}?profile=${
 async function markMastered(id,btn){ await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mastery_status:'mastered'})}); loadHome(); loadSubject(curSubject); }); }
 async function delQ(id,btn){ if(!confirm('确定删除这道错题？删后无法恢复。'))return;
   await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'DELETE'}); clearBatchView(); loadHome(); loadSubject(curSubject); }); }
-// 卡片上的批量勾选框（draftCard/qCard 里“选这道题”）：只记 batchSel，
-// 删改走卡片自己的删除按钮；学科页已不再有全选/批量删除工具栏。
-function toggleBatch(id,checked){ if(checked) batchSel.add(id); else batchSel.delete(id); }
+// 2026-12-05 19:34 Tristan 定：卡上只留一个勾选框——“录入这道题”
+// （驱动 confirmSelected 一次批量入库）。上面那个“选这道题”旧框已撤：它只往
+// 一个没人消费的集合里记 id，没有任何动作用它（批量删除已撤、录入只认录入框），
+// 点了什么用都没有，和录入框并排只会让人困惑。删改走卡片自己的删除按钮；
+// 管理页的批量勾选是另一套、真的能批量删，留着不动。
 // 草稿卡“删除”：和题库卡删除同一接口，删后卡片就地消失、无法恢复。
 async function delDraft(id,btn){ if(!confirm('确定删除这道题？删后无法恢复。'))return;
   await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'DELETE'}); const card=$('draft-'+id); if(card) card.remove(); updateConfirmBtn(); clearBatchView(); loadHome(); loadSubject(curSubject); }); }
@@ -825,7 +871,7 @@ async function loadSubject(sub){ curSubject=sub; const [s,qs]=await Promise.all(
   $('m-total').textContent=bs.total; $('m-due').textContent=bs.due; $('m-mastered').textContent=bs.mastered; $('m-rate').textContent=rate+'%';
   $('m-remind').textContent=bs.due?`今天有 ${bs.due} 道${sub}题待复习，先做最重要的一两道。`:`今天没有待复习的${sub}题。`;
   if(lastBatchIds&&lastBatchSubject&&lastBatchSubject!==sub) clearBatchView();
-  subjectQs=qs; batchSel.clear();
+  subjectQs=qs;
   renderSubjectList();
   updateConfirmBtn();
   tex($('sec-subject')); }
@@ -1560,8 +1606,8 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   // Word 文本卡没图也能识别：走纯文本识别补错因/知识点/步骤，正确答案手填。
   const textRecognize=!q.original_image&&(q.question_text||'').trim()&&!(q.correct_answer||'').trim()&&!q.needs_manual_crop&&q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered';
   const imgRecognize=q.original_sliced&&q.original_image&&!q.needs_manual_crop&&q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered';
-  return `<div class="card" id="draft-${id}"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" class="batch-cb" style="width:auto" ${batchSel.has(id)?'checked':''} onchange="toggleBatch(${id},this.checked)"> <span class="muted">选这道题（${failed?'识别失败':q.needs_manual_crop?'待人工切题':'草稿'}）</span></label><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:#14532d;font-weight:700"><input type="checkbox" class="draft-check" data-qid="${id}" ${wrong?'checked':''} ${hasText?'':'disabled'} onchange="updateConfirmBtn()" style="width:auto;margin:0"> 录入这道题（第 ${idx+1} 道）${wtag}</label>
-  <h3>${failed?'<span class="warn">AI 识别失败或未填 Key，请手动填</span>':q.needs_manual_crop?'待人工切题：还没切出单题原图':hasText?'草稿，确认后才进复习':'单题草稿（只有图，还没识别出文字）'}</h3>
+  return `<div class="card" id="draft-${id}" data-batch-wrong="${wrong?'1':'0'}"><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:#14532d;font-weight:700"><input type="checkbox" class="draft-check" data-qid="${id}" ${wrong?'checked':''} ${hasText?'':'disabled'} onchange="updateConfirmBtn()" style="width:auto;margin:0"> 录入这道题（第 ${idx+1} 道）${wtag}</label>
+  <h3>${failed?'<span class="warn">AI 识别失败或未填 Key，请手动填</span>':q.needs_manual_crop?'待人工切题：还没切出单题原图':hasText?'草稿，录入直接入库':'单题草稿（只有图，还没识别出文字）'}</h3>
   <p class="muted">请先把图片转正（文字朝上）再上传。</p>
   ${gateHtml(q)}${q.created_at?`<span class="muted">录入 ${fmtDate(q.created_at)}</span>`:''}<br>${q.needs_manual_crop&&q.source_image?cropHtml('row-'+id,q.source_image)+`<button onclick="cropSave('row-${id}',${id},this)">切出这道题</button> <button class="ghost" onclick="directRecognizeRow(${id},this)">直接识别整张图</button> <span class="muted">框选切出单题原图后才能确认；切不出来就直接识别整张图当一道题。</span>`:''}${sliceImgHtml(q)}${analysisHtml(q)}
   ${!hasText&&!failed?'<p class="muted">还没识别出文字，暂时不能确认。</p>':''}

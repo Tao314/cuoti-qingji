@@ -6,6 +6,11 @@
 相关函数（visibleQs / toggleOnlyWrong / updateBatchBar /
 toggleBatchAll / confirmAllUnconfirmed / clearUnconfirmed）一并删除；
 确认/删除仍走原接口（本批视图的卡 + 管理页）。
+
+注意：2026-12-05 19:32 Tristan 另定——识别结果区（本批视图）要加“只看错题”，
+那是新控件（id="batch-only-wrong" / toggleBatchOnlyWrong，见
+tests/test_batch_only_wrong.py），不是这里撤掉的旧学科页工具条；
+旧 id/函数名仍不得出现。
 """
 import os
 import subprocess
