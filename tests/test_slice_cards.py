@@ -3,7 +3,8 @@
   卡内直接预览切片；卡上“识别错题”再填文本，家长确认后正式录入；
 - 切不出来的区域不建空卡，整张图留 manual_crop_sources 给人工框选（/crop-new 出卡）；
 - 切题调用本身失败走单题直接识别兜底（整张图当一道题），识别失败也留卡；
-- 同一张图重复上传不重复建卡（duplicates=1，不回旧卡、不建新卡）；
+- 同一张图重复上传也照常建卡（2026-12-05 Tristan 定：重复只提醒、不拦截、
+  不合并；重复数在总览里由 duplicate-check 另算）；
 - 切题提示词在设置页可改（slice key 走 ai_prompt_configs，不动已保存的任务说明）；
 - 卡片里单题原图直接渲染（<img>，不是折叠块）；
 - 验收样本：tests/fixtures/yuwen-paper-sample.jpg（语文试卷，Tristan
@@ -304,9 +305,9 @@ def test_direct_recognize_row_fallback(monkeypatch):
     assert r.status_code == 400
 
 
-def test_reupload_same_image_no_duplicate_cards(monkeypatch):
-    """同一张图重复上传：切出的切片已在库里，不重复建卡，第二遍
-    duplicates=1、不回卡、不 500，给一句“已经传过了”。"""
+def test_reupload_same_image_builds_new_cards(monkeypatch):
+    """同一张图重复上传（2026-12-05 Tristan 定：重复只提醒、不拦截）：
+    第二遍照常切题建新卡（新 id、duplicates=0），库里多一道。"""
     _clean(1)
     _slice_one(monkeypatch)
     data = _img_bytes()
@@ -314,10 +315,10 @@ def test_reupload_same_image_no_duplicate_cards(monkeypatch):
     assert len(d1["questions"]) == 1
     before = _count()
     d2 = _upload(monkeypatch, data)
-    assert d2["questions"] == []
-    assert d2["duplicates"] == 1
-    assert "已经传过了" in d2.get("message", "")
-    assert _count() == before
+    assert len(d2["questions"]) == 1
+    assert d2["duplicates"] == 0
+    assert d2["questions"][0]["id"] != d1["questions"][0]["id"]
+    assert _count() == before + 1
 
 
 def test_reupload_failed_card_recognizes_again(monkeypatch):

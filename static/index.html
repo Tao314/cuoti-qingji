@@ -1323,13 +1323,12 @@ async function upload(){ const files=[...(($('photo')&&$('photo').files)||[])]; 
         try{ const fd=new FormData(); fd.append('profile',pid); fd.append('subject',curSubject); fd.append('file',files[i]);
           const q=await api('/api/questions/upload',{method:'POST',body:fd}); const items=normalizeDrafts(q);
           // 切题结果：切出的卡进 drafts；切不出来的整张图进 sources（人工框选卡）；
-          // 同一张图重复上传只提示，不重复建卡。
+          // 重复上传允许（2026-12-05 Tristan 定）：照常建卡，重复数只在总览里提醒。
           for(const s of (q.manual_crop_sources||[])) sources.push({source_image:s,subject:curSubject});
-          if(!items.length&&q.duplicates>0) notices.push(q.message||'这张图已经传过了，不重复建卡');
           // 一张图切出多道题：items 就是这张图的全部草稿卡；识别失败时后端也留卡
           // （recognition_status='failed'），这里只在完全没回卡时才显示失败卡。
           // 失败的 File 暂存起来，失败卡上的“重试识别”直接拿它再传一次，不用重新拍。
-          if(!items.length&&!((q.manual_crop_sources||[]).length)&&!q.duplicates){ const ri=failedUploads.length; failedUploads.push({file:files[i],profile:pid,subject:curSubject});
+          if(!items.length&&!((q.manual_crop_sources||[]).length)){ const ri=failedUploads.length; failedUploads.push({file:files[i],profile:pid,subject:curSubject});
             failures.push({name:files[i].name||('图片'+(i+1)), retryIdx:ri,
             msg:((q.recognition_warnings||[]).join('；'))||q.message||'没有识别出题目，可点重试或手动录入'}); }
           else{ drafts.push(...items); }
@@ -1362,7 +1361,7 @@ async function directEntryUpload(url,inputId,btnId,progress){
   const fbEl=$('subject-feedback'); if(fbEl) fbEl.innerHTML='<div class="card"><p>'+progress+'</p><p class="muted">不切图、不框选；录入后待家长确认，不直接进错题库。</p></div>';
   try{ const fd=new FormData(); fd.append('profile',pid); fd.append('subject',curSubject); fd.append('file',files[0]);
     const q=await api(url,{method:'POST',body:fd}); const items=normalizeDrafts(q);
-    const notices=q.duplicates?[(q.message||'这张图已经传过了，不重复建卡')]:[];
+    const notices=[];
     if(!items.length){ if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 没有识别出题目：'+esc(((q.recognition_warnings||[]).join('；'))||q.message||'请重试或手动录入')+'</p></div>'; return; }
     renderUploadFeedback([],[],notices); setBatchView(items.map(d=>d.id));  // 新草稿只进本批视图，不渲染全量列表
   }catch(e){ const m=e.message||''; const net=/Load failed|Failed to fetch|NetworkError|network|timed out/i.test(m);
@@ -1394,7 +1393,7 @@ async function paperEntryUploadAsync(inputId,btnId,progress,filesArg){
   if(fbEl) fbEl.innerHTML='<div class="card"><p>'+progress+'</p>'+_paperProgressHtml(0)+'</div>';
   try{ const fd=new FormData(); fd.append('profile',pid); fd.append('subject',curSubject); fd.append('file',files[0]);
     const q=await api('/api/questions/paper-entry-async',{method:'POST',body:fd});
-    if(q.duplicates){ renderUploadFeedback([],[],[q.message||'这张试卷已经传过了，不重复建卡']); show('home'); return; }
+    // 重复上传允许（2026-12-05 Tristan 定）：同一张图再传也建新任务，照常轮询。
     const jobId=q.job_id; if(!jobId) throw new Error('没拿到识别任务');
     const t0=Date.now(); let netErrs=0;
     while(Date.now()-t0<300000){

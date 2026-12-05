@@ -236,8 +236,9 @@ def test_recognize_card_normalizes_secondary_and_steps(monkeypatch):
     assert "solution_steps" in system
 
 
-def test_direct_entry_duplicate_and_rejects(monkeypatch):
-    """同一张图重复传：第二次只回已有的卡，不重复建卡；非图片/错科目 400。"""
+def test_direct_entry_reupload_allowed_and_rejects(monkeypatch):
+    """同一张图重复传（2026-12-05 Tristan 定：重复只提醒、不拦截）：
+    第二次照常识别建新卡（新 id、duplicates=0），库里多一道；非图片/错科目 400。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _recognize_ok())
     data = _img_bytes()
@@ -246,10 +247,10 @@ def test_direct_entry_duplicate_and_rejects(monkeypatch):
     n1 = len(client.get("/api/questions?profile=1").json())
     r2 = _post_direct(data)
     assert r2.status_code == 200, r2.text
-    assert r2.json()["duplicates"] == 1
+    assert r2.json()["duplicates"] == 0
     assert len(r2.json()["questions"]) == 1
-    assert r2.json()["questions"][0]["id"] == r1.json()["questions"][0]["id"]
-    assert len(client.get("/api/questions?profile=1").json()) == n1
+    assert r2.json()["questions"][0]["id"] != r1.json()["questions"][0]["id"]
+    assert len(client.get("/api/questions?profile=1").json()) == n1 + 1
     r = client.post("/api/questions/direct-entry", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.pdf", b"%PDF", "application/pdf")})
     assert r.status_code == 400
@@ -345,8 +346,9 @@ def test_paper_entry_failed_keeps_one_card_and_reupload_retries(monkeypatch):
     assert len(client.get("/api/questions?profile=1").json()) == 3
 
 
-def test_paper_entry_duplicate_and_rejects(monkeypatch):
-    """同一张试卷重复传：第二次回已有的 2 道，不重复建卡；非图片 400。"""
+def test_paper_entry_reupload_allowed_and_rejects(monkeypatch):
+    """同一张试卷重复传（2026-12-05 Tristan 定：重复只提醒、不拦截）：
+    第二次照常识别、再建 2 道新卡（新 id、duplicates=0），库里多 2 道；非图片 400。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper", _paper_ok())
     data = _img_bytes()
@@ -355,11 +357,11 @@ def test_paper_entry_duplicate_and_rejects(monkeypatch):
     n1 = len(client.get("/api/questions?profile=1").json())
     r2 = _post_paper(data)
     assert r2.status_code == 200, r2.text
-    assert r2.json()["duplicates"] == 2
+    assert r2.json()["duplicates"] == 0
     assert len(r2.json()["questions"]) == 2
-    assert {q["id"] for q in r2.json()["questions"]} == \
-        {q["id"] for q in r1.json()["questions"]}
-    assert len(client.get("/api/questions?profile=1").json()) == n1
+    assert {q["id"] for q in r2.json()["questions"]}.isdisjoint(
+        {q["id"] for q in r1.json()["questions"]})
+    assert len(client.get("/api/questions?profile=1").json()) == n1 + 2
     r = client.post("/api/questions/paper-entry", data={"profile": 1, "subject": "数学"},
                     files={"file": ("t.txt", b"hello", "text/plain")})
     assert r.status_code == 400

@@ -2754,19 +2754,6 @@ def _has_content(it):
                  or str(it.get("student_answer") or "").strip()))
 
 
-def _file_sha256(path: Path):
-    """文件 sha256（不存在/读不出返回 None），供切片去重用。"""
-    try:
-        import hashlib
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            for chunk in iter(lambda: f.read(65536), b""):
-                h.update(chunk)
-        return h.hexdigest()
-    except Exception:
-        return None
-
-
 def _bbox_iou(a, b):
     """两个 [x,y,w,h] 0-1000 区域的交并比（0～1），去重用。"""
     try:
@@ -2826,22 +2813,16 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
       （填空括号被填上手写答案）用 _scrub_handwriting_leak 还原成空括号；
       题目配图按 figure_bbox 裁出来存 figure_images，attachments 里记
       file_type='figure'，和原图分开。
-    去重：同一张图重复上传，已在库里的切片（文件内容相同）不重复建卡。
+    去重已取消（2026-12-05 Tristan 定）：同一张图重复上传也照常建卡，
+    只提醒、不拦截、不合并；重复数在总览里由 duplicate-check 另算。
     返回 (rows, stats)：stats={sliced: 切出的卡片数, failed: 裁失败数,
-    duplicates: 重复跳过数}。"""
+    duplicates: 0（保留字段，兼容旧调用方）}。"""
     ds = []
     whole_rels = []
     sliced_count = 0
     failed_count = 0
     dup_count = 0
     failed_sources = []  # 裁剪失败的源图（留给人工框选，不删）
-    # 已在库里的切片内容指纹：同一张图重复上传，已有的切片不重复建卡。
-    seen_hashes = set()
-    for _r in c.execute("SELECT original_image FROM questions WHERE profile_id=? "
-                        "AND original_sliced=1 AND deleted_at IS NULL", (profile,)).fetchall():
-        _h = _file_sha256(UPLOAD_DIR / (_r["original_image"] or ""))
-        if _h:
-            seen_hashes.add(_h)
     for i, (fields_i, rel, ai_raw, src_abs) in enumerate(entries):
         llm_subject = fields_i.get("subject") or subject
         if llm_subject not in allowed:
@@ -2871,17 +2852,9 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
             crop_dst = sub / f"{uuid.uuid4().hex}-crop.jpg"
             crop_path = _crop_region(Path(src_abs), fields_i.get("bbox"), crop_dst)
             if crop_path is not None and crop_path.stat().st_size > 0:
-                _h = _file_sha256(crop_path)
-                if _h and _h in seen_hashes:
-                    # 同一张图重复上传：这道题已在库里，不重复建卡。
-                    crop_path.unlink(missing_ok=True)
-                    dup_count += 1
-                    skip_row = True
-                else:
-                    if _h:
-                        seen_hashes.add(_h)
-                    orig_rel = f"{profile}/{crop_path.name}"
-                    sliced = 1
+                # 重复上传允许（2026-12-05 Tristan 定）：不比对已在库里的切片，照常建卡。
+                orig_rel = f"{profile}/{crop_path.name}"
+                sliced = 1
             else:
                 # 区域无效/裁出来是空图：不建卡片、不建空题行，只计数；
                 # 整张图留给人工框选（keep_sources），框选切好后走 crop-new 出卡片。
@@ -3060,45 +3033,6 @@ def _slice_regions_to_entries(regions, rel, ai_raw, src_abs):
             continue
         entries.append((_slice_entry_fields(r), rel, ai_raw, src_abs))
     return entries, failed
-
-
-def _find_same_image_draft(c, profile, path):
-    """同一张图重复上传：按文件内容找已在库里的单题原图行（original_sliced=1），
-    找到返回最新一行 dict，否则 None。识别失败的草稿不算：重传同一张图要
-    再认一次，而不是把失败卡原样顶回来。"""
-    h = _file_sha256(path)
-    if not h:
-        return None
-    for r in c.execute("SELECT * FROM questions WHERE profile_id=? AND original_sliced=1 "
-                       "AND recognition_status<>'failed' AND deleted_at IS NULL"
-                       " ORDER BY id DESC", (profile,)).fetchall():
-        if _file_sha256(UPLOAD_DIR / (r["original_image"] or "")) == h:
-            d = row2dict(r)
-            d["recognition_warnings"] = []
-            return d
-    return None
-
-
-def _find_same_image_rows(c, profile, path):
-    """同一张图重复上传：按文件内容找已在库里、识别没失败的原图行（整页
-    录入一题多行，都要找回来；单题只有一行）。返回 [row dict, ...]，
-    没有返回 []。识别失败的草稿不算：重传同一张图要再认一次。
-    整页录入的行 original_image 为空、整页图只记在 source_image 里，
-    去重也要比 source_image；老行/单题行仍比 original_image。"""
-    h = _file_sha256(path)
-    if not h:
-        return []
-    out = []
-    for r in c.execute("SELECT * FROM questions WHERE profile_id=? "
-                       "AND (original_sliced=1 OR source_image<>'') "
-                       "AND recognition_status<>'failed' AND deleted_at IS NULL"
-                       " ORDER BY id", (profile,)).fetchall():
-        if any(_file_sha256(UPLOAD_DIR / (rel or "")) == h
-               for rel in (r["original_image"], r["source_image"])):
-            d = row2dict(r)
-            d["recognition_warnings"] = []
-            out.append(_with_analysis_block(d))
-    return out
 
 
 def _with_analysis_block(d):
@@ -3444,17 +3378,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         large_warning = _large_image_warning(len(raw))
         if large_warning:
             warnings.append(large_warning)
-        # 同一张图重复上传：已在库里的直接回那张卡，不重复建卡。
-        with conn() as c:
-            dup = _find_same_image_draft(c, profile, sub / name)
-        if dup is not None:
-            (sub / name).unlink(missing_ok=True)
-            return {"questions": [dup], **dup,
-                    "sliced_count": 0, "sliced_failed": 0,
-                    "duplicates": 1, "manual_crop_sources": [],
-                    "recognition_status": dup["recognition_status"],
-                    "recognition_warnings": [],
-                    "message": "这张图已经传过了，不重复建卡"}
+        # 重复上传允许（2026-12-05 Tristan 定）：不再查重拦截，照常切题建卡。
         try:
             slice_res = await llm_mod.vision_slice_regions(str(sub / name), config=cfg)
         except Exception:
@@ -3492,8 +3416,6 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     # 再加 questions 数组；sliced_count 是切出的卡片数（兜底直认时是建卡数），
     # manual_crop_sources 是切不出来留给人工框选的整张图（框选走 /crop-new）。
     message = warnings[0] if warnings else ""
-    if not drafts and dup_total:
-        message = "这张图已经传过了，不重复建卡"
     return {"questions": drafts, **(drafts[0] if drafts else {}),
             "sliced_count": len(drafts), "sliced_failed": failed_count,
             "duplicates": dup_total, "manual_crop_sources": manual_crop_sources,
@@ -3532,14 +3454,7 @@ async def direct_entry_question(profile: int = Form(...), subject: str = Form("�
     sub, name, rel, orient_status = _direct_entry_save_image(
         profile, raw, _ext)
     large_warning = _large_image_warning(len(raw))
-    with conn() as c:
-        dup = _find_same_image_draft(c, profile, sub / name)
-    if dup is not None:
-        (sub / name).unlink(missing_ok=True)
-        dup = _with_analysis_block(dup)
-        return {"questions": [dup], **dup, "duplicates": 1,
-                "recognition_status": dup["recognition_status"],
-                "recognition_warnings": [], "message": "这张图已经传过了，不重复建卡"}
+    # 重复上传允许（2026-12-05 Tristan 定）：不再查重拦截，照常识别建卡。
     cfg = settings.get_llm_config()
     with conn() as c:
         q = _insert_single_draft(c, profile, subject, rel, orient_status)
@@ -3641,13 +3556,13 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
     视觉一次给全：题目文本、孩子答案、判对错、正确答案、题目自己的配图区域、
     错因和知识点（只在答错时给）；不补步骤。AI 给什么就原样归类进卡，缺的留空。不切图、不预处理图片、不人工框选；整页图不存作原图
     （original_image 留空、卡片里不显示整页图，核对靠识别出的文本，不靠图），
-    只记 source_image 作去重锚点；题目自己的配图按 AI 给的 figure_bbox 从整页图
+    只记 source_image 作来源记录；题目自己的配图按 AI 给的 figure_bbox 从整页图
     里截出来存 figure_images，没有配图/截不出来就不建图、不拿整页图冒充。
     每道进待确认（recognition_status='draft'、collection_status=
     'pending_collected'），家长逐道确认后才正式入库。整页识别失败也返回 200：
     只留一张 failed 卡（整页图在，卡上可点“识别错题”重试或手动填——没有识别出
     任何文本，图是唯一参照，这是唯一留整页图的地方），不建空题；
-    重传同一张图会再认一次（失败卡不算重复）。"""
+    重传同一张图会再认一次、再建一套卡（2026-12-05 Tristan 定：重复只提醒、不拦截）。"""
     with conn() as c:
         prof = get_profile(c, profile)
     if subject not in profile_subjects(prof):
@@ -3662,14 +3577,7 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
     sub, name, rel, orient_status = _direct_entry_save_image(
         profile, raw, _ext)
     large_warning = _large_image_warning(len(raw))
-    with conn() as c:
-        dups = _find_same_image_rows(c, profile, sub / name)
-    if dups:
-        (sub / name).unlink(missing_ok=True)
-        return {"questions": dups, **dups[0], "recognized_count": len(dups),
-                "sliced_count": 0, "duplicates": len(dups), "manual_crop_sources": [],
-                "recognition_status": dups[0]["recognition_status"],
-                "recognition_warnings": [], "message": "这张试卷已经传过了，不重复建卡"}
+    # 重复上传允许（2026-12-05 Tristan 定）：不再查重拦截，照常识别建卡。
     rows, warnings, status = await _paper_recognize_and_insert(
         prof, profile, subject, sub, name, rel, orient_status, large_warning)
     if status == "failed":
@@ -3691,10 +3599,11 @@ async def paper_entry_async(profile: int = Form(...), subject: str = Form("数�
     """整页录入（异步，2026-12-04：修 iPhone 上传 Load failed）：
     整页识别最长 150 秒，同步等结果时手机浏览器 60 秒没收到数据就断连
     （Safari 报 Load failed）、反代默认 60 秒也断——同步接口在手机上
-    根本走不完。改成：这一步只收图、落盘、查重、建 paper_jobs 任务，
+    根本走不完。改成：这一步只收图、落盘、建 paper_jobs 任务，
     秒回 job_id；Worker 在后台认（_process_paper_jobs_once），前端拿
     job_id 轮询 /api/questions/paper-entry-status，认完自动出现。
-    重复图直接回已有的题、不建任务；失败时 Worker 只留一张 failed 卡，
+    重复上传允许（2026-12-05 Tristan 定）：同一张图再传也建新任务、再建一套卡，
+    只在总览里提醒重复；失败时 Worker 只留一张 failed 卡，
     状态接口回 failed，前端刷新后卡上可点“重试识别”。"""
     with conn() as c:
         prof = get_profile(c, profile)
@@ -3709,13 +3618,7 @@ async def paper_entry_async(profile: int = Form(...), subject: str = Form("数�
     raw, _ext = _decode_upload_image(raw, filename)
     sub, name, rel, orient_status = _direct_entry_save_image(
         profile, raw, _ext)
-    with conn() as c:
-        dups = _find_same_image_rows(c, profile, sub / name)
-    if dups:
-        (sub / name).unlink(missing_ok=True)
-        return {"job_id": None, "status": "duplicate", "questions": dups, **dups[0],
-                "recognized_count": len(dups), "duplicates": len(dups),
-                "recognition_warnings": [], "message": "这张试卷已经传过了，不重复建卡"}
+    # 重复上传允许（2026-12-05 Tristan 定）：不再查重拦截，照常建任务。
     with conn() as c:
         cur = c.execute("INSERT INTO paper_jobs (profile_id, subject, image_rel, orientation_status) "
                         "VALUES (?,?,?,?)", (profile, subject, rel, orient_status))

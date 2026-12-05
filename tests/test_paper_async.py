@@ -2,9 +2,10 @@
 - 根因：整页识别最长 150 秒，同步等结果时手机浏览器 60 秒没收到数据
   就断连（Safari 报 Load failed）、反代默认 60 秒也断；同步接口在手机
   上根本走不完。思考开关两边一样，不是差异（2026-12-04 20:22 纠正）。
-- 修法：POST /api/questions/paper-entry-async 只收图、落盘、查重、建
+- 修法：POST /api/questions/paper-entry-async 只收图、落盘、建
   paper_jobs 任务，秒回 job_id；Worker 在后台认（_process_paper_jobs_once），
   前端拿 job_id 轮询 /api/questions/paper-entry-status，认完自动出现。
+  重复上传允许（2026-12-05 Tristan 定）：同一张图再传也建新任务、再建一套卡。
 - 同步 /api/questions/paper-entry 保留（桌面端/测试/兼容），前端手机端
   不再走它；失败时 Worker 只留一张 failed 卡，卡上可重试识别。
 _llm 层全部 mock，不联网、不用真 Key。
@@ -181,20 +182,26 @@ def test_worker_failure_leaves_failed_card(monkeypatch):
     assert row[0] == "failed"
 
 
-def test_duplicate_upload_returns_existing_without_new_job(monkeypatch):
-    """同一张图传两次：第二次直接回已有的题、不建新任务。"""
+def test_duplicate_upload_builds_new_job(monkeypatch):
+    """同一张图传两次（2026-12-05 Tristan 定：重复只提醒、不拦截）：
+    第二次也建新任务、再认出 2 道新卡，paper_jobs 共 2 条。"""
     _mock_llm(monkeypatch)
     _clean(1)
     data = _img_bytes()
     first = _post_async(data).json()
     assert first["job_id"]
-    _poll_status(first["job_id"])
+    st1 = _poll_status(first["job_id"])
+    assert st1["status"] == "success" and len(st1["question_ids"]) == 2
     second = _post_async(data).json()
-    assert second["duplicates"] == 2, second
-    assert not second.get("job_id")
+    assert second["duplicates"] == 0, second
+    assert second.get("job_id") and second["job_id"] != first["job_id"]
+    assert second["status"] == "pending"
+    st2 = _poll_status(second["job_id"])
+    assert st2["status"] == "success" and len(st2["question_ids"]) == 2
+    assert set(st2["question_ids"]).isdisjoint(set(st1["question_ids"]))
     with appmod.conn() as c:
         n = c.execute("SELECT COUNT(*) FROM paper_jobs WHERE profile_id=1").fetchone()[0]
-    assert n == 1
+    assert n == 2
 
 
 def test_status_404_for_unknown_job():

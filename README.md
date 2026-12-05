@@ -50,6 +50,7 @@
 - 修复：重复上传全去重时上传接口 500——`_save_draft_rows` 返回空时 `**ds[0]` 越界，改成回“已经切过卡片了”+ duplicates 计数，不建卡
 - 测试图：tests/fixtures/ 三张公开样本（2026-12-04 Tristan 批进公开库）：语文 yuwen-paper-sample.jpg、科学 science-sound-1.jpg、science-sound-2.jpg；整页识别原图直传（2026-12-04 23:52 Tristan 定：不切条、不做任何图片处理），新版提示词回归 tests/test_paper_prompt_align.py
 - 测试：283 项全过（旧 279，方向测试删 5、切题新测 9）
+- 改：重复上传允许（2026-12-05 Tristan 定：重复只提醒、不拦截、不合并）——整页/单题/切题三路上传同一张图都照常建卡，查重拦截分支已拆；重复数只在总览里由 duplicate-check 另算（“X 道在题库内有相同题目”）
 
 版本号同步：`APP_VERSION` + `RELEASE_DATE`（app.py，升版本时只改这两处）/ README 本节 / `/api/health` 的 `version` + `released_at` 字段；前端页脚和设置页从 `/api/health` 读，不写死在页面里。
 
