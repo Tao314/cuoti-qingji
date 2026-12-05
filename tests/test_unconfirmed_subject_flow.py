@@ -6,8 +6,8 @@
   表头有一键全部录入、清空未确认、批量删除。
 - 删不掉的根因（复现见 /tmp/repro_delete.py）：待审校卡片只有“编辑”按钮，
   根本没有删除按钮；草稿卡也没有删除按钮；后端对未确认题无状态拦截，
-  管理员单删/批量删草稿+失败题都是 200、进回收站、可恢复；单删/批量删/
-  回收站仍是 require_admin，普通用户 403（test_auth 写死的口径，不擅自改）。
+  单删/批量删草稿+失败题都是 200、进回收站、可恢复；单删/批量删/
+  回收站不分权限（2026-12-05 18:19 Tristan 定：任何账号都能删）。
 - 未确认草稿只在学科页错题列表里显示（2026-12-03 修草稿跨学科泄露）：
   全局 #draft 已删，loadSubject 一次按当前学科拉题，未确认的渲染草稿卡、
   已确认的渲染题库卡，同一道题只出现一次；#subject-feedback 只放上传反馈等
@@ -87,8 +87,10 @@ def _listed(profile=1):
     return {q["id"] for q in client.get(f"/api/questions?profile={profile}&subject=数学").json()}
 
 
-def _trashed(profile=1):
-    return {q["id"] for q in client.get(f"/api/admin/trash?profile={profile}").json()}
+def _gone(*ids):
+    """库里整行没了（直接删，回收站已取消）。"""
+    with appmod.conn() as c:
+        return all(c.execute("SELECT COUNT(*) FROM questions WHERE id=?", (i,)).fetchone()[0] == 0 for i in ids)
 
 
 def test_subject_list_shows_unconfirmed_but_today_only_confirmed():
@@ -108,24 +110,21 @@ def test_subject_list_shows_unconfirmed_but_today_only_confirmed():
     assert draft["id"] in {q["id"] for q in r.json()}
 
 
-def test_single_delete_unconfirmed_goes_to_trash_and_restores():
-    """单删未确认题：进回收站、可恢复（修的就是待审校里删不掉）。"""
+def test_single_delete_unconfirmed_hard_deletes():
+    """单删未确认题：直接删、删后无法恢复（回收站已取消）。"""
     _clean()
     draft = _mk("待删草稿题 2(x+3)=14")
     failed = _mk("待删失败题 3(x+1)=9", failed=True)
     r = client.delete(f"/api/questions/{draft['id']}?profile=1")
     assert r.status_code == 200, r.text
-    assert draft["id"] not in _listed() and draft["id"] in _trashed()
-    r = client.post(f"/api/admin/trash/{draft['id']}/restore")
-    assert r.status_code == 200, r.text
-    assert draft["id"] in _listed() and draft["id"] not in _trashed()
-    # 识别失败的题同样能单删进回收站
+    assert draft["id"] not in _listed() and _gone(draft["id"])
+    # 识别失败的题同样能单删直接删
     assert client.delete(f"/api/questions/{failed['id']}?profile=1").status_code == 200
-    assert failed["id"] in _trashed()
+    assert _gone(failed["id"])
 
 
-def test_batch_delete_unconfirmed_goes_to_trash():
-    """批量删未确认题：草稿+失败混着删，都进回收站（清空未确认走同一接口）。"""
+def test_batch_delete_unconfirmed_hard_deletes():
+    """批量删未确认题：草稿+失败混着删，全部直接删（回收站已取消）。"""
     _clean()
     draft = _mk("批量草稿题 2(x+3)=14")
     failed = _mk("批量失败题 3(x+1)=9", failed=True)
@@ -135,18 +134,19 @@ def test_batch_delete_unconfirmed_goes_to_trash():
     assert r.status_code == 200, r.text
     assert r.json()["deleted"] == 3
     assert not ({draft["id"], failed["id"], formal["id"]} & _listed())
-    assert {draft["id"], failed["id"], formal["id"]} <= _trashed()
+    assert _gone(draft["id"], failed["id"], formal["id"])
 
 
-def test_viewer_cannot_delete():
-    """删/批量删仍只认管理员（test_auth 写死的口径）：普通用户 403，题还在。"""
+def test_viewer_can_delete():
+    """删/批量删不分权限（2026-12-05 18:19 Tristan 定）：普通用户 200，题没了。"""
     _clean()
-    draft = _mk("普通用户删不了的题 2(x+3)=14")
+    draft = _mk("普通用户也能删的题 2(x+3)=14")
+    draft2 = _mk("普通用户批量删的题 3(x+1)=9")
     viewer = _viewer()
-    assert viewer.delete(f"/api/questions/{draft['id']}?profile=1").status_code == 403
+    assert viewer.delete(f"/api/questions/{draft['id']}?profile=1").status_code == 200
     assert viewer.post("/api/questions/batch-delete",
-                       json={"profile": 1, "ids": [draft["id"]]}).status_code == 403
-    assert draft["id"] in _listed()
+                       json={"profile": 1, "ids": [draft2["id"]]}).status_code == 200
+    assert draft["id"] not in _listed() and draft2["id"] not in _listed()
 
 
 def test_confirm_from_subject_card_flow():
@@ -160,38 +160,48 @@ def test_confirm_from_subject_card_flow():
 
 
 def test_frontend_no_reviewq_and_subject_handles_unconfirmed():
-    """前端：待审校页彻底没了；学科页卡片/表头接手确认+删除+批量操作。"""
+    """前端：待审校页彻底没了；未确认题的处理口是首页本次录入的卡
+    （本批视图），录入直接入库；旧学科页工具栏（一键全部录入、清空未确认、
+    批量删除）已随已入库卡列表一起撤掉；2026-12-05 17:37 Tristan 定：
+    错题卡不需要待确认，逐张确认按钮和确认入库关口都已去掉。"""
     assert 'data-page="reviewq"' not in HTML and 'id="sec-reviewq"' not in HTML
     assert "loadReviewQueue" not in HTML and "reviewq-count" not in HTML
     assert "/api/admin/review-queue" not in HTML
     assert "isUnconfirmed" in HTML
-    # 题库卡“确认录入”走原 /confirm 接口；草稿卡/题库卡删除走原单删接口
-    assert "confirmFromCard" in HTML and "确认录入" in HTML
-    assert "/api/questions/${id}/confirm" in HTML
+    # 录入只走本批视图的 confirmSelected → /batch-confirm，直接入库；
+    # 逐张“确认录入”按钮（confirmFromCard）已随待确认视图一起去掉；
+    # 草稿卡/题库卡删除走原单删接口
+    assert "confirmFromCard" not in HTML and "mgConfirmQ" not in HTML
+    assert "confirmSelected" in HTML and "api('/api/questions/batch-confirm'" in HTML
     assert "delDraft" in HTML and "delQ" in HTML
-    # 表头：一键全部录入、清空未确认、批量删除
-    assert 'id="btn-confirm-all-unconfirmed"' in HTML and "confirmAllUnconfirmed" in HTML
-    assert 'id="btn-clear-unconfirmed"' in HTML and "clearUnconfirmed" in HTML
-    assert 'id="batch-del-btn"' in HTML and "batchDelete" in HTML
-    # 一键全部录入的跳过规则：识别失败、没题干、没正确答案、待人工切题
+    # 旧工具栏不在了：批量确认只走本批视图的 confirmSelected，批量删除只在管理页
+    assert 'id="btn-confirm-all-unconfirmed"' not in HTML and "confirmAllUnconfirmed" not in HTML
+    assert 'id="btn-clear-unconfirmed"' not in HTML and "clearUnconfirmed" not in HTML
+    assert 'id="batch-del-btn"' not in HTML and "batchDelete" not in HTML
+    assert "confirmSelected" in HTML and "mgBatchDelete" in HTML
+    # 2026-12-05 17:37 Tristan 定：确认入库关口已去掉，卡上逐张
+    # “确认录入”按钮和“没题干/没单题原图”拦提示都没了；识别失败的卡
+    # 留着可重试（recognition_status='failed'）
     assert "recognition_status==='failed'" in HTML
-    assert "没题干" in HTML and "没正确答案" in HTML and "待人工切题" in HTML
-    assert "已录入 ${ok} 道，跳过 ${skipped.length} 道" in HTML
-    # 清空未确认：确认框说清数量、进回收站可恢复，走批量删除接口
-    assert "删后进回收站、可恢复" in HTML
+    assert "还没题干" not in HTML and "还没有单题原图" not in HTML
+    # 删除直接删、删后无法恢复，走批量删除接口（管理页）
+    assert "删后无法恢复" in HTML
     assert "'/api/questions/batch-delete'" in HTML
 
 
 def test_frontend_drafts_only_on_subject_page():
-    """未确认草稿只在学科页错题列表里显示：全局 #draft 已删，草稿由 loadSubject
-    按当前学科拉了渲染进错题列表；上传反馈只进学科页内的 subject-feedback。"""
+    """未确认草稿只在首页错题录入页的本次录入视图里显示（本批新卡）：全局
+    #draft 已删，草稿由录入线记下本批 id、loadSubject 按当前学科拉了只进
+    本批视图渲染；上传反馈只进首页内的 subject-feedback；没有本批视图时
+    不渲染任何已入库卡，已入库的卡去错题库看。"""
     assert 'id="draft"' not in HTML and "loadDrafts" not in HTML
     assert "renderDrafts" not in HTML and "ensureConfirmBtn" not in HTML
-    # 反馈区在学科页 section 内、错题列表上方；草稿卡只由 loadSubject 渲染
-    assert HTML.index('id="sec-subject"') < HTML.index('id="subject-feedback"') < HTML.index('id="subject-list"')
+    # 反馈区在首页 section 内、本批呈现区上方；草稿卡只由本批视图渲染
+    assert HTML.index('id="sec-home"') < HTML.index('id="subject-feedback"') < HTML.index('id="subject-list"')
+    assert HTML.index('id="subject-list"') < HTML.index('id="sec-subject"')
     assert "isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)" in HTML
     assert "/api/questions?profile=${pid}&subject=${encodeURIComponent(sub)}" in HTML
-    # 上传/直接录入完先写上传反馈、再回学科页由 loadSubject 渲染新草稿，不回首页
+    # 上传/直接录入完先写上传反馈、再记本批 id 进本批视图，呈现就在首页
     assert "renderUploadFeedback(failures,sources,notices);" in HTML
-    assert "renderUploadFeedback([],[],notices); showSubject(curSubject);" in HTML
-    assert "show('home'); }" not in HTML
+    assert "renderUploadFeedback([],[],notices); setBatchView(items.map" in HTML
+    assert "setBatchView(items.map" in HTML

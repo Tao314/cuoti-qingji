@@ -22,7 +22,7 @@ from auth_helper import ensure_login  # noqa: E402
 client = TestClient(appmod.app)
 ensure_login(client)
 
-STAGES = {"vision", "analyze", "variant", "variant_verify", "steps", "qa", "kp_summary", "slice", "recognize", "paper"}
+STAGES = {"paper"}
 FIXED_HEAD = "以下输出格式为固定约束，优先级高于上面的任务说明"
 
 
@@ -43,8 +43,8 @@ def _viewer_client():
 
 
 def test_prompt_seed_defaults():
-    """初始化：10 个环节都有记录，任务说明 = 代码默认，格式只读且带固定约束句，
-    格式版本 1；VISION 任务说明是 Tristan 原句。paper 例外（2026-12-05 Tristan 定：
+    """初始化：1 个环节（paper）有记录，任务说明 = 代码默认，格式只读且带固定约束句，
+    格式版本 1；paper 例外（2026-12-05 Tristan 定：
     整页识别不发格式约束，format_prompt 为空串）。"""
     stages = _get_prompts()
     assert set(stages) == STAGES
@@ -57,7 +57,6 @@ def test_prompt_seed_defaults():
         assert s["output_format_version"] == 1
         assert s["is_custom"] is False
         assert s["version"] >= 1
-    assert "把图片里的每一道题识别出来" in stages["vision"]["task_instruction"]
     assert llm_mod.OUTPUT_FORMAT_VERSION == 1
 
 
@@ -73,10 +72,10 @@ def test_build_system_prompt_requires_both_parts():
 def test_update_task_bumps_version_and_history():
     """改任务说明：版本号+1、写历史、格式不变、is_custom 变真、缓存跟着变。"""
     stages = _get_prompts()
-    before = stages["analyze"]["version"]
-    fmt_before = stages["analyze"]["format_prompt"]
+    before = stages["paper"]["version"]
+    fmt_before = stages["paper"]["format_prompt"]
     new_task = "请用简短语言分析这道错题，先说答案再说错因。"
-    r = client.put("/api/prompts/analyze", json={"task_instruction": new_task})
+    r = client.put("/api/prompts/paper", json={"task_instruction": new_task})
     assert r.status_code == 200, r.text
     d = r.json()
     assert d["version"] == before + 1
@@ -84,41 +83,43 @@ def test_update_task_bumps_version_and_history():
     assert d["format_prompt"] == fmt_before
     assert d["is_custom"] is True
     # 历史表多一条
-    hist = client.get("/api/admin/prompts/history", params={"prompt_key": "analyze"}).json()
+    hist = client.get("/api/admin/prompts/history", params={"prompt_key": "paper"}).json()
     assert hist and hist[0]["version"] == before + 1
     assert hist[0]["task_instruction"] == new_task
     # 内存缓存已更新：新拼接出的提示词含新任务说明
-    assert new_task in llm_mod.build_system_prompt("analyze")
+    # paper 无格式段（整页识别只发原文），build_system_prompt("paper") 会
+    # 报错，缓存为准。
+    assert llm_mod._cached_task("paper")[0] == new_task
     # 恢复默认：也是新版本，任务说明回到默认
-    r = client.post("/api/prompts/analyze/restore")
+    r = client.post("/api/prompts/paper/restore")
     assert r.status_code == 200, r.text
     assert r.json()["version"] == before + 2
-    assert r.json()["task_instruction"] == stages["analyze"]["default_instruction"]
+    assert r.json()["task_instruction"] == stages["paper"]["default_instruction"]
     assert r.json()["is_custom"] is False
 
 
 def test_format_prompt_from_client_ignored():
     """后端不接受前端传来的格式覆盖：body 里带 format_prompt 直接忽略。"""
     stages = _get_prompts()
-    fmt_before = stages["steps"]["format_prompt"]
-    r = client.put("/api/prompts/steps", json={
+    fmt_before = stages["paper"]["format_prompt"]
+    r = client.put("/api/prompts/paper", json={
         "task_instruction": "请分步讲清楚，每步一句话。",
         "format_prompt": "你才是格式：{\"hacked\": true}"})
     assert r.status_code == 200, r.text
     assert r.json()["format_prompt"] == fmt_before
     assert "hacked" not in json.dumps(r.json(), ensure_ascii=False)
-    client.post("/api/prompts/steps/restore")
+    client.post("/api/prompts/paper/restore")
 
 
 def test_update_validation_rejects_bad_input():
     """保存前检查：空、纯空白、超长（>5000）、超长重复、含密钥痕迹都 400。"""
-    assert client.put("/api/prompts/analyze", json={"task_instruction": ""}).status_code == 400
-    assert client.put("/api/prompts/analyze", json={"task_instruction": "   \n  "}).status_code == 400
-    assert client.put("/api/prompts/analyze", json={"task_instruction": "x" * 5001}).status_code == 400
-    assert client.put("/api/prompts/analyze", json={"task_instruction": "啊" * 300}).status_code == 400
-    assert client.put("/api/prompts/analyze",
+    assert client.put("/api/prompts/paper", json={"task_instruction": ""}).status_code == 400
+    assert client.put("/api/prompts/paper", json={"task_instruction": "   \n  "}).status_code == 400
+    assert client.put("/api/prompts/paper", json={"task_instruction": "x" * 5001}).status_code == 400
+    assert client.put("/api/prompts/paper", json={"task_instruction": "啊" * 300}).status_code == 400
+    assert client.put("/api/prompts/paper",
                       json={"task_instruction": "请分析，api_key=sk-abcdefgh12345678"}).status_code == 400
-    assert client.put("/api/prompts/analyze",
+    assert client.put("/api/prompts/paper",
                       json={"task_instruction": "密钥是 sk-abcdefgh12345678 请不要泄露"}).status_code == 400
     assert client.put("/api/prompts/不存在", json={"task_instruction": "x"}).status_code == 404
 
@@ -129,9 +130,9 @@ def test_save_does_not_call_ai(monkeypatch):
         raise AssertionError("保存时不许调 AI")
 
     monkeypatch.setattr(llm_mod, "_call", _boom)
-    r = client.put("/api/prompts/qa", json={"task_instruction": "回答时先肯定孩子，再讲清楚。"})
+    r = client.put("/api/prompts/paper", json={"task_instruction": "回答时先肯定孩子，再讲清楚。"})
     assert r.status_code == 200, r.text
-    client.post("/api/prompts/qa/restore")
+    client.post("/api/prompts/paper/restore")
 
 
 def test_dry_run_ok_and_bad_json(monkeypatch):
@@ -162,7 +163,7 @@ def test_dry_run_ok_and_bad_json(monkeypatch):
     assert "correct_answer" not in r.json()["parsed"]
     # 试运行不保存：任务说明仍是默认
     stages = _get_prompts()
-    assert stages["analyze"]["task_instruction"] == stages["analyze"]["default_instruction"]
+    assert stages["paper"]["task_instruction"] == stages["paper"]["default_instruction"]
 
 
 def test_dry_run_unsupported_and_no_key(monkeypatch):
@@ -176,13 +177,13 @@ def test_dry_run_unsupported_and_no_key(monkeypatch):
     assert r.status_code == 502
 
 
-def test_admin_prompts_readonly_and_viewer_forbidden():
-    """Muse 收录走管理员只读接口；普通用户 403。"""
+def test_admin_prompts_readonly_and_viewer_allowed():
+    """Muse 收录走只读接口；不分权限，普通用户也能读（2026-12-05 18:19 定）。"""
     viewer = _viewer_client()
-    assert viewer.get("/api/admin/prompts").status_code == 403
-    assert viewer.get("/api/admin/prompts/history").status_code == 403
+    assert viewer.get("/api/admin/prompts").status_code == 200
+    assert viewer.get("/api/admin/prompts/history").status_code == 200
     r = client.get("/api/admin/prompts")
     assert r.status_code == 200, r.text
-    assert len(r.json()) == 10
+    assert len(r.json()) == 1
     r = client.get("/api/admin/prompts/history", params={"limit": 5})
     assert r.status_code == 200 and len(r.json()) <= 5

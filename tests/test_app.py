@@ -72,10 +72,12 @@ def test_upload_without_key_creates_failed_draft_for_retry():
 
 
 def test_confirm_requires_question_and_answer():
+    # 2026-12-05 17:37 Tristan 定：错题卡不需要待确认，录入直接入库，
+    # 空题干/空答案也不再拦（进库后在错题管理里编辑补）。
     q = _mk(confirm=False)
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=1",
                     json={"question_text": "", "correct_answer": ""})
-    assert r.status_code == 400
+    assert r.status_code == 200, r.text
 
 
 def test_isolation_other_profile_cannot_read_or_review():

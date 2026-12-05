@@ -206,9 +206,10 @@ def test_upload_recognize_failed_keeps_card_and_manual_crop_rows_block_gates(mon
     queue = client.get("/api/admin/review-queue?profile=1").json()
     got = [x for x in queue if x["id"] == q1]
     assert got and got[0]["review_reason"] == "待人工切题"
+    # 2026-12-05 17:37 Tristan 定：待人工切题不再拦 /confirm 入库
     r = client.post(f"/api/questions/{q1}/confirm?profile=1", json={
         "question_text": "第一题：2+3=?", "correct_answer": "5"})
-    assert r.status_code == 400
+    assert r.status_code == 200, r.text
     r = client.post(f"/api/admin/review/{q1}/muse",
                     json={"profile": 1, "action": "approve"})
     assert r.status_code == 400
@@ -490,34 +491,35 @@ def test_prompt_two_part_vision_and_seed_upgrade():
     assert "判题" not in llm_mod.build_system_prompt("analyze")
     assert "对错" not in llm_mod.build_system_prompt("analyze")
 
+    # 2026-12-05：设置区只留 paper 一套，种子升级只测 paper 行
     with appmod.conn() as c:
         pre = c.execute("SELECT task_instruction, default_instruction, version"
-                        " FROM ai_prompt_configs WHERE prompt_key='vision'").fetchone()
+                        " FROM ai_prompt_configs WHERE prompt_key='paper'").fetchone()
         pre_task, pre_default, pre_ver = pre["task_instruction"], pre["default_instruction"], pre["version"]
         # 模拟旧默认：没被家长改过的行
         c.execute("UPDATE ai_prompt_configs SET task_instruction='OLD', default_instruction='OLD',"
-                  " version=1 WHERE prompt_key='vision'")
+                  " version=1 WHERE prompt_key='paper'")
         appmod._seed_prompt_configs(c)
         row = c.execute("SELECT task_instruction, default_instruction, version"
-                        " FROM ai_prompt_configs WHERE prompt_key='vision'").fetchone()
-        assert row["task_instruction"] == llm_mod.TASK_PROMPTS["vision"]
-        assert row["default_instruction"] == llm_mod.TASK_PROMPTS["vision"]
+                        " FROM ai_prompt_configs WHERE prompt_key='paper'").fetchone()
+        assert row["task_instruction"] == llm_mod.TASK_PROMPTS["paper"]
+        assert row["default_instruction"] == llm_mod.TASK_PROMPTS["paper"]
         assert row["version"] == 2
-        hist = c.execute("SELECT * FROM ai_prompt_history WHERE prompt_key='vision'"
-                         " AND version=2").fetchone()
-        assert hist and hist["changed_by"] == "system"
+        hist = c.execute("SELECT * FROM ai_prompt_history WHERE prompt_key='paper'"
+                         " AND version=2 AND changed_by='system'").fetchone()
+        assert hist
         # 模拟家长改过：task 不动，只更新 default
         c.execute("UPDATE ai_prompt_configs SET task_instruction='家长改的'"
-                  " WHERE prompt_key='vision'")
+                  " WHERE prompt_key='paper'")
         appmod._seed_prompt_configs(c)
         row = c.execute("SELECT task_instruction, default_instruction, version"
-                        " FROM ai_prompt_configs WHERE prompt_key='vision'").fetchone()
+                        " FROM ai_prompt_configs WHERE prompt_key='paper'").fetchone()
         assert row["task_instruction"] == "家长改的"
-        assert row["default_instruction"] == llm_mod.TASK_PROMPTS["vision"]
+        assert row["default_instruction"] == llm_mod.TASK_PROMPTS["paper"]
         assert row["version"] == 2
         # 恢复现场：回填改动前的值
         c.execute("UPDATE ai_prompt_configs SET task_instruction=?, default_instruction=?,"
-                  " version=? WHERE prompt_key='vision'", (pre_task, pre_default, pre_ver))
+                  " version=? WHERE prompt_key='paper'", (pre_task, pre_default, pre_ver))
         appmod._seed_prompt_configs(c)
 
 

@@ -210,7 +210,7 @@ def test_frontend_paper_entry_goes_async():
     assert "paperEntryUploadAsync" in html
     assert "/api/questions/paper-entry-async" in html
     assert "/api/questions/paper-entry-status?job_id=" in html
-    assert "cameraPaperEntry(this)" in html
+    assert "confirmEntryPreview(this)" in html
     assert "setTimeout(r,3000)" in html
 
 

@@ -278,7 +278,7 @@ def test_self_check_all_ok():
     b = r.json()
     assert b["ok"] is True
     keys = [i["key"] for i in b["items"]]
-    assert keys == ["health", "questions", "review", "trash"]
+    assert keys == ["health", "questions", "review"]
     assert all(i["ok"] for i in b["items"])
     assert all(i["detail"] for i in b["items"])
 
@@ -292,26 +292,52 @@ def test_self_check_bad_profile_explains_reason():
     assert by_key["health"]["ok"] is True  # 健康检查本身没坏
     assert by_key["questions"]["ok"] is False and by_key["questions"]["reason"]
     assert by_key["review"]["ok"] is False and by_key["review"]["reason"]
-    assert by_key["trash"]["ok"] is False and by_key["trash"]["reason"]
+    assert "trash" not in by_key  # 回收站已取消，自检不再有这一项
 
 
-# ---------- 权限：测试端口只给管理员 ----------
+# ---------- 权限：测试端口不分权限，任何账号都能用 ----------
 
-def test_test_panel_forbidden_for_non_admin():
-    assert viewer.post("/api/settings/test/text-split",
-                       json={"text": TEXT_SAMPLE}).status_code == 403
-    assert viewer.post("/api/settings/test/confirm",
-                       json={"profile": 1, "questions": [
-                           {"question_text": "x=?"}]}).status_code == 403
-    assert viewer.get("/api/settings/test/self-check?profile=1").status_code == 403
-    assert viewer.post("/api/settings/test/recognize",
-                       data={"profile": 1, "subject": "数学"},
-                       files={"file": ("test.jpg", _img(), "image/jpeg")}).status_code == 403
+def test_test_panel_open_to_any_account(monkeypatch):
+    """测试端口不分权限（2026-12-05 18:19 Tristan 定）：普通账号调识别测试/
+    拆卡测试/确认入库/接口自检都是 200，不再 403。"""
+    async def fake_slice(image_path, config=None, **kw):
+        return {"regions": [{"bbox": [0, 0, 500, 500], "bbox_status": "ok"}],
+                "recognition_warnings": [], "ai_raw_json": "{}",
+                "vision_model_used": "glm-5.3-flash"}
+
+    async def fake_card(image_path, subject="", grade="", config=None, **kw):
+        return {"question_text": "2(x+3)=14，x=?", "student_answer": "x=5",
+                "correct_answer": "x=4", "is_wrong": True, "options": [],
+                "error_type": "计算操作错误", "error_type_secondary": "",
+                "error_reason": "去括号漏乘", "knowledge_points": ["去括号"],
+                "solution_steps": ["2x+6=14"], "answer_status": "confident",
+                "figure_bbox": None, "ai_raw_json": "{}",
+                "vision_model_used": "glm-5.3-flash"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_slice_regions", fake_slice)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", fake_card)
+    r = viewer.post("/api/settings/test/text-split",
+                    json={"text": TEXT_SAMPLE})
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True
+    r = viewer.post("/api/settings/test/recognize",
+                    data={"profile": 1, "subject": "数学"},
+                    files={"file": ("test.jpg", _img(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    assert r.json()["ok"] is True and r.json()["stored"] is False
+    before = _qcount()
+    r = viewer.post("/api/settings/test/confirm",
+                    json={"profile": 1, "questions": [
+                        {"question_text": "x=?"}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["inserted"] == 1 and _qcount() == before + 1
+    r = viewer.get("/api/settings/test/self-check?profile=1")
+    assert r.status_code == 200, r.text
 
 
-# ---------- 前端：入口只在系统设置页，默认隐藏、管理员可见 ----------
+# ---------- 前端：入口只在系统设置页，任何账号都能进 ----------
 
-def test_frontend_test_panel_only_in_settings_admin_only():
+def test_frontend_test_panel_only_in_settings_open_to_all():
     html = open(os.path.join(BASE, "static", "index.html"), encoding="utf-8").read()
     i = html.index('id="test-panel-card"')
     assert 'style="display:none"' in html[i:i + 80]  # 默认隐藏
@@ -321,12 +347,13 @@ def test_frontend_test_panel_only_in_settings_admin_only():
     assert "测试端口" in html[i:i + 200]
     assert "不入库" in html[i:i + 800]
     assert "确认入库" in html
-    # 仅管理员可见：loadSettings 里按 ME.role 控制显隐（2026-12-04 起只决定
-    # 测试端口菜单项显不显、子页能不能进，卡片显隐归二级菜单管）。
-    j = html.index("async function loadSettings()")
-    assert "settingsTestVisible" in html[j:j + 1200]
-    assert "settings-menu-test" in html[j:j + 1200]
-    assert "role==='admin'" in html[j:j + 1200]
+    # 不分权限（2026-12-05 18:19 定）：测试端口菜单项默认就显示，不按角色显隐；
+    # loadSettings 里不再有按 ME.role 控制的开关。
+    j = html.index('id="settings-menu-test"')
+    assert 'style="display:none"' not in html[j:j + 80]
+    k = html.index("async function loadSettings()")
+    assert "settingsTestVisible" not in html[k:k + 1500]
+    assert "role===" not in html[k:k + 1500]
     # 四块都在：LLM 连通 / 识别测试 / 文本拆卡 / 接口自检
     for name in ("testLLMPanel", "testRecognize", "testTextSplit", "runSelfCheck",
                  "confirmTestPreview", "test-recog-file", "test-text-input"):

@@ -18,20 +18,17 @@ def _html():
 
 
 def test_sidebar_has_subject_group_entries():
-    """侧栏学科入口是一个「学科 ▾」下拉（2026-12-04 18:32 Tristan 定，照孩子
-    下拉同一套做法：a 按钮 + fixed 菜单 #subject-nav），点开列各科，点一科
-    进学科页；不再是每科一行。2026-12-04 18:33：学科 ▾ 紧挨着孩子选择放。"""
+    """2026-12-05 Tristan 定：主菜单去掉学科，侧栏不再有「学科 ▾」下拉；
+    学科页本身保留，唯一入口是首页「各科统计」卡片行（点一行进学科页）。
+    renderSubjectNav 只写 fixed 菜单，不再写行内列表。"""
     html = _html()
     nav = html.split("<nav>")[1].split("</nav>")[0]
-    assert 'id="subject-drop-btn"' in nav
-    assert "学科 ▾" in nav
-    assert 'onclick="toggleSubjectDrop(event)"' in nav
+    assert 'id="subject-drop-btn"' not in nav
+    assert 'id="subject-drop"' not in nav
+    assert "学科 ▾" not in nav
+    assert 'onclick="toggleSubjectDrop(event)"' not in nav
     assert 'id="subject-nav-list"' not in nav
     assert '<div class="sub">学科</div>' not in nav
-    # 学科 ▾ 紧挨着孩子选择：两者之间没有别的入口/分组标题
-    # （between 末尾的 1 个 <a 是学科按钮自己的开头）
-    between = nav.split('id="profile-btn"')[1].split('id="subject-drop-btn"')[0]
-    assert between.count("<a") == 1 and 'class="sub"' not in between
     # renderSubjectNav 只写 fixed 菜单，不再写行内列表
     seg = html.split("function renderSubjectNav")[1][:400]
     assert "subject-nav-list" not in seg
@@ -39,23 +36,23 @@ def test_sidebar_has_subject_group_entries():
 
 
 def test_home_subject_cards_have_enter_affordance():
-    """首页各科卡片行带“进入 ›”，标题说明点一行进学科页。"""
+    """2026-12-05 17:26 最终定：首页就是错题录入页，不再有各科卡片；
+    录入入口是选孩子/选科目 + 选择图片录入错题/拍照录入错题两个按钮。"""
     html = _html()
-    assert "点一行进学科页" in html
-    assert "进入 ›" in html
-    assert "showSubject('" in html
-    assert 'id="subject-cards"' in html
+    assert 'id="subject-cards"' not in html
+    assert 'id="entry-profile"' in html
+    assert 'id="entry-subject"' in html
+    assert "选择图片录入错题" in html
+    assert "拍照录入错题" in html
 
 
 def test_load_home_survives_stats_or_today_failure():
-    """stats 或 today 任一挂了，入口卡片也不能丢：分开 catch，按 curSubjects 列。"""
+    """2026-12-05 17:26 最终定：首页就是错题录入页，不拉 stats/today，
+    统计失败不可能把录入入口带走；只填孩子/科目选择框和本次识别展示头。"""
     html = _html()
     seg = html.split("async function loadHome")[1].split("async function loadSubject")[0]
-    assert ".catch(()=>null)" in seg or "catch(()=>null)" in seg
-    assert "curSubjects.map" in seg
-    assert "Promise.all([api(`/api/stats" in seg
-    # 不再是裸 Promise.all：一个挂了就全丢
-    assert "Promise.all([api(`/api/stats?profile=${pid}`),api(`/api/today?profile=${pid}`)])" not in seg
+    assert "/api/stats" not in seg and "/api/today" not in seg
+    assert "entry-profile" in seg and "entry-subject" in seg
 
 
 def test_subject_page_section_intact():

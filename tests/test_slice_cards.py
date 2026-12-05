@@ -112,36 +112,26 @@ def _count(profile=1):
 
 
 # ---------- 切题提示词在设置页 ----------
-def test_slice_prompt_in_settings():
-    """设置页“提示词设置”里有切题环节：任务说明写清按题切、bbox 0～1000、
-    失败不兜底整张图、不重复、不出空卡；格式段固定只读。"""
+def test_slice_prompt_not_in_settings_but_code_default_works():
+    """2026-12-05 Tristan 定：提示词设置区只留建卡一套（paper），
+    slice 不在设置区（GET 里没有，PUT/restore 404）；但切题的代码默认
+    还在，任务说明写清按题切、bbox 0～1000、失败不兜底整张图、不重复、
+    不出空卡；格式段固定只读，每道题只有 2 个字段。"""
     stages = {s["prompt_key"]: s for s in client.get("/api/prompts").json()["stages"]}
-    assert "slice" in stages
-    s = stages["slice"]
+    assert "slice" not in stages
+    assert set(stages) == {"paper"}
+    assert client.put("/api/prompts/slice",
+                      json={"task_instruction": "x"}).status_code == 404
+    assert client.post("/api/prompts/slice/restore").status_code == 404
+    task = llm_mod.TASK_PROMPTS["slice"]
     for frag in ("只定位区域", "不识别文字", "不给答案", "[x1,y1,x2,y2]",
                  "不要重复框", "框不出来", "null", "failed", "返回空数组"):
-        assert frag in s["task_instruction"], frag
-    assert s["format_prompt"].startswith("以下输出格式为固定约束，优先级高于上面的任务说明")
-    assert "每道题只有 2 个字段" in s["format_prompt"]
-    assert "bbox" in s["format_prompt"] and "bbox_status" in s["format_prompt"]
-    assert "question_text" not in s["format_prompt"]  # 切题只要区域，不要文本
-    assert s["task_instruction"] == s["default_instruction"]
-
-
-def test_slice_prompt_editable_and_restorable():
-    """切题任务说明可改、可恢复默认；改完格式段不动。"""
-    new_task = "测试改的切题任务说明：按题切，bbox 0～1000。"
-    r = client.put("/api/prompts/slice", json={"task_instruction": new_task})
-    assert r.status_code == 200, r.text
-    stages = {s["prompt_key"]: s for s in client.get("/api/prompts").json()["stages"]}
-    assert stages["slice"]["task_instruction"] == new_task
-    assert stages["slice"]["is_custom"] is True
-    assert "每道题只有 2 个字段" in stages["slice"]["format_prompt"]
-    r = client.post("/api/prompts/slice/restore")
-    assert r.status_code == 200, r.text
-    stages = {s["prompt_key"]: s for s in client.get("/api/prompts").json()["stages"]}
-    assert stages["slice"]["task_instruction"] == llm_mod.SLICE_TASK_PROMPT
-    assert stages["slice"]["is_custom"] is False
+        assert frag in task, frag
+    fmt = llm_mod.OUTPUT_FORMATS["slice"]
+    assert fmt.startswith("以下输出格式为固定约束，优先级高于上面的任务说明")
+    assert "每道题只有 2 个字段" in fmt
+    assert "bbox" in fmt and "bbox_status" in fmt
+    assert "question_text" not in fmt  # 切题只要区域，不要文本
 
 
 def test_slice_call_uses_slice_key(monkeypatch, tmp_path):

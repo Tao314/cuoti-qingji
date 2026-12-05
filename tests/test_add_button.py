@@ -38,8 +38,9 @@ def test_add_button_removed_two_entries_remain():
 
 
 def test_show_subject_shows_entries():
+    # 2026-12-05 17:26 最终定：录入只在首页错题录入页，学科页不再有录入入口
     body = _fn("showSubject")
-    assert "setAddBtn(true)" in body, "进学科页要显示录入入口"
+    assert "setAddBtn(false)" in body, "进学科页要隐藏录入入口，录入回首页"
 
 
 def test_show_hides_entries_for_home_tools_and_settings():

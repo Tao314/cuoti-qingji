@@ -319,8 +319,8 @@ def test_frontend_error_types_menu_and_preview_and_buttons():
     assert "计算操作错误" in html and "注意检查不足" in html
     # 上传/拍照录入：先预览确认再识别，共用同一套流程
     for frag in ("function showEntryPreview", "function cancelEntryPreview",
-                 "function startPaperEntry", "function photoEntry",
-                 "function cameraPhoto", "确认图片", "开始识别", "取消"):
+                 "function confirmEntryPreview", "function photoEntry",
+                 "function cameraPhoto", "确认", "取消"):
         assert frag in html, frag
     assert "showEntryPreview(files,'upload')" in html
     assert "showEntryPreview(files,'camera')" in html

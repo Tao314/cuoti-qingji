@@ -284,6 +284,7 @@ def test_frontend_text_entry():
         assert frag in html, f"missing frontend fragment: {frag}"
     # setAddBtn 只管两个入口
     assert "const t=$('btn-text-entry')" not in html
-    # 确认关口在：confirmOne 按表单现值拦、confirmAll 跳过待补充卡
-    assert "还有待补充的字段" in html
+    # 2026-12-05 17:37 Tristan 定：确认入库关口已去掉，待补充字段
+    # 不再拦录入（进库后在错题管理里编辑补）；“待补充”标记仍在卡上提示。
+    assert "还有待补充的字段" not in html
     assert "待补充：" in html

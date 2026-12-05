@@ -1,6 +1,5 @@
-"""Phase 3 测试：变式题生成、审校队列、每周小结、健康扩展、不写死域名。
+"""Phase 3 测试：审校队列、每周小结、健康扩展、不写死域名。
 复用 /tmp/wq_test.db（与 test_app/test_phase2 同库，见 README）。
-变式题的 LLM 调用全部 monkeypatch，不联网；无 Key 场景单独测。
 """
 import io
 import os
@@ -57,91 +56,6 @@ def _mk(profile=1, wrong=0):
                                               "idempotency_key": f"p3-{uuid.uuid4().hex}"})
         assert r.status_code == 200, r.text
     return client.get(f"/api/questions/{q['id']}?profile={profile}").json()
-
-
-def _set_fake_key():
-    client.put("/api/settings", json={"glm_api_key": FAKE_KEY})
-
-
-async def _fake_generate(orig, grade="", config=None):
-    return {"question_text": "3(x+4)=21，x=?", "correct_answer": "x=3",
-            "solution_steps": ["3x+12=21", "3x=9", "x=3"], "difficulty": "normal",
-            "ai_raw_json": "{}"}
-
-
-async def _fake_verify_ok(orig, variant, config=None):
-    return True, ""
-
-
-async def _fake_verify_fail(orig, variant, config=None):
-    return False, "步骤推不出答案"
-
-
-def test_variant_requires_two_wrongs():
-    q = _mk(profile=1, wrong=1)
-    r = client.post(f"/api/questions/{q['id']}/variant?profile=1")
-    assert r.status_code == 400
-    assert "2次" in r.text
-
-
-def test_variant_no_key_returns_502_clear_message(monkeypatch):
-    q = _mk(profile=1, wrong=2)
-    monkeypatch.setattr(appmod.settings, "get_llm_config",
-                        lambda provider=None: {"provider": "glm", "base_url": "https://open.bigmodel.cn/api/paas/v4",
-                                               "api_key": "", "vision_model": "glm-4.6v-flash",
-                                               "text_model": "glm-4.7-flash"})
-    r = client.post(f"/api/questions/{q['id']}/variant?profile=1")
-    assert r.status_code == 502
-    assert "系统设置" in r.text and "Key" in r.text
-
-
-def test_variant_success_one_only_not_counted_in_original(monkeypatch):
-    _set_fake_key()
-    monkeypatch.setattr(appmod.llm_mod, "generate_variant", _fake_generate)
-    monkeypatch.setattr(appmod.llm_mod, "verify_variant", _fake_verify_ok)
-    q = _mk(profile=2, wrong=2)
-    r = client.post(f"/api/questions/{q['id']}/variant?profile=2")
-    assert r.status_code == 200, r.text
-    v = r.json()
-    assert v["is_variant"] == 1 and v["variant_of"] == q["id"]
-    assert v["question_text"] == "3(x+4)=21，x=?"
-    assert v["needs_review"] == 0 and v["verified"] is True
-    assert v["recognition_status"] == "confirmed"
-    orig = client.get(f"/api/questions/{q['id']}?profile=2").json()
-    assert orig["variant_generated"] == 1 and orig["wrong_count"] == 2
-    # 同一道题第二道变式被拒
-    r2 = client.post(f"/api/questions/{q['id']}/variant?profile=2")
-    assert r2.status_code == 400
-    # 变式题不在原题复习次数里：原题 correct_count 仍为 0
-    assert orig["correct_count"] == 0
-
-
-def test_variant_self_check_fail_goes_to_review_queue(monkeypatch):
-    _set_fake_key()
-    async def _same(orig, grade="", config=None):
-        return {"question_text": orig["question_text"], "correct_answer": "x=4",
-                "solution_steps": ["2x+6=14", "2x=8", "x=4"], "difficulty": "normal",
-                "ai_raw_json": "{}"}
-    monkeypatch.setattr(appmod.llm_mod, "generate_variant", _same)
-    monkeypatch.setattr(appmod.llm_mod, "verify_variant", _fake_verify_fail)
-    q = _mk(profile=1, wrong=2)
-    r = client.post(f"/api/questions/{q['id']}/variant?profile=1")
-    assert r.status_code == 200, r.text
-    v = r.json()
-    assert v["needs_review"] == 1 and v["recognition_status"] == "draft"
-    assert v["self_check_issues"]  # 规则自检 + LLM 自检都应有问题
-    # 进待审校队列
-    queue = client.get("/api/admin/review-queue?profile=1").json()
-    assert any(x["id"] == v["id"] for x in queue)
-    # 审校通过：进复习计划 + 留日志
-    r = client.post(f"/api/admin/review/{v['id']}",
-                    json={"profile": 1, "action": "approve", "note": "后台复核通过"})
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["needs_review"] == 0 and body["recognition_status"] == "confirmed"
-    assert body["review_log"]["action"] == "approve"
-    queue = client.get("/api/admin/review-queue?profile=1").json()
-    assert all(x["id"] != v["id"] for x in queue)
 
 
 def test_review_queue_lists_failed_and_clears_after_confirm(monkeypatch):

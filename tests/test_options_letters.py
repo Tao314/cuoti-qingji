@@ -198,11 +198,12 @@ def test_frontend_option_letter_hint_and_confirm_guard():
                              "static/index.html"), encoding="utf-8").read()
     # 两个选项编辑框标签都带编号提示
     assert html.count("选项（印刷选项，每行一个，带 A. B. C. D. 编号）") == 2
-    # 确认时缺编号拦住：列出缺编号的行，不静默猜
+    # 2026-12-05 17:37 Tristan 定：确认入库关口已去掉，选项缺编号
+    # 不再拦录入；编号提示仍在编辑框标签上，缺编号的行照常进库。
     assert "function optionsMissingMsg" in html
     assert "选项缺编号，请先补上 A. B. C. D. 再确认" in html
-    assert "confirmBodyFor" in html and "optionsMissingMsg(_opts)" in html
-    assert "optionsMissingMsg(q.options||[])" in html  # 卡片直接确认 + 一键全部录入同理
+    assert "optionsMissingMsg(_opts)" not in html
+    assert "optionsMissingMsg(q.options||[])" not in html
     # 重练/显示用 cleanHtml 原样渲染选项：带编号的选项照常显示；
     # 选项先经 normStrList 归一化成数组再 .map（字符串直接 .map 会崩，
     # 2026-12-04 重练点开始报 q.options.map is not a function）

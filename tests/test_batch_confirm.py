@@ -91,7 +91,8 @@ def test_batch_confirm_confirms_all_in_one_request():
 
 
 def test_batch_confirm_partial_failure_keeps_others():
-    """一道没题干失败，只记 failed，其他道照常确认，不整批回滚。"""
+    """2026-12-05 17:37 Tristan 定：没题干不再拦入库——三道都确认，
+    failed 为空；跨档案、已掌握等仍逐道失败，不整批回滚。"""
     _clean(1)
     qs = [_draft(1, f"题{i}") for i in range(3)]
     items = [_item(q, f"题{i}") for i, q in enumerate(qs)]
@@ -99,10 +100,9 @@ def test_batch_confirm_partial_failure_keeps_others():
     r = client.post("/api/questions/batch-confirm", json={"profile": 1, "items": items})
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["confirmed"] == [qs[0]["id"], qs[2]["id"]]
-    assert len(body["failed"]) == 1 and body["failed"][0]["id"] == qs[1]["id"]
-    assert "题目必须确认" in body["failed"][0]["reason"]
-    assert _status(qs[1]["id"])["recognition_status"] in ("draft", "failed")
+    assert body["confirmed"] == [q["id"] for q in qs]
+    assert body["failed"] == []
+    assert _status(qs[1]["id"])["recognition_status"] == "confirmed"
 
 
 def test_batch_confirm_wrong_profile_fails_per_item():
@@ -128,12 +128,14 @@ def test_batch_confirm_empty_and_too_many():
 
 
 def test_batch_confirm_single_confirm_unchanged():
-    """单条 /confirm 行为不动：没题干仍 400，确认后仍进复习。"""
+    """2026-12-05 17:37 Tristan 定：错题卡不需要待确认，录入直接入库，
+    没题干也不再拦（进库后在错题管理里编辑补）；确认后仍进复习。"""
     _clean(1)
     q = _draft(1, "单条确认")
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=1",
                     json={"question_text": " ", "correct_answer": "x=4"})
-    assert r.status_code == 400
+    assert r.status_code == 200, r.text
+    assert _status(q["id"])["recognition_status"] == "confirmed"
     r = client.post(f"/api/questions/{q['id']}/confirm?profile=1",
                     json={"question_text": "单条确认", "correct_answer": "x=4"})
     assert r.status_code == 200, r.text
@@ -182,20 +184,23 @@ def test_frontend_serial_loops_replaced():
     assert "mapCapped(checked" in SRC
     assert "api('/api/questions/batch-confirm'" in SRC
     assert "for(const id of checked){ try{ const r=await confirmOne(id)" not in SRC
-    # 一键全部录入：一次批量确认
-    fn = SRC[SRC.index("async function confirmAllUnconfirmed"):]
-    fn = fn[:fn.index("async function clearUnconfirmed")]
+    # 批量确认（2026-12-05：一键全部录入随旧学科页工具栏一起撤了，批量确认
+    # 只走本批视图的 confirmSelected）：一次批量确认
+    fn = SRC[SRC.index("async function confirmSelected"):]
+    fn = fn[:fn.index("async function loadVersion")]
     assert "api('/api/questions/batch-confirm'" in fn
     assert "await api(`/api/questions/${q.id}/confirm" not in fn
-    assert "正在录入…" in fn
+    assert "confirmAllUnconfirmed" not in SRC
     # 多图上传：两路并行，上限 2；2 秒节流已删
     up = SRC[SRC.index("async function upload()"):]
     up = up[:up.index("// 直接录入两条线")]
     assert "Promise.all([uploadOne(),uploadOne()])" in up
     assert "歇 2 秒再发下一个" not in up
-    # 首页/学科页/重练页：独立 GET 一次并行取（2026-12-04 修“学科页没了”：
-    # stats/today 各带 catch，任一挂了也不把学科页入口一起带走，并行一次取不变）
-    assert "Promise.all([api(`/api/stats?profile=${pid}`).catch(()=>null),api(`/api/today?profile=${pid}`).catch(()=>({questions:[]}))])" in SRC
+    # 首页就是错题录入页，不再拉 stats/today；学科页/重练页仍一次并行取
+    # （2026-12-04 修“学科页没了”：stats/today 各带 catch，任一挂了也不把
+    # 学科页入口一起带走，并行一次取不变）
+    _home = SRC[SRC.index("async function loadHome"):SRC.index("async function loadSubject")]
+    assert "/api/stats" not in _home and "/api/today" not in _home
     assert "Promise.all([api(`/api/stats?profile=${pid}`),api(`/api/questions?profile=${pid}&subject=" in SRC
     assert "Promise.all([api(`/api/review/overview?profile=${pid}`)" in SRC
 

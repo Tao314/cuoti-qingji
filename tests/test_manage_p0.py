@@ -218,7 +218,7 @@ def test_kp_library_crud_with_reassign_guard():
         "subject": "数学", "domain": "代数", "name": "待删空点"})
     assert r.status_code == 200, r.text
     assert client.delete(f"/api/knowledge-points/library/{r.json()['id']}").status_code == 200
-    # 非管理员建库 403：管理员建普通用户，登录再试
+    # 不分权限：普通用户建库也是 200（2026-12-05 18:19 Tristan 定）
     uname = "u-" + uuid.uuid4().hex[:6]
     r = client.post("/api/admin/users", json={"username": uname, "password": "user12345"})
     assert r.status_code == 200, r.text
@@ -227,5 +227,6 @@ def test_kp_library_crud_with_reassign_guard():
     assert r.status_code == 200, r.text
     r = client.post("/api/knowledge-points/library", json={
         "subject": "数学", "domain": "代数", "name": "普通用户建点"})
-    assert r.status_code == 403, r.text
+    assert r.status_code == 200, r.text
+    assert client.delete(f"/api/knowledge-points/library/{r.json()['id']}").status_code == 200
     ensure_login(client)

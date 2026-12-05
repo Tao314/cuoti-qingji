@@ -1,6 +1,6 @@
 """题库批量删除（2026-12-03 Tristan 定）：题库里的题哪怕不是正式的，
 都能勾选批量删除。正式、草稿、待审核、识别失败都可勾；删除前确认一次
-（写清删几道、含哪些状态）；走单删同一逻辑：软删进回收站可恢复，仅
+（写清删几道、含哪些状态）；走单删同一逻辑：直接删、删后无法恢复，仅
 管理员能删；任一道对不上就整批拒绝、不删半截。统计口径本次不动。
 """
 import os
@@ -73,8 +73,8 @@ def _viewer():
     return v
 
 
-def test_batch_delete_mixed_statuses_goes_to_trash():
-    """正式 + 草稿 + 识别失败混着勾，一次删完，都进回收站，可恢复。"""
+def test_batch_delete_mixed_statuses_hard_deletes():
+    """正式 + 草稿 + 识别失败混着勾，一次删完，全部彻底删除，不进回收站。"""
     _clean()
     formal = _mk("正式题 2(x+3)=14", confirm=True)
     draft = _mk("草稿题 3(x+1)=9")
@@ -87,17 +87,12 @@ def test_batch_delete_mixed_statuses_goes_to_trash():
     body = r.json()
     assert body["deleted"] == 2 and set(body["ids"]) == {formal["id"], draft["id"]}
     assert body["by_status"].get("正式") == 1 and body["by_status"].get("识别失败") == 1
-    # 列表里不再出现，回收站里都在，原状态留存在 prev_review_status
+    # 列表里不再出现，库里整行也没了，回收站接口不存在
     listed = {q["id"] for q in client.get("/api/questions?profile=1&subject=数学").json()}
     assert formal["id"] not in listed and draft["id"] not in listed
-    trash = {q["id"]: q for q in client.get("/api/admin/trash?profile=1").json()}
-    assert trash[formal["id"]]["review_status"] == "trash"
-    assert trash[draft["id"]]["review_status"] == "trash"
-    # 恢复：正式题回到已收录状态
-    r = client.post(f"/api/admin/trash/{formal['id']}/restore")
-    assert r.status_code == 200, r.text
-    assert r.json()["deleted_at"] is None
-    assert r.json()["collection_status"] == "collected"
+    with appmod.conn() as c:
+        assert c.execute("SELECT COUNT(*) FROM questions WHERE id IN (?,?)", (formal["id"], draft["id"])).fetchone()[0] == 0
+    assert client.get("/api/admin/trash?profile=1").status_code == 404
 
 
 def test_batch_delete_missing_id_rejects_whole_batch():
@@ -119,7 +114,7 @@ def test_batch_delete_missing_id_rejects_whole_batch():
     assert q1["id"] in listed
 
 
-def test_batch_delete_empty_and_non_admin_rejected():
+def test_batch_delete_empty_rejected_and_viewer_allowed():
     _clean()
     q = _mk("题 2(x+3)=14")
     assert client.post("/api/questions/batch-delete",
@@ -127,9 +122,9 @@ def test_batch_delete_empty_and_non_admin_rejected():
     v = _viewer()
     r = v.post("/api/questions/batch-delete",
                json={"profile": 1, "ids": [q["id"]]})
-    assert r.status_code == 403, r.text
+    assert r.status_code == 200, r.text
     listed = {x["id"] for x in client.get("/api/questions?profile=1&subject=数学").json()}
-    assert q["id"] in listed
+    assert q["id"] not in listed
 
 
 def test_batch_delete_drafts_does_not_change_stats():
@@ -151,18 +146,23 @@ def test_batch_delete_drafts_does_not_change_stats():
 
 
 def test_batch_delete_ui_in_subject_list_only():
-    """题库（学科页）每题有勾选框、全选、批量删除按钮，删除前确认写清
-    数量和状态构成；首页待复习列表不加批量勾选。"""
+    """批量删除入口在管理页（2026-12-05 Tristan 定：学科页不列已入库卡，
+    旧学科页全选/批量删除工具栏已撤）：管理页每题有勾选框、全选、
+    批量删除按钮，删除前确认写清数量；首页待复习列表不加批量勾选；
+    学科页本批视图的卡只有单张删除（直接删）。"""
     src = open(HTML, encoding="utf-8").read()
-    assert 'id="batch-all"' in src and 'id="batch-del-btn"' in src
-    assert 'id="batch-count"' in src
-    assert "toggleBatchAll(" in src and "toggleBatch(" in src and "batchDelete()" in src
+    assert 'id="mg-batch-all"' in src and 'id="mg-batch-del-btn"' in src
+    assert 'id="mg-batch-count"' in src
+    assert "mgToggleAll(" in src and "mgBatchDelete(" in src
     assert "batch-cb" in src and "选这道题" in src
     assert "api('/api/questions/batch-delete'" in src
-    assert "确定批量删除" in src and "删除后进回收站，可恢复" in src
-    # 勾选框只在题库渲染时出现：qCard 第三参数 batch，首页调用不传
+    assert "删后无法恢复" in src
+    # 学科页旧工具栏不在了
+    assert 'id="batch-all"' not in src and 'id="batch-del-btn"' not in src
+    assert "toggleBatchAll" in src and "batchDelete()" not in src  # 录入页全选框（2026-12-05 最终定）
+    # 勾选框只在题库渲染时出现：qCard 第三参数 batch；首页不再列题卡
     assert "qCard(q,false,true)" in src
-    assert "qCard(q,true)" in src  # 首页待复习：无批量勾选
+    assert "qCard(q,true)" not in src  # 首页就是错题录入页，不再列待复习题卡
     assert "qStatusLabel(" in src  # 确认框按状态拆分（正式/草稿/待审核/识别失败/待人工切题）
 
 

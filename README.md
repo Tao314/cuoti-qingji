@@ -80,7 +80,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 - 登录态是服务端 sessions 表 + HttpOnly Cookie（7 天），登出即删会话；
   账号停用即吊销全部会话。不用 JWT。
 - 未登录调接口一律 401，前台自动跳登录页；`/api/health` 不用登录。
-- 权限（2026-12-02 Tristan 定）：所有人权限一致——看/改/删错题、改孩子档案/学科/上限、改系统设置、审校队列通过、复习、上传、问答、变式都能做；唯一区别：只有管理员能添加新用户、改密码（GET/POST/PUT `/api/admin/users` 只管理员），用户管理卡片也只管理员可见。角色字段保留（admin/user），除这一处外不再用角色做权限区分。
+- 权限（2026-12-05 18:19 Tristan 定：不分权限，推翻 2026-12-03 删题只认管理员的老规则）：所有人权限一致——看/改/删错题、改孩子档案/学科/上限、改系统设置、审校队列通过、复习、上传、问答、添加新用户、改密码都能做，四个菜单（录入/重做/管理/设置）任何账号都能用。角色字段保留（admin/user），只作标识，不再用角色做权限区分。
 - 老库兼容：无 users 表的旧库启动时自动建表，旧错题/档案不动，
   首次打开提示注册管理员。
 
@@ -115,7 +115,7 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 ## 接口
 
 - `GET /api/auth/status`（是否已有账号，公开）/ `POST /api/auth/register`（仅首个注册开放）/ `POST /api/auth/login` / `POST /api/auth/logout` / `GET /api/auth/me`
-- `GET /api/admin/users` / `POST /api/admin/users` / `PUT /api/admin/users/{id}`（管理员管用户：建账号、改密码、停用、改角色；不能把自己降级或停用）
+- `GET /api/admin/users` / `POST /api/admin/users` / `PUT /api/admin/users/{id}`（管用户：建账号、改密码、停用、改角色；任何登录账号都能用）
 - `GET /api/profiles` / `POST /api/profiles` / `PUT /api/profiles/{id}` / `DELETE /api/profiles/{id}`（孩子管理：新建时名字/年级/学科/上限，学科默认按年级推荐四科；停用/启用；删除默认只停用档案、错题保留可再启用，`?delete_questions=true` 才连错题一起彻底删；至少保留一个启用的孩子档案；`GET /api/profiles?include_inactive=1` 登录用户可见停用的）
 - `GET /api/settings`（只返回掩码）/ `PUT /api/settings` / `POST /api/settings/test`（文本+视觉都测，只返回通/不通，不回显 Key；视觉用 64x64 纯色小图探针）
 - `GET /api/subjects?profile=`（该孩子自己的学科列表；不传 profile 返回 9 科池，供设置页勾选）/ `GET /api/stats?profile=`（总数/已掌握/掌握率/连续天数/本周复习/按科分组 by_subject，按该孩子学科分组）
@@ -128,14 +128,13 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 - `POST /api/reviews`（idempotency_key 防重复）
 - `GET /api/questions?profile=&subject=&status=` / `GET /api/questions/{id}` / `PUT /api/questions/{id}` / `DELETE /api/questions/{id}`
 - `POST /api/questions/{id}/ask` / `GET /api/questions/{id}/qa`
-- `POST /api/questions/{id}/variant`（真功能：错2次以上、每题最多1道；自检不过只存 draft + needs_review，不推给孩子；无 Key 返回 502 明示去设置页填 Key）
 - `GET /api/admin/review-queue?profile=&subject=`（待审校：needs_review / 识别失败 / AI 推测错因的草稿题；家长与 Muse 后台同一处看；空题不进队列）/ `POST /api/admin/review/{id}`（通过并进复习 + 留审校日志 admin_reviews）
 - `GET /api/weekly?profile=&week=`（每周小结：新增/复习数/做对率/薄弱 Top3/连续天数，只读；新增只算有题干的真题）
 - `GET /api/weak-points?profile=` / `GET /api/health`（含 DB、uploads、密钥文件存在性）
 
-## 变式题与审校规则
+## 审校规则
 
-变式题用文本 LLM 按原题知识点+题型改数/改条件生成，单独存（`variant_of` 指向原题、`is_variant=1`），不计入原题复习次数；生成后过两道自检（纯规则：与原题不同、有答案、步骤能推出答案、无 `[?]` 占位；LLM 二次核验答案+步骤自洽），任一不过标 `needs_review`、只存 draft。家长/后台在「待审校」页通过后才进复习计划，通过时留一条 `admin_reviews` 日志（审校人默认 muse）。家长手动确认错题时也清 `needs_review`（确认=已复核）。
+家长/后台在「待审校」页通过后才进复习计划，通过时留一条 `admin_reviews` 日志（审校人默认 muse）。家长手动确认错题时也清 `needs_review`（确认=已复核）。
 
 ## 不写死域名
 
@@ -144,7 +143,7 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 ## 复习逻辑
 
 间隔 1/2/4/7/15/30 天，`interval_stage` 递进；做对进下一档，做错退回第 0 档、次日再来；
-下次日期从**上次实际复习日**算；走完 30 天档标记 mastered；错 2 次以上最多 1 道变式（Phase 3 已实现）。
+下次日期从**上次实际复习日**算；走完 30 天档标记 mastered。
 
 ## 数据
 

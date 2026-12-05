@@ -83,7 +83,7 @@ def test_frontend_multi_upload_markup_and_null_guards():
     photo_line = [l for l in html.splitlines() if 'id="photo"' in l][0]
     assert "multiple" in photo_line, "file input must allow multiple"
     assert "capture=" not in photo_line, "capture forces single camera shot, conflicts with multiple"
-    assert "确认勾选的题" in html and "draft-check" in html
+    assert "录入勾选的题" in html and "draft-check" in html
     assert "confirmSelected" in html and "normalizeDrafts" in html
     # TITLES 里的每一页都有对应 section：show/showSubject 再也不会读 null.style
     titles = re.search(r"const TITLES=\{([^}]*)\}", html).group(1)

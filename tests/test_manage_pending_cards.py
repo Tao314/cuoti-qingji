@@ -133,16 +133,18 @@ def test_pending_row_can_be_confirmed_from_manage_list():
 
 
 def test_manage_cards_clickable_frontend():
-    """四个数字卡片点得进去：各带 mgOpenCard 入口；卡片筛选状态、待确认行
-    确认录入、已确认行去重练、总量口径说明都在前端。"""
-    for key in ("total", "pending", "due", "mastered"):
+    """三个数字卡片点得进去：各带 mgOpenCard 入口；已确认行去重练、
+    总量口径说明都在前端；2026-12-05 17:37 Tristan 定：待确认卡片和
+    待确认行确认录入已取消。"""
+    for key in ("total", "due", "mastered"):
         assert f"onclick=\"mgOpenCard('{key}')\"" in HTML, key
+    assert "mgOpenCard('pending')" not in HTML
+    assert "function mgConfirmQ(id,btn)" not in HTML
     assert 'id="mg-total-note"' in HTML
     assert 'id="mg-card-filter"' in HTML
     assert "function mgOpenCard(key)" in HTML
-    assert "function mgConfirmQ(id,btn)" in HTML
     assert "function mgGoReview(id)" in HTML
-    assert "p.set('scope','pending')" in HTML
+    assert "p.set('scope','pending')" not in HTML
     assert "p.set('scope','all')" in HTML
     assert "p.set('due','1')" in HTML
     assert "已确认" in HTML and "待确认" in HTML  # 总量口径说明行

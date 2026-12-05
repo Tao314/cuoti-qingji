@@ -117,39 +117,28 @@ async def _good_analyze(*a, **k):
 
 
 # ---------- 提示词：recognize 各用各的 key ----------
-def test_recognize_prompt_registered_with_own_key():
-    """设置页“提示词设置”里有单题识别环节：任务说明只认印的字、不猜错因、
-    知识点只从候选里选；格式段固定只读、含 9 个字段、不含 bbox（单题切片
-    不用再框区域）。"""
+def test_recognize_prompt_not_in_settings_but_code_default_works():
+    """2026-12-05 Tristan 定：提示词设置区只留建卡一套（paper），
+    recognize 不在设置区（GET 里没有，PUT/restore 404）；但单题识别的
+    代码默认还在，调用仍走 build_system_prompt("recognize")，任务说明
+    只认印的字、不猜错因、知识点只从候选里选，格式段固定含 9 个字段、不含 bbox。"""
     stages = {s["prompt_key"]: s for s in client.get("/api/prompts").json()["stages"]}
-    assert "recognize" in stages
-    s = stages["recognize"]
+    assert "recognize" not in stages
+    assert set(stages) == {"paper"}
+    assert client.put("/api/prompts/recognize",
+                      json={"task_instruction": "x"}).status_code == 404
+    assert client.post("/api/prompts/recognize/restore").status_code == 404
+    task = llm_mod.TASK_PROMPTS["recognize"]
     for frag in ("只认印的字", "不编造", "待判断", "只从给出的候选里选",
                  "1 个主知识点", "最多 2 个辅助"):
-        assert frag in s["task_instruction"], frag
-    assert s["format_prompt"].startswith("以下输出格式为固定约束，优先级高于上面的任务说明")
+        assert frag in task, frag
+    fmt = llm_mod.OUTPUT_FORMATS["recognize"]
+    assert fmt.startswith("以下输出格式为固定约束，优先级高于上面的任务说明")
     for f in ("question_text", "student_answer", "correct_answer", "is_wrong",
               "options", "error_type", "error_reason", "knowledge_points", "answer_status"):
-        assert f in s["format_prompt"], f
-    assert "bbox" not in s["format_prompt"]
-    assert s["task_instruction"] != stages["slice"]["task_instruction"]
-    assert s["task_instruction"] == s["default_instruction"]
-
-
-def test_recognize_prompt_editable_and_restorable():
-    """单题识别任务说明可改、可恢复默认；改完格式段不动。"""
-    new_task = "测试改的单题识别任务说明：只认这一道题，错因不猜。"
-    r = client.put("/api/prompts/recognize", json={"task_instruction": new_task})
-    assert r.status_code == 200, r.text
-    stages = {s["prompt_key"]: s for s in client.get("/api/prompts").json()["stages"]}
-    assert stages["recognize"]["task_instruction"] == new_task
-    assert stages["recognize"]["is_custom"] is True
-    assert "error_type" in stages["recognize"]["format_prompt"]
-    r = client.post("/api/prompts/recognize/restore")
-    assert r.status_code == 200, r.text
-    stages = {s["prompt_key"]: s for s in client.get("/api/prompts").json()["stages"]}
-    assert stages["recognize"]["task_instruction"] == llm_mod.RECOGNIZE_TASK_PROMPT
-    assert stages["recognize"]["is_custom"] is False
+        assert f in fmt, f
+    assert "bbox" not in fmt
+    assert task != llm_mod.TASK_PROMPTS["slice"]
 
 
 def test_vision_recognize_card_uses_recognize_key(monkeypatch, tmp_path):

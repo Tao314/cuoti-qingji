@@ -188,9 +188,9 @@ def test_non_admin_can_manage_children_but_not_users():
     all_ids = [p["id"] for p in viewer.get("/api/profiles?include_inactive=1").json()]
     assert kid_id in all_ids
     assert viewer.delete(f"/api/profiles/{kid_id}?delete_questions=true").status_code == 200
-    # 唯一区别：管用户（添加新用户、改密码）只管理员
-    assert viewer.post("/api/admin/users", json={"username": "y", "password": "y123456"}).status_code == 403
-    assert viewer.put(f"/api/admin/users/{viewer_id}", json={"password": "newpass123"}).status_code == 403
+    # 不分权限：管用户普通用户也能做（2026-12-05 18:19 Tristan 定）
+    assert viewer.post("/api/admin/users", json={"username": "yuser", "password": "y123456"}).status_code == 200
+    assert viewer.put(f"/api/admin/users/{viewer_id}", json={"password": "newpass123"}).status_code == 200
 
 
 def test_deactivate_keeps_questions_and_hides_from_switcher():

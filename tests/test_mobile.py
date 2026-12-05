@@ -62,15 +62,18 @@ def test_topbar_first_row_user_right_aligned():
     # 用户名+登出在 .aside-head 内（标题同一排、右端），不在导航/页面主体里
     head = html.split('class="aside-head"')[1].split("</nav>")[0]
     assert 'id="me-name"' in head and "logout()" in head
-    # 孩子选择器在侧栏 nav 内（自定义下拉 a 按钮 + fixed 菜单），不再是原生 select
+    # 孩子选择器在首页错题录入页（原生 select，2026-12-05 17:26 最终定），
+    # 不在侧栏 nav 里
     nav = html.split("<nav>")[1].split("</nav>")[0]
-    assert 'id="profile-btn"' in nav
+    assert 'id="profile-btn"' not in nav
+    assert 'id="entry-profile"' in html
     assert '<select id="profile"' not in html
     assert 'select#profile' not in css
     # 学科 ▾ 在导航里了（2026-12-04 18:32：照孩子下拉同一套做法），紧挨着孩子选择
-    assert 'id="subject-drop-btn"' in nav
-    assert 'id="subject-drop"' in nav
-    assert nav.index('id="profile-btn"') < nav.index('id="subject-drop-btn"')
+    # 2026-12-05 Tristan 定：主菜单去掉学科，侧栏不再有「学科 ▾」按钮；
+    # 学科页本身保留，从首页各科卡片进。
+    assert 'id="subject-drop-btn"' not in nav
+    assert 'id="subject-drop"' not in nav
     # 没有顶栏孩子按钮了（底部导航撤掉时一起撤掉），孩子选择只在侧栏
     assert 'id="mobile-profile-btn"' not in html
     # 孩子菜单和科目菜单同一套 .nav-drop-menu
@@ -97,34 +100,33 @@ def test_desktop_sidebar_unchanged():
 
 
 def test_subject_dropdown_menu():
-    """学科下拉（2026-12-04 18:32 Tristan 定）：侧栏一个「学科 ▾」入口，照孩子
-    下拉同一套做法（a 按钮 + fixed 菜单 #subject-nav，点开列各科，点一科进学科
-    页）；学科 ▾ 紧挨着孩子选择放；学科页仍可从首页学科卡片进。"""
+    """2026-12-05 Tristan 定：主菜单去掉学科——侧栏不再有「学科 ▾」按钮；
+    学科页本身保留，从首页各科卡片进。科目下拉 JS（toggleSubjectDrop /
+    renderSubjectNav / loadSubject / showSubject）和 #subject-nav 菜单容器
+    留着，供学科页内部调用，不删死。"""
     html, css = _css()
     nav = html.split("<nav>")[1].split("</nav>")[0]
-    assert 'id="subject-drop-btn"' in nav
-    assert 'id="subject-drop"' in nav
-    assert "学科 ▾" in nav
-    assert 'onclick="toggleSubjectDrop(event)"' in nav
-    between = nav.split('id="profile-btn"')[1].split('id="subject-drop-btn"')[0]
-    assert between.count("<a") == 1 and 'class="sub"' not in between
+    assert 'id="subject-drop-btn"' not in nav
+    assert 'id="subject-drop"' not in nav
+    assert "学科 ▾" not in nav
+    assert 'onclick="toggleSubjectDrop(event)"' not in nav
     for fn in ("function toggleSubjectDrop", "function renderSubjectNav",
                "function loadSubject", "function showSubject"):
         assert fn in html, fn
     assert 'id="subject-nav" class="nav-drop-menu"' in html
     assert 'id="profile-nav" class="nav-drop-menu"' in html
     assert ".nav-drop-menu{position:fixed" in css.replace(" ", "")
-    # 首页各科卡片点得进学科页
+    # 首页是错题录入页，不再有各科卡片；学科页从内部调用进
     assert "showSubject('" in html
-    assert "subject-cards" in html
+    assert "subject-cards" not in html
 
 
 def test_title_goes_home_no_home_nav_link():
     """2026-12-04 Tristan 定：点标题回首页；用户名边上不带「管理员」字样。
-    2026-12-04 18:32 Tristan 定：学习总览入口不要，侧栏不放 home 入口，
-    点标题「学霸错题本」进总览页；标题在手机端顶栏里也一样点得进。"""
+    2026-12-05 17:26 Tristan 最终定：主菜单第一项就是错题录入（home 入口），
+    点标题「学霸错题本」回错题录入页；标题在手机端顶栏里也一样点得进。"""
     html, css = _css()
-    assert 'data-page="home"' not in html  # 侧栏不再有学习总览入口
+    assert 'data-page="home"' in html.split("<nav>")[1].split("</nav>")[0]  # 错题录入是主菜单第一项
     assert "学习总览" not in html.split("<nav>")[1].split("</nav>")[0]
     assert "show('home')" in html  # 标题 onclick 回首页
     assert 'onclick="show(\'home\')"' in html

@@ -13,7 +13,7 @@
   非持久内容；刷新/切档案后进学科页即重拉。
 - 全选/一键全部录入/清空未确认都以可见列表 visibleQs() 为准（当前档案+
   当前学科，再按“仅显示 AI 预判的错题”筛选）；列表为空时全选灰掉并说明原因。
-- 确认入库、删除/回收站、权限（删只认管理员）一律不动。
+- 确认入库、删除（直接删）一律不动；删除不分权限（2026-12-05 18:19 定）。
 """
 import os
 import sys
@@ -125,38 +125,41 @@ def test_frontend_no_global_draft_list():
     assert "loadDrafts" not in HTML
     assert "renderDrafts" not in HTML
     assert "ensureConfirmBtn" not in HTML
-    assert HTML.index('id="sec-subject"') < HTML.index('id="subject-feedback"') < HTML.index('id="subject-list"')
+    assert HTML.index('id="sec-home"') < HTML.index('id="subject-feedback"') < HTML.index('id="subject-list"')
+    assert HTML.index('id="subject-list"') < HTML.index('id="sec-subject"')
 
 
 def test_frontend_subject_list_merges_drafts():
-    """loadSubject 一次拉本科的题：未确认渲染草稿卡、已确认渲染题库卡，
-    同一道题只出现一次；有未确认题时才在列表末尾挂确认勾选按钮。"""
+    """loadSubject 一次拉本科的题进本批视图：未确认渲染草稿卡、已确认渲染
+    题库卡，同一道题只出现一次；有未确认题时才在列表末尾挂确认勾选按钮；
+    没有本批视图时不渲染任何已入库卡。"""
     body = _fn("loadSubject")
     assert "/api/questions?profile=${pid}&subject=${encodeURIComponent(sub)}" in body
     assert "renderSubjectList()" in body
-    # 渲染抽到 renderSubjectList（只渲染可见列表，跟筛选走），loadSubject 只拉数
+    # 渲染抽到 renderSubjectList（只渲染本批，按 lastBatchIds 顺序），loadSubject 只拉数
     lst = _fn("renderSubjectList")
     assert "isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)" in lst
-    assert "if(un.length)" in lst and "btn-confirm-selected" in lst
-    # 上传反馈不再渲染草稿卡：认出的草稿只由 loadSubject 渲染
+    assert "un.length" in lst and "btn-confirm-selected" in lst
+    assert "lastBatchIds" in lst
+    # 上传反馈不再渲染草稿卡：认出的草稿只由本批视图渲染
     fb = _fn("renderUploadFeedback")
     assert "draftCard" not in fb
     assert "retryFailedUpload" in fb and "manualCropCard" in fb
 
 
 def test_frontend_batch_controls_share_subject_scope():
-    """全选/一键全部录入/清空未确认口径统一：都以可见列表 visibleQs()
-    （当前档案+当前学科，再按“仅显示 AI 预判的错题”筛选）为准；列表为空时
-    全选灰掉并说明原因。"""
-    bar = _fn("updateBatchBar")
-    assert "a.disabled=vis.length===0" in bar
-    assert "该科暂无错题，全选不可用" in bar
-    # 一键全部录入、清空未确认的可用状态都按可见列表里的未确认题算
-    assert "const un=vis.filter(isUnconfirmed);" in bar
-    assert "ca.disabled=!un.length" in bar and "cl.disabled=!un.length" in bar
-    assert "if(!subjectQs.length) return;" in _fn("toggleBatchAll")
-    assert "visibleQs().forEach" in _fn("toggleBatchAll")
-    # 草稿卡也有批量勾选框，全选覆盖全列表（不只覆盖已确认的题库卡）
+    """批量操作口径统一在管理页（2026-12-05 Tristan 定：学科页不列已入库卡，
+    旧学科页全选/一键全部录入/清空未确认工具栏已撤）：管理页全选按当前
+    管理列表走，空列表时全选灰掉；学科页本批视图只留逐张勾选确认。"""
+    bar = _fn("mgUpdateBatchBar")
+    assert "a.disabled=!mgQs.length" in bar
+    assert "mg-batch-count" in bar
+    assert "if(cb.checked) mgQs.forEach" in _fn("mgToggleAll")
+    assert "mgBatchDelete" in HTML
+    # 草稿卡也有批量勾选框（本批视图里逐张选）
     card = _fn("draftCard")
     assert "batch-cb" in card and "toggleBatch(${id},this.checked)" in card
-    # 空列表行为（灰掉+说明）由 tests/frontend_smoke.js 第 6 步跑真 DOM 验证
+    # 学科页旧工具栏不在了
+    assert "updateBatchBar" not in HTML
+    assert "toggleBatchAll" in HTML  # 录入页全选框（2026-12-05 最终定）：本批卡全选录入
+    assert "confirmAllUnconfirmed" not in HTML

@@ -221,11 +221,16 @@ def test_review_page_uses_only_new_engine_apis():
 
 
 def test_review_picker_subject_and_order():
-    """复习页先选科目（默认全部）再选顺序（录入顺序/随机），再开始。"""
+    """2026-12-05 17:40 Tristan 定：重做入口先选孩子，再选“随机做”或
+    选指定科目点“做这科”；随机做=全部科目随机顺序，做这科=指定科目按录入顺序。"""
+    assert 'id="review-profile"' in HTML
+    assert 'id="btn-review-random"' in HTML and "随机做" in HTML
     assert 'id="review-subj"' in HTML
-    assert 'id="review-order"' in HTML
-    assert 'value="created">按录入顺序' in HTML
-    assert 'value="random">随机' in HTML
+    assert 'id="btn-review-subject"' in HTML and "做这科" in HTML
+    assert 'id="review-order"' not in HTML
+    assert 'id="btn-review-start"' not in HTML
+    assert "startReview('random'" in HTML
+    assert "startReview('subject'" in HTML
     assert "sessionStorage" in _fn("loadReview") or "sessionStorage" in _fn("startReview")
 
 
@@ -250,6 +255,7 @@ def test_hidden_entries_not_reachable():
         assert s not in HTML, f"应隐藏的入口还在：{s}"
     titles = re.search(r"const TITLES=\{([^}]*)\}", HTML).group(1)
     keys = set(re.findall(r"(\w+):", titles))
-    assert keys == {"home", "review", "trash", "settings"}, keys
+    # 2026-12-05 Tristan 定：主菜单加“错题管理”（孩子、错题重练、错题管理、设置中心），TITLES 跟着多一个 manage；其余隐藏入口口径不变。
+    assert keys == {"home", "review", "manage", "settings"}, keys
     assert "cleanupEmpty" in HTML and "cleanup-empty-drafts" in HTML  # 收集线的清理空题保留
     assert 'id="review-history"' in HTML  # 重练线：复习历史保留

@@ -97,7 +97,7 @@ def test_unauthenticated_api_401_home_redirects_health_exempt():
     assert "错题轻记" in anon.get("/login").text
 
 
-def test_user_role_same_permissions_except_user_management_and_password():
+def test_all_accounts_same_permissions():
     r = admin.post("/api/admin/users", json={"username": "viewer", "password": "viewer123", "role": "user"})
     assert r.status_code == 200, r.text
     assert r.json()["role"] == "user"
@@ -113,7 +113,7 @@ def test_user_role_same_permissions_except_user_management_and_password():
                                           "result": "correct",
                                           "idempotency_key": "viewer-rev-1"})
     assert r.status_code == 200, r.text
-    # 权限一致：改字段、系统设置、改档案、审校通过，普通用户都能做；删题只管理员
+    # 权限一致：改字段、系统设置、改档案、审校通过，普通用户都能做；删题也不分权限
     assert viewer.put(f"/api/questions/{q['id']}?profile=1",
                       json={"question_text": "改"}).status_code == 200
     assert viewer.put("/api/settings", json={"llm_provider": "glm"}).status_code == 200
@@ -123,13 +123,17 @@ def test_user_role_same_permissions_except_user_management_and_password():
                        json={"profile": 1, "action": "approve"}).status_code == 200
     assert viewer.put(f"/api/profiles/1", json={"name": "viewer改名"}).status_code == 200
     q2 = _mk_confirmed(profile=1)
-    # 删除改软删且仅管理员能删：普通用户 403，管理员 200（进回收站）
-    assert viewer.delete(f"/api/questions/{q2['id']}?profile=1").status_code == 403
-    assert admin.delete(f"/api/questions/{q2['id']}?profile=1").status_code == 200
-    # 唯一区别：管用户（添加新用户、改密码）只管理员
-    assert viewer.post("/api/admin/users", json={"username": "x", "password": "x123456"}).status_code == 403
-    assert viewer.get("/api/admin/users").status_code == 403
-    assert viewer.put(f"/api/admin/users/{viewer_id}", json={"password": "newpass123"}).status_code == 403
+    # 删除直接删，不分权限：普通用户 200，题没了（回收站已取消）
+    assert viewer.delete(f"/api/questions/{q2['id']}?profile=1").status_code == 200
+    # 管用户（添加新用户、改密码）也不分权限：普通用户都能做
+    assert viewer.post("/api/admin/users", json={"username": "xuser", "password": "x123456"}).status_code == 200
+    assert viewer.get("/api/admin/users").status_code == 200
+    assert viewer.put(f"/api/admin/users/{viewer_id}", json={"password": "newpass123"}).status_code == 200
+    # 自己的密码改完能用新密码登录（旧密码不行）；改回原密码，不影响后续用例
+    pw = TestClient(appmod.app)
+    assert pw.post("/api/auth/login", json={"username": "viewer", "password": "newpass123"}).status_code == 200
+    assert pw.post("/api/auth/login", json={"username": "viewer", "password": "viewer123"}).status_code == 401
+    assert viewer.put(f"/api/admin/users/{viewer_id}", json={"password": "viewer123"}).status_code == 200
     # 管理员改密码成功，新密码能登录、旧密码不行
     r = admin.post("/api/admin/users", json={"username": "pwuser", "password": "pwuser123", "role": "user"})
     assert r.status_code == 200, r.text
@@ -149,10 +153,12 @@ def test_disabled_user_cannot_login():
     assert viewer.get("/api/questions?profile=1").status_code == 401
     r = viewer.post("/api/auth/login", json={"username": "viewer", "password": "viewer123"})
     assert r.status_code == 403
-    # 管理员不能把自己停用或降级，否则锁死在系统外
+    # 不分权限后自我降级也不拦：角色只作标识，改完再改回来（不停用自己，
+    # 否则会话被吊销、共享测试库里的 admin 也会被停用，影响后续用例）
     me = admin.get("/api/auth/me").json()
-    assert admin.put(f"/api/admin/users/{me['id']}", json={"active": False}).status_code == 400
-    assert admin.put(f"/api/admin/users/{me['id']}", json={"role": "user"}).status_code == 400
+    assert admin.put(f"/api/admin/users/{me['id']}", json={"role": "user"}).status_code == 200
+    assert admin.get("/api/auth/me").json()["role"] == "user"
+    assert admin.put(f"/api/admin/users/{me['id']}", json={"role": "admin"}).status_code == 200
 
 
 def test_logout_clears_session_and_password_not_plaintext():

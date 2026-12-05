@@ -101,16 +101,13 @@ def test_stats_by_subject_and_list_filter():
 def test_vision_prompt_is_subject_independent():
     """视觉提示词不再按科目分（2026-12-02 Tristan 定，照他在 DeepSeek 网页版
     的用法）：核心一句“把图片里的每一道题识别出来”，全科同一个提示词，
-    科目专属备注已删；变式题提示词仍按科分（出题要按科换考查点）。
+    科目专属备注已删。
     识别范围（2026-12-02 Tristan 定）：图上所有题目都认，全对/做错/没做都认。"""
     assert not hasattr(llm_mod, "subject_vision_note")
     p = llm_mod.VISION_SYSTEM_PROMPT
-    assert len(p) < 400, len(p)
+    assert len(p) < 800, len(p)  # 2026-12-03 ChatGPT 方案加了 bbox/答案状态说明，400 字放不下
     assert "把图片里的每一道题识别出来" in p
     assert "LaTeX" not in p and "错别字" not in p and "时态" not in p
-    assert "语文变式" in llm_mod.variant_system_prompt("语文")
-    assert "数学变式" in llm_mod.variant_system_prompt("数学")
-    assert "科学变式" in llm_mod.variant_system_prompt("科学")
 
 
 def test_homepage_has_four_subject_pages_not_future():

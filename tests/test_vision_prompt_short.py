@@ -198,28 +198,3 @@ def test_upload_four_field_item_uses_uploaded_subject_and_defaults(monkeypatch):
     assert got["solution_steps"] == ["先看拼音", "再辨字形", "选 B"]
     assert got["correct_answer"] == "B" and got["error_reason"] == "拼音认错"
     assert got["knowledge_points"] == ["拼音"]
-
-
-def test_generate_solution_steps_success_and_failure(monkeypatch):
-    """第二阶段：文本模型回 JSON 步骤取最多 3 步；调用失败/返回不合法时回 []，
-    步骤空着后补，永不抛异常、不丢题。"""
-    async def fake_call_ok(model, messages, base_url, api_key, **kw):
-        assert "solution_steps" in messages[0]["content"]  # 只让文本模型补步骤，不传图
-        return '{"solution_steps": ["一", "二", "三", "四"]}'
-
-    monkeypatch.setattr(llm_mod, "_call", fake_call_ok)
-    out = asyncio.run(llm_mod.generate_solution_steps(
-        "1+1=?", "3", "2", ["加法"], subject="数学",
-        config={"provider": "deepseek", "base_url": "x", "api_key": "k",
-                "text_model": "deepseek-chat"}))
-    assert out == ["一", "二", "三"]  # 最多 3 步
-
-    async def fake_call_bad(model, messages, base_url, api_key, **kw):
-        raise llm_mod.LLMError("限流 429")
-
-    monkeypatch.setattr(llm_mod, "_call", fake_call_bad)
-    out = asyncio.run(llm_mod.generate_solution_steps(
-        "1+1=?", "3", "2", ["加法"],
-        config={"provider": "deepseek", "base_url": "x", "api_key": "k",
-                "text_model": "deepseek-chat"}))
-    assert out == []

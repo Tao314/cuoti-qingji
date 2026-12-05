@@ -455,14 +455,14 @@ def test_frontend_direct_and_paper_entries():
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
     for frag in ("上传图片", "btn-upload", "function photoEntry",
-                 "function startDirectEntry", "function startPaperEntry",
-                 "function startUploadEntry", "/api/questions/direct-entry",
+                 "function confirmEntryPreview", "function cancelEntryPreview",
+                 "/api/questions/direct-entry",
                  "/api/questions/paper-entry-async",
                  "添加配图", "框选配图", "function uploadFigure",
                  "function toggleFigureCrop", "function figureCropSave",
                  "function delFigure",
                  "拍照录入", "btn-camera", "camera-photo",
-                 "function cameraPhoto", "function cameraUpload", "function isMobile"):
+                 "function cameraPhoto", "function isMobile"):
         assert frag in html, f"missing frontend fragment: {frag}"
     # 其他入口已撤：直接/试卷/文本录入按钮不在了（2026-12-05 只留上传图片、拍照）
     for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry",
@@ -738,8 +738,8 @@ def test_paper_entry_stores_new_fields(monkeypatch):
 # ---------- 移动端拍照录入 ----------
 def test_camera_entry_mobile_only():
     """拍照录入只移动端：相机 input 带 capture="environment"（后置摄像头），
-    桌面端 direct/paper 两个上传 input 不带 capture；按钮只在粗指针时由
-    setAddBtn 显示，桌面端不出现；拍完单题/整页各走对应接口。"""
+    桌面端 direct/paper 两个上传 input 不带 capture；拍完先预览确认，
+    确认后走整页识别。"""
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
     assert 'id="camera-photo" accept="image/*" capture="environment"' in html
@@ -748,8 +748,7 @@ def test_camera_entry_mobile_only():
     assert 'id="paper-photo"' not in html
     assert 'id="photo" accept="image/*,.pdf,.docx" multiple' in html
     assert "pointer: coarse" in html and "btn-camera" in html
-    assert "cameraUpload('/api/questions/direct-entry'" in html
-    # 拍照整页走异步（cameraPaperEntry → paper-entry-async + 轮询），
+    assert "confirmEntryPreview(this)" in html
+    # 拍照整页走异步（confirmEntryPreview → paper-entry-async + 轮询），
     # 不再同步调 paper-entry（手机 60 秒断连报 Load failed）
-    assert "cameraPaperEntry(this)" in html
     assert "paper-entry-async" in html

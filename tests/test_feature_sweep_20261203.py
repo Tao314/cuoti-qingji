@@ -147,8 +147,8 @@ def test_review_overview_and_history_are_profile_scoped():
 
 # ---------- 各页后端按档案隔离 ----------
 def test_listed_endpoints_do_not_leak_across_profiles():
-    """学科页/首页/回收站的后端口径：2 号档案看不到 1 号孩子的题、
-    统计、今日待复习、回收站。"""
+    """学科页/首页的后端口径：2 号档案看不到 1 号孩子的题、统计、今日待复习；
+    删除直接删后 2 号档案也查不到（回收站已取消）。"""
     _clean(1)
     _clean(2)
     q = _confirm(_mk("隔离数学题 2(x+3)=14", "数学"))
@@ -157,11 +157,9 @@ def test_listed_endpoints_do_not_leak_across_profiles():
     assert client.get("/api/stats?profile=2").json()["total"] == 0
     assert client.get("/api/today?profile=2").json()["questions"] == []
     assert client.get("/api/today?profile=1").json()["questions"]
-    # 删进回收站后也只在 1 号档案的回收站里
+    # 直接删后两边都查不到
     assert client.delete(f"/api/questions/{q['id']}?profile=1").status_code == 200
-    assert {x["id"] for x in client.get("/api/admin/trash?profile=1").json()} == {q["id"]}
-    assert client.get("/api/admin/trash?profile=2").json() == []
-    # 单题接口认档案：拿 2 号档案读 1 号孩子的题 → 403
+    assert client.get(f"/api/questions/{q['id']}?profile=1").status_code == 404
     assert client.get(f"/api/questions/{q['id']}?profile=2").status_code in (403, 404)
 
 

@@ -107,7 +107,7 @@ def _answer(qid, profile, session_id, result, key, hint=False):
 
 
 def _viewer_client():
-    """普通用户 client（删题应 403）。"""
+    """普通用户 client（删题也不分权限，200）。"""
     r = client.post("/api/admin/users",
                     json={"username": "viewer_v1", "password": "viewer12345", "role": "user"})
     assert r.status_code in (200, 400), r.text
@@ -488,40 +488,33 @@ def test_idempotent_answer_no_double_advance(monkeypatch):
     assert got["interval_stage"] == 1 and got["total_review_count"] == 1
 
 
-# ---------- 软删 / 回收站 ----------
-def test_delete_goes_to_trash_restore_keeps_state():
-    """删除进回收站：普通用户 403，管理员 200；列表/today/复习都滤掉；
-    恢复还原原状态（review_status 回到删除前）。"""
+# ---------- 直接删（回收站已取消，2026-12-05 17:30 Tristan 定） ----------
+def test_delete_hard_deletes_no_trash_no_restore():
+    """删除直接删：普通用户也能删（2026-12-05 18:19 不分权限），200；删后列表/today/复习都查不到，
+    库里整行没了，回收站接口不存在、恢复接口 404。"""
     _clean(1)
     q = _mk(profile=1)
     viewer = _viewer_client()
-    assert viewer.delete(f"/api/questions/{q['id']}?profile=1").status_code == 403
-    r = client.delete(f"/api/questions/{q['id']}?profile=1")
+    r = viewer.delete(f"/api/questions/{q['id']}?profile=1")
     assert r.status_code == 200, r.text
     assert r.json()["deleted"] == q["id"]
     assert client.get("/api/questions?profile=1").json() == []
     assert client.get(f"/api/questions/{q['id']}?profile=1").status_code == 404
-    trash = client.get("/api/admin/trash?profile=1").json()
-    assert len(trash) == 1 and trash[0]["id"] == q["id"]
-    assert trash[0]["prev_review_status"] == "pending"
-    r = client.post(f"/api/admin/trash/{q['id']}/restore")
-    assert r.status_code == 200, r.text
-    assert r.json()["review_status"] == "pending" and not r.json()["deleted_at"]
-    assert len(client.get("/api/questions?profile=1").json()) == 1
-    assert client.get("/api/admin/trash?profile=1").json() == []
-
-
-def test_trash_purge_hard_deletes():
-    """彻底删：只有回收站里的题能 purge，删后回收站和题目都查不到。"""
-    _clean(1)
-    q = _mk(profile=1)
-    assert client.post(f"/api/admin/trash/{q['id']}/purge").status_code == 400
-    client.delete(f"/api/questions/{q['id']}?profile=1")
-    r = client.post(f"/api/admin/trash/{q['id']}/purge")
-    assert r.status_code == 200, r.text
-    assert client.get("/api/admin/trash?profile=1").json() == []
     with appmod.conn() as c:
         assert c.execute("SELECT COUNT(*) FROM questions WHERE id=?", (q["id"],)).fetchone()[0] == 0
+    assert client.get("/api/admin/trash?profile=1").status_code == 404
+    assert client.post(f"/api/admin/trash/{q['id']}/restore").status_code == 404
+    assert client.post(f"/api/admin/trash/{q['id']}/purge").status_code == 404
+
+
+def test_trash_endpoints_gone():
+    """回收站接口已取消：列表/恢复/彻底删除/批量彻底删除一律 404。"""
+    _clean(1)
+    q = _mk(profile=1)
+    assert client.get("/api/admin/trash?profile=1").status_code == 404
+    assert client.post(f"/api/admin/trash/{q['id']}/restore").status_code == 404
+    assert client.post(f"/api/admin/trash/{q['id']}/purge").status_code == 404
+    assert client.post("/api/admin/trash/purge-batch", json={"profile": 1, "ids": [q["id"]]}).status_code == 404
 
 
 # ---------- 场次 ----------

@@ -80,7 +80,7 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
     if q["collection_status"] != "collected":
         raise HTTPException(400, "还没家长确认收录，先确认再复习")
     if (q["review_status"] or "pending") != "pending":
-        raise HTTPException(400, "这道题已归档或在回收站，不能再复习")
+        raise HTTPException(400, "这道题已归档，不能再复习")
     if practice:
         # 再练一轮：只记记录，不动阶段/下次时间/连续答错
         today_s = _today_s()
@@ -388,20 +388,23 @@ def _norm_dup_text(text):
     return re.sub(r"[\s" + re.escape(_PUNCT) + r"]+", "", t)
 
 
-def _find_duplicate(c, profile_id, question_text, exclude_id=None):
+def _find_duplicate(c, profile_id, question_text, exclude_id=None, only_collected=False):
     """按题干查重：去掉空白/标点后完全相同，或前 30 字符相同算重复。
     比对范围是同一孩子的全部未删题：已确认/已掌握 + 草稿（draft，含识别
-    失败但有题干的 failed）；空题干的题不参与。已确认的优先命中，其次草稿。"""
+    失败但有题干的 failed）；空题干的题不参与。已确认的优先命中，其次草稿。
+    only_collected=1 时只比对已入库的确认/已掌握题（录入概况里的“题库内有
+    相同题目”只算这个口径，同批新卡之间互相重复不算）。"""
     norm = _norm_dup_text(question_text)
     if not norm:
         return None
-    rows = c.execute("""SELECT * FROM questions WHERE profile_id=?
-                        AND recognition_status IN ('confirmed','mastered','draft','failed')
+    _st = ('confirmed', 'mastered') if only_collected else ('confirmed', 'mastered', 'draft', 'failed')
+    rows = c.execute(f"""SELECT * FROM questions WHERE profile_id=?
+                        AND recognition_status IN ({','.join('?' * len(_st))})
                         AND deleted_at IS NULL AND id<>?
                         ORDER BY CASE recognition_status
                             WHEN 'confirmed' THEN 0 WHEN 'mastered' THEN 1
                             WHEN 'draft' THEN 2 ELSE 3 END, id""",
-                     (profile_id, exclude_id or -1)).fetchall()
+                     (profile_id, *_st, exclude_id or -1)).fetchall()
     for r in rows:
         other = _norm_dup_text(r["question_text"])
         if not other:
@@ -1622,6 +1625,10 @@ async def _startup_ai_worker():
 
 # ---------- 两段式提示词：种子配置（没有记录就从代码默认建） ----------
 def _seed_prompt_configs(c):
+    # 2026-12-05 Tristan 定：提示词设置区只留建卡一套（paper）。
+    # 旧库里已有的其他环节行在这里清掉（只清配置表，历史表 ai_prompt_history
+    # 是审计记录，留着）；以后再加环节要先在 llm.PROMPT_STAGES 里注册。
+    c.execute("DELETE FROM ai_prompt_configs WHERE prompt_key<>'paper'")
     for key, name in llm_mod.PROMPT_STAGES.items():
         task = llm_mod.TASK_PROMPTS[key]
         c.execute("INSERT OR IGNORE INTO ai_prompt_configs "
@@ -1846,13 +1853,6 @@ def current_user(request: Request):
     return u
 
 
-def require_admin(request: Request):
-    u = current_user(request)
-    if u["role"] != "admin":
-        raise HTTPException(403, "仅管理员可操作")
-    return u
-
-
 # 不用登录就能走的路径：健康检查、登录/注册、登录页、注册状态查询。
 PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/register",
                 "/api/auth/status", "/login"}
@@ -1929,7 +1929,7 @@ def get_question(c, qid, pid=None):
 
 
 def get_question_any(c, qid, pid=None):
-    """回收站管理用：已删除的题也能取到（恢复/彻底删），孩子端仍只认未删的。"""
+    """管理用：按 id 取一道题（含已删的也取得到），孩子端仍只认未删的。"""
     q = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
     if not q:
         raise HTTPException(404, "错题不存在")
@@ -2079,7 +2079,7 @@ def me(request: Request):
     return user_public(current_user(request))
 
 
-# ---------- 管理员管用户 ----------
+# ---------- 管用户（2026-12-05 18:19 Tristan 定：不分权限，任何登录账号都能管用户） ----------
 class AdminUserCreate(BaseModel):
     username: str
     password: str
@@ -2087,14 +2087,14 @@ class AdminUserCreate(BaseModel):
 
 
 @app.get("/api/admin/users")
-def list_users(_admin=Depends(require_admin)):
+def list_users(_user=Depends(current_user)):
     with conn() as c:
         return [user_public(dict(r)) for r in
                 c.execute("SELECT * FROM users ORDER BY id")]
 
 
 @app.post("/api/admin/users")
-def create_user(body: AdminUserCreate, _admin=Depends(require_admin)):
+def create_user(body: AdminUserCreate, _user=Depends(current_user)):
     username = _check_credential(body.username, body.password)
     if body.role not in ("admin", "user"):
         raise HTTPException(400, "role 只能是 admin/user")
@@ -2114,14 +2114,11 @@ class AdminUserUpdate(BaseModel):
 
 
 @app.put("/api/admin/users/{uid}")
-def update_user(uid: int, body: AdminUserUpdate, admin=Depends(require_admin)):
+def update_user(uid: int, body: AdminUserUpdate, _user=Depends(current_user)):
     if body.role is not None and body.role not in ("admin", "user"):
         raise HTTPException(400, "role 只能是 admin/user")
     if body.password is not None and len(body.password) < 6:
         raise HTTPException(400, "密码至少 6 位")
-    # 不能把自己降级或停用，否则锁死在系统外
-    if uid == admin["id"] and (body.role == "user" or body.active is False):
-        raise HTTPException(400, "不能把自己降级或停用")
     with conn() as c:
         row = c.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         if not row:
@@ -2252,7 +2249,7 @@ async def test_settings(body: SettingsTestBody | None = None, _user=Depends(curr
             "vision_model_used": d["vision"]["model_used"], "elapsed_ms": d["elapsed_ms"]}
 
 
-# ---------- 测试端口（系统设置页，管理员可见；只测不入库） ----------
+# ---------- 测试端口（系统设置页；只测不入库） ----------
 # 2026-12-04 Tristan 定：自测不用再拿真题找他试。识别/拆卡测试只返回预览，
 # 不写 questions 表、不落 uploads；点“确认入库”才走下面的 confirm 建草稿
 # （再到学科页逐张核对、确认后才进题库/复习，和正常录入同一关口）。
@@ -2280,7 +2277,7 @@ def _test_recog_preview(item, model_used=""):
 
 @app.post("/api/settings/test/recognize")
 async def test_recognize(profile: int = Form(...), subject: str = Form("数学"),
-                         file: UploadFile = File(...), _admin=Depends(require_admin)):
+                         file: UploadFile = File(...), _user=Depends(current_user)):
     """识别测试：上传一张图，走当前识别流程——先 AI 切题（slice），有框就按框
     裁出切片逐道单题识别（recognize）；切题失败/一道没切出来时整张图当一道题
     直接识别（和 /api/questions/upload 同一兜底）。只返回预览，不入库、不落
@@ -2364,7 +2361,7 @@ class TestTextSplitBody(BaseModel):
 
 
 @app.post("/api/settings/test/text-split")
-def test_text_split(body: TestTextSplitBody, _admin=Depends(require_admin)):
+def test_text_split(body: TestTextSplitBody, _user=Depends(current_user)):
     """文本拆卡测试：贴 DeepSeek 答复全文，复用文本录入的 parse_text_entry 拆卡
     预览（题号/字段/缺失清单/默认判对），不入库。"""
     if not (body.text or "").strip():
@@ -2389,7 +2386,7 @@ class TestConfirmBody(BaseModel):
 
 
 @app.post("/api/settings/test/confirm")
-async def test_confirm(body: TestConfirmBody, _admin=Depends(require_admin)):
+async def test_confirm(body: TestConfirmBody, _user=Depends(current_user)):
     """测试结果确认入库：把识别/拆卡测试预览里的题建成草稿（draft /
     pending_collected，和文本录入同一建法：分析任务照常建、缺失字段标
     needs_review），再到学科页逐张核对、确认后才进题库/复习。题干空的跳过，
@@ -2457,8 +2454,8 @@ async def test_confirm(body: TestConfirmBody, _admin=Depends(require_admin)):
 
 
 @app.get("/api/settings/test/self-check")
-def test_self_check(profile: int = Query(...), _admin=Depends(require_admin)):
-    """接口自检：一键跑关键接口健康状态（健康检查、题库、复习、回收站），
+def test_self_check(profile: int = Query(...), _user=Depends(current_user)):
+    """接口自检：一键跑关键接口健康状态（健康检查、题库、复习），
     失败的说清原因（异常原文 / 档案不存在 / 库文件缺失）。"""
     items = []
 
@@ -2498,16 +2495,6 @@ def test_self_check(profile: int = Query(...), _admin=Depends(require_admin)):
         _item("review", "复习 /api/review/overview", False, "复习总览查询失败", e.detail)
     except Exception as e:
         _item("review", "复习 /api/review/overview", False, "复习总览查询失败", str(e))
-    try:
-        with conn() as c:
-            get_profile(c, profile)
-            n = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NOT NULL",
-                          (profile,)).fetchone()[0]
-        _item("trash", "回收站 /api/admin/trash", True, f"回收站共 {n} 道题")
-    except HTTPException as e:
-        _item("trash", "回收站 /api/admin/trash", False, "回收站查询失败", e.detail)
-    except Exception as e:
-        _item("trash", "回收站 /api/admin/trash", False, "回收站查询失败", str(e))
     return {"ok": all(i["ok"] for i in items), "profile": profile, "items": items}
 
 
@@ -3584,6 +3571,13 @@ async def _paper_recognize_and_insert(prof, profile, subject, sub, name, rel,
             q = _insert_single_draft(c, profile, subject, rel, orient_status,
                                      store_as_source=True)
             d = _apply_recognize_result(c, q, item, ai_raw, prof)
+            # 整页视觉一次已给齐错因/知识点/解析，不再有后台分析任务要等：
+            # analysis_status 直接记 success——否则 _insert_single_draft 留下的
+            # 'pending' 会让卡上一直显示“AI 分析中：稍后自动补上”，而整页识别
+            # 路径根本不建 analysis 任务，永远等不到（2026-12-05 真机实测）。
+            # 只改整页路径：单题上传/重识别路径仍走确认时建任务的老流程不动。
+            c.execute("UPDATE questions SET analysis_status='success' WHERE id=?", (q["id"],))
+            d["analysis_status"] = "success"
             # 题目自己的配图按 AI 给的区域从整页图截出来存 figure_images
             # （一道题可多张配图：figure_bboxes 有多个框就逐个裁，都存进列表）。
             _fig_boxes = list(item.get("figure_bboxes") or [])
@@ -4522,8 +4516,6 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
     分析任务上传时已建，这里只补建（去重）。确认时空提交的错因/知识点/
     步骤不覆盖 Worker 已补好的值。
     判重只提示、不自动删、不自动合并；知识点按标准库匹配建关联。"""
-    if not body.question_text.strip():
-        raise HTTPException(400, "题目必须确认后才能进复习计划")
     with conn() as c:
         q = get_question(c, qid, profile)
         prof = get_profile(c, profile)
@@ -4538,11 +4530,13 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
             raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
         if q["recognition_status"] == "mastered":
             raise HTTPException(400, "已掌握的题不用再确认")
-        if q["needs_manual_crop"]:
-            raise HTTPException(400, "这道题还没有单题原图，请重新上传")
         had_success = c.execute(
             "SELECT 1 FROM ai_tasks WHERE question_id=? AND task_type='analysis' AND status='success'",
-            (qid,)).fetchone()
+            (qid,)).fetchone() or (q["analysis_status"] == "success")
+        # 视觉识别已把分析做完的卡（analysis_status='success'，整页识别路径在
+        # 写回时已标 success）：确认时不再新建 analysis 任务跑第二遍——视觉给
+        # 的字段就是最终的，后台 analyze_question 只会补空字段，白跑一次还可能
+        # 把状态先翻回 pending。文本录入/单题上传等 pending 的卡照旧建任务。
         dup = _find_duplicate(c, profile, body.question_text, exclude_id=qid)
         # 分析补的字段（错因/知识点/步骤）是 Worker 在上传后异步填的：确认表单
         # 可能是 Worker 填完之前渲染的，空值提交不能把刚补好的覆盖掉——空值
@@ -4597,7 +4591,7 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
         _maybe_admit(c, qid)
         if dup:
             _link_duplicate(c, qid, dup["id"])
-        task = _create_analysis_task(c, qid)
+        task = _create_analysis_task(c, qid) if not had_success else None
         if body.knowledge_point_ids:
             # 家长在卡上从知识库挑了条目：按 ID 建关联；名字里没链上库的
             # 自由文本（老数据）当 extra_names 保留，不丢。q 是 UPDATE 前的旧行，
@@ -4639,7 +4633,8 @@ async def batch_confirm_questions(body: BatchConfirmBody):
     根因：确认勾选 / 一键全部录入曾逐个串行调单条 /confirm，31 道题 = 31 次
     请求，页面要等很久。现一次请求、后端循环复用单条确认逻辑；失败的一道
     只记进 failed，不影响其他道，worker 在最后踢一次。单条 /confirm 的
-    校验（没题干、待人工切题、已掌握、科目不在范围、跨档案）逐道照常生效。
+    校验（已掌握、科目不在范围、跨档案）逐道照常生效；没题干、待人工切题
+    不再拦入库（2026-12-05 17:37 Tristan 定：错题卡不需要待确认）。
     全局登录中间件已拦未登录，和单条接口一致。"""
     if not body.items:
         raise HTTPException(400, "请先勾选要确认的题")
@@ -4857,15 +4852,21 @@ def list_questions(profile: int = Query(...), subject: str | None = None,
     grade=年级（档案已按孩子隔离，年级与档案不符时返回空，不跨孩子）；
     sort=latest 最新 / earliest 最早 / difficulty 难度（难→易）/
     priority 复习优先级（0 档在前、逾期在前、错得多在前）/
-    last_review 最近复习时间；limit/offset 分页（默认全量，兼容老调用）。"""
+    last_review 最近复习时间 / drafts_asc 草稿段正序（见下）；
+    limit/offset 分页（默认全量，兼容老调用）。
+    drafts_asc（2026-12-05 Tristan 定：卡片展示按 AI 给的顺序）：草稿与已确认
+    在同一列表里无法只用纯正序/倒序区分——草稿（未确认）段在前按 id ASC
+    （建卡顺序 = AI 返回顺序），已确认段在后保持默认倒序（created_at DESC,
+    id DESC）；分界口径与 _PENDING_SQL 一致（前端 isUnconfirmed 同义）。
+    只有学科页 loadSubject 带这个参数，管理页/首页/重练等其他列表默认不动。"""
     with conn() as c:
         prof = get_profile(c, profile)
         if grade is not None and grade != prof["grade"]:
             return []
         if difficulty is not None and difficulty not in DIFFICULTY_LABELS:
             raise HTTPException(400, "difficulty 只能是 simple/normal/hard（简单/中等/困难）")
-        if sort is not None and sort not in ("latest", "earliest", "difficulty", "priority", "last_review"):
-            raise HTTPException(400, "sort 只能是 latest/earliest/difficulty/priority/last_review")
+        if sort is not None and sort not in ("latest", "earliest", "difficulty", "priority", "last_review", "drafts_asc"):
+            raise HTTPException(400, "sort 只能是 latest/earliest/difficulty/priority/last_review/drafts_asc")
         if limit is not None and not 1 <= limit <= 200:
             raise HTTPException(400, "limit 只能是 1–200")
         if offset < 0:
@@ -4897,6 +4898,15 @@ def list_questions(profile: int = Query(...), subject: str | None = None,
             args += [f"%{q}%"] * 4
         if sort == "earliest":
             sql += " ORDER BY created_at ASC, id ASC"
+        elif sort == "drafts_asc":
+            # 草稿段在前按 id ASC（建卡顺序），已确认段在后保持默认倒序。
+            # 未确认口径与 _PENDING_SQL 相同；段内第二/三键只在同段内起作用
+            # （草稿 id 唯一、已确认段第二键全 NULL 落到 created_at DESC, id DESC）。
+            _pend = ("(recognition_status NOT IN ('confirmed','mastered')"
+                     " OR collection_status<>'collected')")
+            sql += (" ORDER BY CASE WHEN " + _pend + " THEN 0 ELSE 1 END,"
+                    " CASE WHEN " + _pend + " THEN id END ASC,"
+                    " created_at DESC, id DESC")
         elif sort == "difficulty":
             sql += (" ORDER BY CASE difficulty WHEN 'hard' THEN 0 WHEN 'normal' THEN 1"
                     " ELSE 2 END, created_at DESC, id DESC")
@@ -5057,16 +5067,16 @@ def question_edits(qid: int, profile: int = Query(...), _user=Depends(current_us
 
 
 @app.delete("/api/questions/{qid}")
-def delete_question(qid: int, profile: int = Query(...), _admin=Depends(require_admin)):
-    """软删：只填 deleted_at + review_status='trash'（原状态存 prev_review_status，
-    恢复时还原），保留原阶段/历史/附件；仅管理员能删，普通用户 403。"""
-    now = _now_iso()
+def delete_question(qid: int, profile: int = Query(...), _user=Depends(current_user)):
+    """直接删（2026-12-05 17:30 Tristan 定：回收站功能取消；2026-12-05 18:19
+    Tristan 定：不分权限，任何登录账号都能删）：彻底删除，不进回收站、
+    不留恢复入口。"""
     with conn() as c:
         q = get_question(c, qid, profile)
-        c.execute("""UPDATE questions SET deleted_at=?, prev_review_status=?,
-                     review_status='trash', updated_at=datetime('now','localtime') WHERE id=?""",
-                  (now, q["review_status"] or "pending", qid))
-        return {"deleted": qid, "deleted_at": now}
+        files = _collect_purge_files(c, [qid])
+        _hard_delete_question(c, qid)
+    _unlink_orphan_files(files)
+    return {"deleted": qid}
 
 
 class BatchDeleteBody(BaseModel):
@@ -5075,18 +5085,17 @@ class BatchDeleteBody(BaseModel):
 
 
 @app.post("/api/questions/batch-delete")
-def batch_delete_questions(body: BatchDeleteBody, _admin=Depends(require_admin)):
-    """批量软删：正式和非正式（草稿/待确认/待双审/待切题/识别失败）都能勾选删。
-    每道走和单删完全相同的逻辑（deleted_at + review_status='trash'，原状态存
-    prev_review_status，附件/变式/问答/审核记录按原样保留在库里，回收站可恢复）。
-    先校验全部 id 都属于该档案且未删，任一道对不上就整批拒绝、不删半截；
-    校验通过后同一事务里全部软删。仅管理员能删，普通用户 403。"""
+def batch_delete_questions(body: BatchDeleteBody, _user=Depends(current_user)):
+    """批量直接删（2026-12-05 17:30 Tristan 定：回收站取消）：正式和非正式
+    （草稿/待确认/待双审/待切题/识别失败）都能勾选删，全部彻底删除，不进
+    回收站、不留恢复入口。先校验全部 id 都属于该档案且未删，任一道对不上
+    就整批拒绝、不删半截；校验通过后同一事务里全部硬删。任何登录账号
+    都能删（2026-12-05 18:19 Tristan 定：不分权限）。"""
     ids = list(dict.fromkeys(body.ids))
     if not ids:
         raise HTTPException(400, "请先勾选要删除的题")
     if len(ids) > 200:
         raise HTTPException(400, "一次最多批量删除 200 道题")
-    now = _now_iso()
     with conn() as c:
         get_profile(c, body.profile)
         rows = c.execute(
@@ -5105,13 +5114,11 @@ def batch_delete_questions(body: BatchDeleteBody, _admin=Depends(require_admin))
                      "待人工切题" if r["needs_manual_crop"] else
                      "待审核" if r["collection_status"] == "pending_collected" else "草稿")
             by_status[label] = by_status.get(label, 0) + 1
+        files = _collect_purge_files(c, ids)
         for r in rows:
-            c.execute("""UPDATE questions SET deleted_at=?, prev_review_status=?,
-                         review_status='trash', updated_at=datetime('now','localtime')
-                         WHERE id=?""",
-                      (now, r["review_status"] or "pending", r["id"]))
-        return {"deleted": len(ids), "ids": ids, "by_status": by_status,
-                "deleted_at": now}
+            _hard_delete_question(c, r["id"])
+    _unlink_orphan_files(files)
+    return {"deleted": len(ids), "ids": ids, "by_status": by_status}
 
 
 @app.post("/api/questions/cleanup-empty-drafts")
@@ -5146,64 +5153,6 @@ def cleanup_empty_drafts(profile: int = Query(...), _user=Depends(current_user))
             if not still:
                 (UPLOAD_DIR / img).unlink(missing_ok=True)
         return {"deleted": len(ids), "ids": ids}
-
-
-@app.post("/api/questions/{qid}/variant")
-async def generate_variant_endpoint(qid: int, profile: int = Query(...)):
-    """变式题生成（真功能）：错2次以上、每题最多1道。
-    无 Key 返回 502 明示去设置页填 Key；自检不过的变式只存 draft +
-    needs_review，不直接推给孩子。变式题不计入原题复习次数。"""
-    with conn() as c:
-        q = get_question(c, qid, profile)
-        prof = get_profile(c, profile)
-        orig = row2dict(q)
-    if orig["wrong_count"] < 2:
-        raise HTTPException(400, "错2次以上才出变式题")
-    if orig["variant_generated"] >= 1:
-        raise HTTPException(400, "同一道题最多1道变式题")
-    with conn() as c:
-        existed = c.execute("SELECT id FROM questions WHERE variant_of=?", (qid,)).fetchone()
-        if existed:
-            raise HTTPException(400, "同一道题最多1道变式题")
-    cfg = settings.get_llm_config()
-    if not cfg["api_key"]:
-        raise HTTPException(502, "未配置 API Key，请先在系统设置里填 Key（GLM/DeepSeek）再生成变式题")
-    try:
-        variant = await llm_mod.generate_variant(orig, grade=prof["grade"], config=cfg)
-    except llm_mod.LLMUnavailable as e:
-        raise HTTPException(502, f"变式题生成失败：{e}")
-    except Exception as e:
-        raise HTTPException(502, f"变式题生成失败：{e}")
-    # 自检：纯规则 + LLM 二次核验，任一不过都标 needs_review、不直接推
-    issues = llm_mod.variant_self_check(orig, variant)
-    verified, verify_reason = await llm_mod.verify_variant(orig, variant, config=cfg)
-    if not verified:
-        issues.append(f"LLM 自检不通过：{verify_reason}" if verify_reason else "LLM 自检不通过")
-    needs_review = 1 if issues else 0
-    with conn() as c:
-        cur = c.execute(
-            """INSERT INTO questions (profile_id, subject, question_type, question_text,
-                 student_answer, correct_answer, observed_error, error_reason,
-                 knowledge_points, solution_steps, original_image, recognition_status,
-                 confidence, difficulty, interval_stage, next_review_date,
-                 variant_of, is_variant, needs_review, ai_raw_json,
-                 collection_status, analysis_status, screen_status)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-            (profile, orig["subject"], orig["question_type"], variant["question_text"],
-             "", variant["correct_answer"], "", "",
-             json.dumps(orig["knowledge_points"], ensure_ascii=False),
-             json.dumps(variant["solution_steps"], ensure_ascii=False),
-             "", "confirmed" if not needs_review else "draft",
-             "high" if not needs_review else "low", variant["difficulty"], 0,
-             (date.today() + timedelta(days=1)).isoformat() if not needs_review else None,
-             qid, 1, needs_review, variant.get("ai_raw_json", ""),
-             "collected", "success", "include"))
-        vid = cur.lastrowid
-        c.execute("UPDATE questions SET variant_generated=1, updated_at=datetime('now','localtime') WHERE id=?", (qid,))
-        out = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (vid,)).fetchone())
-    out["self_check_issues"] = issues
-    out["verified"] = verified
-    return out
 
 
 # ---------- admin review queue（家长待审校） ----------
@@ -5786,46 +5735,7 @@ def retry_analysis_task(task_id: int, _user=Depends(current_user)):
         return dict(c.execute("SELECT * FROM ai_tasks WHERE id=?", (task_id,)).fetchone())
 
 
-# ---------- 回收站（仅管理员） ----------
-def _hard_delete_question(c, qid):
-    """彻底删一道题（含变式题、子表、任务、关联、知识点关联、提示记录）。"""
-    for vid in [r[0] for r in c.execute("SELECT id FROM questions WHERE variant_of=?", (qid,))]:
-        _hard_delete_question(c, vid)
-    for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments", "question_edits"):
-        c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
-    c.execute("DELETE FROM ai_tasks WHERE question_id=?", (qid,))
-    c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
-    c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
-    c.execute("DELETE FROM review_hints WHERE question_id=?", (qid,))
-    c.execute("DELETE FROM questions WHERE id=?", (qid,))
-
-
-@app.get("/api/admin/trash")
-def list_trash(profile: int | None = None, _admin=Depends(require_admin)):
-    # profile 为空 = 全部孩子（回收站“全部”筛选），指定则只列该孩子。
-    with conn() as c:
-        sql = "SELECT * FROM questions WHERE deleted_at IS NOT NULL"
-        args = []
-        if profile is not None:
-            sql += " AND profile_id=?"; args.append(profile)
-        sql += " ORDER BY deleted_at DESC"
-        return [row2dict(r) for r in c.execute(sql, args)]
-
-
-@app.post("/api/admin/trash/{qid}/restore")
-def restore_trash(qid: int, _admin=Depends(require_admin)):
-    """恢复：还原原状态（review_status 回到删除前的值，deleted_at 清空）。"""
-    with conn() as c:
-        q = get_question_any(c, qid)
-        if not q["deleted_at"]:
-            raise HTTPException(400, "这道题不在回收站")
-        prev = q["prev_review_status"] or "pending"
-        c.execute("""UPDATE questions SET deleted_at=NULL, prev_review_status='',
-                     review_status=?, updated_at=datetime('now','localtime') WHERE id=?""",
-                  (prev, qid))
-        return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
-
-
+# ---------- 彻底删除 helpers（删除接口用） ----------
 def _collect_purge_files(c, qids):
     """收齐一批题（含变式题）引用的附件相对路径：原图/source 图/配图/attachments。"""
     rels = set()
@@ -5879,68 +5789,28 @@ def _unlink_orphan_files(rels):
         (UPLOAD_DIR / rel).unlink(missing_ok=True)
 
 
-class PurgeBatchBody(BaseModel):
-    # profile 为空 = 全部孩子（回收站“全部”筛选下的批量删/清空），以后端校验为准；
-    # 只给回收站批量彻底删除用，/api/questions/batch-delete 仍用 profile 必填的 BatchDeleteBody。
-    profile: int | None = None
-    ids: list[int]
-
-
-@app.post("/api/admin/trash/purge-batch")
-def purge_trash_batch(body: PurgeBatchBody, _admin=Depends(require_admin)):
-    """批量彻底删除（2026-12-04 修清空回收站卡死）：一次请求删一批回收站里的题。
-
-    根因：前端清空/批量彻底删除曾逐个串行调单删接口，117 道题 = 117 次往返 +
-    117 次事务，页面卡约半分钟。现一次请求、同一事务里全部硬删（含变式题、
-    子表），再删掉已无题引用的附件文件。先校验全部 id 都在回收站里（指定孩子
-    时还须属于该孩子），任一道对不上就整批拒绝、不删半截；仅管理员能删，
-    普通用户 403。清空回收站 = 前端把当前筛选范围内的全部 id 一次发过来
-    （超过 200 道分多次发，后端单次上限 200）。"""
-    ids = list(dict.fromkeys(body.ids))
-    if not ids:
-        raise HTTPException(400, "请先勾选要彻底删除的题")
-    if len(ids) > 200:
-        raise HTTPException(400, "一次最多批量彻底删除 200 道题")
-    with conn() as c:
-        # profile 指定孩子时只认该孩子的题；profile 为空 = 全部孩子，只认在回收站里。
-        prof_sql, prof_args = (" AND profile_id=?", [body.profile]) if body.profile is not None \
-            else ("", [])
-        if body.profile is not None:
-            get_profile(c, body.profile)
-        rows = c.execute(
-            f"""SELECT id FROM questions WHERE deleted_at IS NOT NULL{prof_sql}
-                 AND id IN ({','.join('?' * len(ids))})""",
-            (*prof_args, *ids)).fetchall()
-        found = {r["id"] for r in rows}
-        missing = [i for i in ids if i not in found]
-        if missing:
-            raise HTTPException(400, f"以下题不存在、不属于该孩子或不在回收站：{missing}，整批未删除")
-        files = _collect_purge_files(c, ids)
-        for qid in ids:
-            _hard_delete_question(c, qid)
-    _unlink_orphan_files(files)
-    return {"purged": len(ids), "ids": ids}
-
-
-@app.post("/api/admin/trash/{qid}/purge")
-def purge_trash(qid: int, _admin=Depends(require_admin)):
-    """彻底删：只有回收站里的题才能彻底删除。"""
-    with conn() as c:
-        q = get_question_any(c, qid)
-        if not q["deleted_at"]:
-            raise HTTPException(400, "只有回收站里的题才能彻底删除")
-        _hard_delete_question(c, qid)
-        return {"purged": qid}
+def _hard_delete_question(c, qid):
+    """彻底删一道题（含变式题、子表、任务、关联、知识点关联、提示记录）。"""
+    for vid in [r[0] for r in c.execute("SELECT id FROM questions WHERE variant_of=?", (qid,))]:
+        _hard_delete_question(c, vid)
+    for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments", "question_edits"):
+        c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
+    c.execute("DELETE FROM ai_tasks WHERE question_id=?", (qid,))
+    c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
+    c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
+    c.execute("DELETE FROM review_hints WHERE question_id=?", (qid,))
+    c.execute("DELETE FROM questions WHERE id=?", (qid,))
 
 
 # ---------- 判重预检 + 筛选 ----------
 @app.get("/api/questions/{qid}/duplicate-check")
-def duplicate_check(qid: int, profile: int = Query(...), question_text: str | None = None):
-    """确认前预检：发现相似错题就提示，用户可选仍收录或取消。"""
+def duplicate_check(qid: int, profile: int = Query(...), question_text: str | None = None, only_collected: int = 0):
+    """确认前预检：发现相似错题就提示，用户可选仍收录或取消。
+    only_collected=1 时只比对已入库的确认/已掌握题。"""
     with conn() as c:
         q = get_question(c, qid, profile)
         text = question_text if question_text is not None else q["question_text"]
-        dup = _find_duplicate(c, profile, text, exclude_id=qid)
+        dup = _find_duplicate(c, profile, text, exclude_id=qid, only_collected=bool(only_collected))
         _dup_label = {"confirmed": "已确认", "mastered": "已掌握", "draft": "草稿",
                       "failed": "识别失败草稿"}.get(dup["recognition_status"], "") if dup else ""
         return {"duplicate_of": dup["id"] if dup else None,
@@ -6062,7 +5932,7 @@ class PromptDryRunBody(BaseModel):
 async def dry_run_prompt(key: str, body: PromptDryRunBody | None = None, _user=Depends(current_user)):
     """可选试运行：用标准样本验 JSON 和必填字段；不保存、不写历史，
     不要每次保存都调 AI。识别要传图、问答不输出 JSON，不支持试运行。"""
-    if key not in ("analyze", "variant", "variant_verify", "steps", "kp_summary"):
+    if key != "analyze":
         raise HTTPException(400, "该环节不支持试运行")
     task = None
     if body and body.task_instruction is not None:
@@ -6082,40 +5952,6 @@ async def dry_run_prompt(key: str, body: PromptDryRunBody | None = None, _user=D
             required = ["error_reason", "error_type", "knowledge_points", "solution_steps"]
             usable = bool((out.get("error_reason") or "").strip()
                           or out.get("knowledge_points") or out.get("solution_steps"))
-        elif key == "variant":
-            out = await llm_mod.generate_variant(
-                {"question_text": "2(x+3)=14，x=？", "question_type": "",
-                 "knowledge_points": ["去括号"], "correct_answer": "x=4",
-                 "solution_steps": ["2x+6=14", "2x=8", "x=4"], "subject": "数学"},
-                grade="初三", config=cfg, task_instruction=task)
-            required = ["question_text", "correct_answer", "solution_steps", "difficulty"]
-            usable = bool((out.get("question_text") or "").strip())
-        elif key == "variant_verify":
-            ok, reason = await llm_mod.verify_variant(
-                {"question_text": "2(x+3)=14，x=？"},
-                {"question_text": "3(x+2)=15，x=？", "correct_answer": "x=3",
-                 "solution_steps": ["3x+6=15", "3x=9", "x=3"]},
-                config=cfg, task_instruction=task)
-            out = {"consistent": ok, "reason": reason}
-            required = ["consistent", "reason"]
-            usable = True
-        elif key == "steps":
-            steps = await llm_mod.generate_solution_steps(
-                "2(x+3)=14，x=？", "2x+3=14", "x=4", ["去括号"],
-                subject="数学", grade="初三", config=cfg, task_instruction=task)
-            out = {"solution_steps": steps}
-            required = ["solution_steps"]
-            usable = bool(steps)
-        else:  # kp_summary
-            out = await llm_mod.summarize_knowledge_point(
-                "去括号与分配律", subject="数学", grade="初三",
-                evidence={"question_count": 2, "repeat_count": 1, "review_count": 3,
-                          "correct_rate": 0.33,
-                          "questions": [{"question_text": "2(x+3)=14，x=？",
-                                         "error_reason": "去括号漏乘 3", "wrong_count": 2}]},
-                config=cfg, task_instruction=task)
-            required = ["key_points", "common_errors", "weak_areas", "mastery_level"]
-            usable = bool(out.get("key_points"))
     except llm_mod.LLMUnavailable as e:
         raise HTTPException(502, f"试运行失败：{e}")
     except Exception as e:
@@ -6127,9 +5963,9 @@ async def dry_run_prompt(key: str, body: PromptDryRunBody | None = None, _user=D
 
 
 # ---------- 错因分类管理（2026-12-04 Tristan 定：可配，存在 error_types 表） ----------
-# 权限与设置页一致（查到的结论）：GET/PUT /api/settings 与 PUT /api/prompts
-# 都是 current_user（任何登录用户可看可改），只有知识点库管理是 require_admin；
-# 错因分类跟设置/提示词走，普通用户可看可改，不走 admin。
+# 权限（2026-12-05 18:19 Tristan 定：不分权限）：GET/PUT /api/settings 与
+# PUT /api/prompts、知识点库管理、错因分类都是 current_user，任何登录用户
+# 可看可改，不再按角色区分。
 def _error_type_used_count(c, name):
     """在用题数（未删除的题里，主错因或次错因为该分类的去重题数）。"""
     return c.execute(
@@ -6260,16 +6096,16 @@ def delete_error_type(tid: int, reassign_to: int | None = None,
 
 
 @app.get("/api/admin/prompts")
-def admin_list_prompts(_admin=Depends(require_admin)):
-    """Muse 收录用：管理员只读接口，只读 ai_prompt_configs 表，不直接拿数据库文件。"""
+def admin_list_prompts(_user=Depends(current_user)):
+    """Muse 收录用：只读接口（任何登录账号可用），只读 ai_prompt_configs 表，不直接拿数据库文件。"""
     with conn() as c:
         return [dict(r) for r in c.execute("SELECT * FROM ai_prompt_configs ORDER BY rowid")]
 
 
 @app.get("/api/admin/prompts/history")
 def admin_prompt_history(prompt_key: str | None = None, limit: int = 50,
-                         _admin=Depends(require_admin)):
-    """Muse 收录用：管理员只读接口，只读 ai_prompt_history 表。"""
+                         _user=Depends(current_user)):
+    """Muse 收录用：只读接口（任何登录账号可用），只读 ai_prompt_history 表。"""
     with conn() as c:
         lim = max(1, min(limit, 200))
         if prompt_key:
@@ -6360,7 +6196,7 @@ def kp_library_meta(_user=Depends(current_user)):
 
 
 # ---------- P0 知识点库管理：新增 / 改名 / 调层级 / 删（有关联先归类） ----------
-# 标准库是全局的（不按孩子分），增改删只认管理员；每点的各孩子题数看
+# 标准库是全局的（不按孩子分），增改删任何登录账号都能做；每点的各孩子题数看
 # /api/admin/manage/knowledge-points 树接口。
 class KpLibraryCreateBody(BaseModel):
     id: str | None = None
@@ -6406,7 +6242,7 @@ def _validate_kp_grades(grades):
 
 
 @app.post("/api/knowledge-points/library")
-def kp_library_create(body: KpLibraryCreateBody, _admin=Depends(require_admin)):
+def kp_library_create(body: KpLibraryCreateBody, _user=Depends(current_user)):
     """新增知识点：id 不给则自动生成 custom-…；同学科同模块下重名拒绝。
     parent_id 可挂上级（同学科、启用中）；is_active=0 可直接建停用点。"""
     if not (body.subject or "").strip() or not (body.name or "").strip():
@@ -6437,7 +6273,7 @@ def kp_library_create(body: KpLibraryCreateBody, _admin=Depends(require_admin)):
 
 
 @app.put("/api/knowledge-points/library/{kp_id}")
-def kp_library_update(kp_id: str, body: KpLibraryUpdateBody, _admin=Depends(require_admin)):
+def kp_library_update(kp_id: str, body: KpLibraryUpdateBody, _user=Depends(current_user)):
     """改知识点：改名 / 调模块（domain）/ 改别名与适用年级 / 挂上级 / 停用启用；
     改名时旧名自动进别名、已关联题的知识点名同步改新名，不断关联。改学科时
     有关联题拒绝（先把题重新归类到目标学科的点，再改）。停用时有启用中的
@@ -6507,7 +6343,7 @@ def kp_library_update(kp_id: str, body: KpLibraryUpdateBody, _admin=Depends(requ
 
 @app.delete("/api/knowledge-points/library/{kp_id}")
 def kp_library_delete(kp_id: str, reassign_to: str | None = None,
-                      _admin=Depends(require_admin)):
+                      _user=Depends(current_user)):
     """删知识点：有关联题时必须先重新归类——传 reassign_to（同科目另一点）
     一次把关联全挪过去，不直接丢关联；不传则 400 并报关联题数。
     有子知识点时先改走/删除子知识点再删（不级联删）。
@@ -6710,47 +6546,6 @@ def kp_detail(kp_id: str, profile: int = Query(...), _user=Depends(current_user)
         if not d:
             raise HTTPException(404, "标准库里没有这个知识点")
         return d
-
-
-@app.post("/api/knowledge-points/{kp_id}/summarize")
-async def kp_summarize(kp_id: str, profile: int = Query(...), _user=Depends(current_user)):
-    """按需更新总结：有变化的知识点才调一次 AI（新增错题/新重练结果/掌握状态变），
-    平时不调；总结四项：要点、常错原因、薄弱环节、掌握四级，带证据题 ID。"""
-    with conn() as c:
-        prof = get_profile(c, profile)
-        d = _kp_detail(c, profile, kp_id)
-        if not d:
-            raise HTTPException(404, "标准库里没有这个知识点")
-        if d["question_count"] == 0:
-            raise HTTPException(400, "这个知识点还没有错题，总结不了")
-        ev_qs = c.execute("""SELECT q.question_text, q.error_reason, q.wrong_count FROM questions q
-                             JOIN question_knowledge_points l ON l.question_id=q.id
-                             WHERE q.profile_id=? AND l.knowledge_point_id=? AND q.deleted_at IS NULL
-                             ORDER BY q.wrong_count DESC LIMIT 5""",
-                          (profile, kp_id)).fetchall()
-        evidence = {"question_count": d["question_count"], "repeat_count": d["repeat_count"],
-                    "review_count": d["review_count"],
-                    "correct_rate": round(d["correct_count"] / d["review_count"], 2) if d["review_count"] else 0,
-                    "questions": [dict(r) for r in ev_qs]}
-        cfg = settings.get_llm_config()
-    if not cfg["api_key"]:
-        raise HTTPException(502, "未配置 API Key，请先在系统设置里填 Key 再生成总结")
-    out = await llm_mod.summarize_knowledge_point(
-        d["name"], subject=d["subject"], grade=prof["grade"], evidence=evidence, config=cfg)
-    if not out:
-        raise HTTPException(502, "总结生成失败（AI 没返回可用内容），可稍后再试")
-    with conn() as c:
-        ids = [r[0] for r in c.execute("""SELECT q.id FROM questions q
-                                          JOIN question_knowledge_points l ON l.question_id=q.id
-                                          WHERE q.profile_id=? AND l.knowledge_point_id=? AND q.deleted_at IS NULL""",
-                                       (profile, kp_id))]
-        c.execute("""INSERT INTO student_knowledge_summaries
-                     (profile_id, knowledge_point_id, summary_json, mastery_level,
-                      evidence_question_ids, generated_at, generated_by)
-                     VALUES (?,?,?,?,?,?,?)""",
-                  (profile, kp_id, json.dumps(out, ensure_ascii=False), out["mastery_level"],
-                   json.dumps(ids, ensure_ascii=False), _now_iso(), "muse"))
-    return {"knowledge_point_id": kp_id, "summary": out, "evidence_question_ids": ids}
 
 
 @app.get("/api/questions/{qid}/knowledge-points")

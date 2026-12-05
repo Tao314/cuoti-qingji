@@ -39,9 +39,9 @@ def test_settings_detail_cards_hidden_until_entered():
         assert 'style="display:none"' in HTML[i:i + 120], cid
     assert 'id="settings-back"' in HTML
     assert "showSettingsMenu()" in HTML
-    # 测试端口菜单项默认隐藏（只给管理员看，由 loadSettings 按角色放开）
+    # 测试端口菜单项默认显示（不分权限，2026-12-05 18:19 定）
     i = HTML.index('id="settings-menu-test"')
-    assert 'style="display:none"' in HTML[i:i + 80]
+    assert 'style="display:none"' not in HTML[i:i + 80]
 
 
 def test_settings_entry_shows_menu_and_save_stays_on_page():
@@ -51,10 +51,11 @@ def test_settings_entry_shows_menu_and_save_stays_on_page():
     assert "showSettingsMenu(); loadSettings();" in js
     assert "function showSettingsMenu()" in js
     assert "function showSettingsPage(key)" in js
-    # loadSettings 里不再直接改 test-panel-card 的显隐（显隐归菜单管）
+    # loadSettings 里不再直接改 test-panel-card 的显隐（显隐归菜单管），
+    # 也不再按角色控制测试端口显隐（不分权限，2026-12-05 18:19 定）
     i = js.index("async function loadSettings()")
     body = js[i:i + 1500]
-    assert "settingsTestVisible" in body
+    assert "settingsTestVisible" not in body
     assert "test-panel-card'); if(tp) tp.style.display" not in body
 
 

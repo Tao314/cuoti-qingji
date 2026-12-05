@@ -13,7 +13,6 @@ os.environ.setdefault("WQ_DB", "/tmp/wq_test.db")
 from fastapi.testclient import TestClient  # noqa: E402
 
 import app as appmod  # noqa: E402
-import llm as llm_mod  # noqa: E402
 from auth_helper import ensure_login  # noqa: E402
 
 client = TestClient(appmod.app)
@@ -202,60 +201,6 @@ def test_top10_mastered_exits_and_insufficient_not_forced(monkeypatch):
         c.execute("UPDATE questions SET wrong_count=1 WHERE id=?", (q["id"],))
         appmod._refresh_kp_stats(c, 1, "math-num-fraction")
     assert client.get("/api/knowledge-points", params={"profile": 1}).json() == []
-
-
-def test_summarize_generates_four_parts_with_evidence(monkeypatch):
-    """按需总结：四项齐全（要点/常错原因/薄弱环节/掌握四级），带证据题 ID；
-    年级和学科进提示词（初三风格简洁专业）。"""
-    _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
-    q1 = _mk(text="总结题1：2(x+3)=14，x=?", kps=["去括号"])
-    q2 = _mk(text="总结题2：3(x+1)=12，x=?", kps=["去括号"])
-    captured = {}
-
-    async def _fake_summary(kp_name, subject, grade, evidence, config, task_instruction=None):
-        captured.update({"kp_name": kp_name, "subject": subject, "grade": grade,
-                         "evidence": evidence})
-        return {"key_points": ["去括号每项都要乘", "移项要变号"],
-                "common_errors": ["去括号漏乘第二项"],
-                "weak_areas": ["含括号的一元一次方程"],
-                "mastery_level": "薄弱"}
-
-    monkeypatch.setattr(llm_mod, "summarize_knowledge_point", _fake_summary)
-    monkeypatch.setattr(appmod.settings, "get_llm_config",
-                        lambda: {"provider": "deepseek", "base_url": "x", "api_key": "k",
-                                 "text_model": "deepseek-chat"})
-    r = client.post("/api/knowledge-points/math-alg-distributive/summarize",
-                    params={"profile": 1})
-    assert r.status_code == 200, r.text
-    d = r.json()
-    assert d["summary"]["mastery_level"] == "薄弱"
-    assert len(d["summary"]["key_points"]) == 2
-    assert set(d["evidence_question_ids"]) == {q1["id"], q2["id"]}
-    assert captured["grade"] == "初三" and captured["subject"] == "数学"
-    assert captured["evidence"]["question_count"] == 2
-    # 详情页能看到这份总结
-    detail = client.get("/api/knowledge-points/math-alg-distributive",
-                        params={"profile": 1}).json()
-    assert detail["summary"]["mastery_level"] == "薄弱"
-    assert detail["summary"]["evidence_question_ids"] == sorted([q1["id"], q2["id"]]) or \
-        set(detail["summary"]["evidence_question_ids"]) == {q1["id"], q2["id"]}
-
-
-def test_summarize_no_key_502(monkeypatch):
-    """没配 Key 生成总结返回 502，不存假总结。"""
-    _clean(1)
-    monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
-    _mk(text="无Key题：2(x+3)=14，x=?", kps=["去括号"])
-    monkeypatch.setattr(appmod.settings, "get_llm_config",
-                        lambda: {"provider": "deepseek", "base_url": "x", "api_key": "",
-                                 "text_model": "deepseek-chat"})
-    r = client.post("/api/knowledge-points/math-alg-distributive/summarize",
-                    params={"profile": 1})
-    assert r.status_code == 502
-    detail = client.get("/api/knowledge-points/math-alg-distributive",
-                        params={"profile": 1}).json()
-    assert detail["summary"] is None
 
 
 def test_trends_shape(monkeypatch):

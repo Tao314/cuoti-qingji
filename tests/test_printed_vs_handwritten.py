@@ -177,7 +177,7 @@ def test_cleanup_keeps_empty_stem_with_answer(monkeypatch):
 
 
 def test_confirm_still_requires_stem(monkeypatch):
-    """确认进题库时题干仍必填：空题干确认 400；补了题干再确认就通过。"""
+    """2026-12-05 17:37 Tristan 定：空题干不再拦入库，录入直接进库。"""
     async def fake(*a, **k):
         return _fields([{"subject": "语文", "question_text": "",
                          "student_answer": "敏锐", "correct_answer": "灵敏",
@@ -187,7 +187,7 @@ def test_confirm_still_requires_stem(monkeypatch):
     qid = d["questions"][0]["id"]
     r = client.post(f"/api/questions/{qid}/confirm?profile=1",
                     json={"question_text": "", "correct_answer": "灵敏"})
-    assert r.status_code == 400
+    assert r.status_code == 200, r.text
     r = client.post(f"/api/questions/{qid}/confirm?profile=1",
                     json={"question_text": "选词填空", "correct_answer": "灵敏"})
     assert r.status_code == 200, r.text
@@ -206,22 +206,8 @@ def _capture_call(monkeypatch):
     return captured
 
 
-def test_second_stage_steps_use_text_only(monkeypatch):
-    """补解题步骤：只传已识别的文本（题目/错解/答案/知识点），不发图。"""
-    captured = _capture_call(monkeypatch)
-    out = asyncio.run(llm_mod.generate_solution_steps(
-        "选词填空", "敏锐", "灵敏", ["近义词"], subject="语文",
-        config={"provider": "deepseek", "base_url": "x", "api_key": "k",
-                "text_model": "deepseek-chat"}))
-    assert out == ["一", "二"]
-    assert captured, "补步骤没有调模型"
-    blob = json.dumps(captured, ensure_ascii=False)
-    assert "image_url" not in blob and "base64" not in blob
-    assert "选词填空" in blob and "敏锐" in blob and "灵敏" in blob
-
-
-def test_ask_and_variant_use_text_only(monkeypatch):
-    """问这道题、变式生成、变式核验：都只传已识别的文本，不发图。
+def test_ask_uses_text_only(monkeypatch):
+    """问这道题：只传已识别的文本，不发图。
     问答走 httpx 直连（不用 _call），单独 mock 客户端抓包。"""
     captured = _capture_call(monkeypatch)
 
@@ -253,20 +239,6 @@ def test_ask_and_variant_use_text_only(monkeypatch):
         config={"provider": "deepseek", "base_url": "x", "api_key": "k",
                 "text_model": "deepseek-chat"}, subject="语文"))
     assert "灵敏" in out
-    orig = {"question_text": "选词填空", "question_type": "选择题",
-            "subject": "语文", "correct_answer": "灵敏",
-            "solution_steps": ["步骤一"], "knowledge_points": ["近义词"]}
-    variant = asyncio.run(llm_mod.generate_variant(
-        orig, grade="小学四年级",
-        config={"provider": "deepseek", "base_url": "x", "api_key": "k",
-                "text_model": "deepseek-chat"}))
-    assert isinstance(variant, dict)
-    ok, _reason = asyncio.run(llm_mod.verify_variant(
-        orig, {"question_text": "变式题", "correct_answer": "灵敏",
-               "solution_steps": ["步骤一"]},
-        config={"provider": "deepseek", "base_url": "x", "api_key": "k",
-                "text_model": "deepseek-chat"}))
-    assert isinstance(ok, bool)
     blob = json.dumps(captured, ensure_ascii=False)
     assert "image_url" not in blob and "base64" not in blob
 
@@ -284,13 +256,13 @@ def test_image_url_only_in_vision_extract_and_test_ping():
     lines = [ln for ln in src.splitlines() if "image_url" in ln]
     assert len(lines) == 5, lines
     assert "data:image/png;base64,{PROBE_PNG_B64}" in src  # 探针图
-    ve = src[src.index("async def vision_extract"):src.index("async def generate_solution_steps")]
+    ve = src[src.index("async def vision_extract"):src.index("async def analyze_question")]
     assert "image_url" in ve
-    sl = src[src.index("async def vision_slice_regions"):src.index("async def generate_solution_steps")]
+    sl = src[src.index("async def vision_slice_regions"):src.index("async def analyze_question")]
     assert "image_url" in sl
-    rc = src[src.index("async def vision_recognize_card"):src.index("async def generate_solution_steps")]
+    rc = src[src.index("async def vision_recognize_card"):src.index("async def analyze_question")]
     assert "image_url" in rc
-    pp = src[src.index("async def _paper_recognize_once"):src.index("async def generate_solution_steps")]
+    pp = src[src.index("async def _paper_recognize_once"):src.index("async def analyze_question")]
     assert "image_url" in pp  # 整页识别：原图直传，发图在 _paper_recognize_once
 
 

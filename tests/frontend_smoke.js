@@ -15,6 +15,8 @@ function makeEl(id) {
     id, style: {}, _html: '', textContent: '', value: '数学',
     disabled: false, checked: true, files: [], dataset: {},
     classList: { toggle() {}, add() {}, remove() {} },
+    options: [],
+    querySelector() { return null; },
     scrollIntoView() {}, focus() {}, click() {},
     remove() { el._removed = true; },
     insertAdjacentHTML(_pos, s) { el._html += s; },
@@ -84,8 +86,7 @@ globalThis.fetch = async (url, opts) => {
   if (u.includes('/api/knowledge-points/library')) return ok([]);
   if (u.includes('/api/admin/review-queue')) return ok([]);
   if (u.includes('/api/prompts')) return ok({ output_format_version: 1, stages: [
-    { prompt_key: 'vision', prompt_name: '识别', task_instruction: '认题', default_instruction: '认题', format_prompt: '以下输出格式为固定约束，优先级高于上面的任务说明', version: 1, is_custom: false },
-    { prompt_key: 'analyze', prompt_name: '分析', task_instruction: '分析错因', default_instruction: '分析错因', format_prompt: '以下输出格式为固定约束，优先级高于上面的任务说明', version: 2, is_custom: true }] });
+    { prompt_key: 'paper', prompt_name: '整页识别', task_instruction: '建卡提示词原文', default_instruction: '建卡提示词原文', format_prompt: '', version: 1, is_custom: false }] });
   if (u.includes('/api/questions?')) {
     if (u.includes('subject=%E7%A7%91%E5%AD%A6')) return ok([]);
     return ok([draftQ]);
@@ -108,7 +109,7 @@ const testCode = `
   await new Promise(r=>setTimeout(r,100));  // showSubject→loadSubject 是异步的，等列表渲染完再断言
   const listHtml=document.getElementById('subject-list').innerHTML;
   assert(listHtml.includes('draft-check'), 'draft card missing checkbox');
-  assert(listHtml.includes('确认勾选的题'), 'missing confirm-selected button');
+  assert(listHtml.includes('录入勾选的题'), 'missing confirm-selected button');
   const fbHtml=document.getElementById('subject-feedback').innerHTML;
   assert(fbHtml.includes('上传失败'), 'missing failure card for 2nd file');
   // 3. 勾选开关确认按钮
@@ -126,48 +127,39 @@ const testCode = `
   await confirmSelected();
   assert(JSON.stringify(globalThis.__batchConfirmCalls)==='[[101]]', 'confirmSelected should call batch-confirm once with [101], got '+JSON.stringify(globalThis.__batchConfirmCalls));
   assert(JSON.stringify(globalThis.__confirmCalls)==='[]', 'confirmSelected must not call single confirm per question, got '+JSON.stringify(globalThis.__confirmCalls));
-  // 4b. 选项缺编号拦确认（2026-12-04 修选择题 ABCD 编号丢失）：选项框里有裸行
-  // 时不调批量确认，列出缺编号的行让家长补上，不静默猜编号。
+  // 4b. 选项缺编号不再拦录入（2026-12-05 17:37 Tristan 定：错题卡不需要
+  // 待确认，确认入库关口都去掉，录入直接入库，缺的进库后在错题管理里补）。
   document.getElementById('d-opt-101').value='吸气1次\\n呼气1次';
   globalThis.__batchConfirmCalls=[];
   await confirmSelected();
-  assert(JSON.stringify(globalThis.__batchConfirmCalls)==='[]', 'confirmSelected must not batch-confirm when options lack letters, got '+JSON.stringify(globalThis.__batchConfirmCalls));
+  assert(JSON.stringify(globalThis.__batchConfirmCalls)==='[[101]]', 'confirmSelected should batch-confirm even when options lack letters, got '+JSON.stringify(globalThis.__batchConfirmCalls));
   document.getElementById('d-opt-101').value='';
-  // 5. 提示词设置：任务说明可编辑、输出格式只读展示、每环节有保存/恢复默认
+  // 5. 提示词设置：2026-12-05 只留建卡一套（整页识别），任务说明可编辑、
+  // 输出格式只读展示（整页识别不发格式约束，格式为空）、有保存/恢复默认
   await loadPrompts();
   const ph=document.getElementById('prompts-list').innerHTML;
-  assert(ph.includes('prompt-task-vision'), 'prompt task textarea missing');
-  assert(ph.includes('prompt-task-analyze'), 'prompt task textarea missing for analyze');
+  assert(ph.includes('prompt-task-paper'), 'prompt task textarea missing for paper');
+  assert(!ph.includes('prompt-task-vision') && !ph.includes('prompt-task-analyze'), 'only paper prompt should be in settings');
   assert(ph.includes('输出格式'), 'prompt format label missing');
   assert(ph.includes('只读'), 'prompt format must be marked readonly');
-  assert(ph.includes("savePrompt('vision'"), 'prompt save button missing');
-  assert(ph.includes("restorePrompt('vision'"), 'prompt restore button missing');
-  assert(ph.includes('已改过'), 'custom prompt should be marked');
-  // 6. 切到无题学科：不出现别科草稿，全选/一键全部录入/清空未确认都灰掉并说明原因；切回有题学科恢复
+  assert(ph.includes("savePrompt('paper'"), 'prompt save button missing');
+  assert(ph.includes("restorePrompt('paper'"), 'prompt restore button missing');
+  // 6. 切到无题学科：不出现别科草稿，只显示去错题库的提示；再进一次本批视图恢复
   showSubject('科学');
   await new Promise(r=>setTimeout(r,100));
   const sciList=document.getElementById('subject-list').innerHTML;
-  assert(sciList.includes('暂无科学错题'), 'science list should be empty, got '+sciList);
+  assert(sciList.includes('去错题库查看全部'), 'science list should point to manage page, got '+sciList);
   assert(!sciList.includes('draft-check'), 'science list must not show other subjects drafts');
-  assert(document.getElementById('batch-all').disabled===true, 'batch-all should disable on empty list');
-  assert(document.getElementById('batch-count').textContent.includes('全选不可用'), 'empty list should explain why batch-all is disabled');
-  assert(document.getElementById('btn-confirm-all-unconfirmed').disabled===true, 'confirm-all should disable with 0 unconfirmed');
-  assert(document.getElementById('btn-clear-unconfirmed').disabled===true, 'clear-unconfirmed should disable with 0 unconfirmed');
+  assert(!sciList.includes('测试题'), 'science list must not show other subjects questions');
   showSubject('数学');
   await new Promise(r=>setTimeout(r,100));
-  assert(document.getElementById('subject-list').innerHTML.includes('draft-check'), 'math drafts should show after switching back');
-  assert(document.getElementById('batch-all').disabled===false, 'batch-all should enable when list has questions');
-  // 6b. 一键全部录入：批量确认返回的重复提醒要进结果提示，不丢掉
-  globalThis.__alerts = [];
-  globalThis.alert = (m) => { globalThis.__alerts.push(String(m)); };
-  const origFetch2 = globalThis.fetch;
-  globalThis.fetch = async (url, opts) => { const u = String(url);
-    if (u.includes('/api/questions/batch-confirm')) return { status: 200, ok: true, json: async () => ({ confirmed: [101], failed: [], confirm_hints: [], duplicate_warnings: ['发现相似错题（第 99 题·草稿，题干相同或前 30 字相同），已关联到该题；不想收录可以取消。'] }) };
-    return origFetch2(url, opts); };
-  await confirmAllUnconfirmed(document.getElementById('btn-confirm-all-unconfirmed'));
-  globalThis.fetch = origFetch2;
-  assert(globalThis.__alerts.some(a => a.includes('重复提醒') && a.includes('相似错题')), 'confirm-all must surface duplicate warnings, got ' + JSON.stringify(globalThis.__alerts));
-  globalThis.alert = () => {};
+  setBatchView([101]);
+  await new Promise(r=>setTimeout(r,100));
+  assert(document.getElementById('subject-list').innerHTML.includes('draft-check'), 'batch view should show new cards after setBatchView');
+  assert(document.getElementById('batch-summary').innerHTML.includes('总计识别 1 题'), 'batch summary should count new cards, got '+document.getElementById('batch-summary').innerHTML);
+  assert(document.getElementById('batch-summary').innerHTML.includes('做错了 1 张'), 'batch summary should count wrong cards');
+  // 6b 已删：2026-12-05 学科页撤掉一键全部录入工具栏，批量确认只走
+  // 本批视图的“确认勾选的题”（confirmSelected，第 4 步已覆盖）。
   // 7. 档案切换后重练科目不带旧档案的学科：sessionStorage 里存着旧档案的“物理”，
   // 新档案学科里没有物理时应重置为全部，不拿旧学科去取题
   sessionStorage.setItem('wq-review-subject', '物理');
@@ -202,15 +194,20 @@ const testCode = `
   assert(document.getElementById('mg-card-filter').style.display === '', 'card filter line should show');
   mgClearCardFilter();
   assert(mgCardFilter === null, 'card filter should clear');
-  // 8c. 科目下拉：菜单默认收起，点开显示，选科后收起并切到该科
+  // 8c. 主菜单去掉学科（2026-12-05 Tristan 定）：侧栏不再有「学科 ▾」按钮，
+  // 学科页从首页各科卡片进；科目下拉 JS 留着，菜单默认收起、点开显示、
+  // 选科后收起并切到该科，showSubject 不抛错。
   assert(document.getElementById('subject-nav').style.display === 'none', 'subject menu should start collapsed');
   toggleSubjectDrop({ stopPropagation() {} });
   assert(document.getElementById('subject-nav').style.display === 'block', 'subject menu should open on toggle');
   showSubject('语文');
   assert(document.getElementById('subject-nav').style.display === 'none', 'subject menu should close after picking');
-  assert(document.getElementById('subject-drop-btn').textContent.includes('语文'), 'drop button should show current subject');
-  // 9. 仅显示 AI 预判的错题：默认全显；勾选后只剩做错的（未确认草稿+已确认错题），
-  // 全对的隐藏；未确认计数、全选都跟筛选走；取消勾选恢复全部
+  assert(document.getElementById('sec-subject').style.display === 'block', 'subject section should show after picking');
+  assert(document.getElementById('page-title').textContent === '语文', 'title should show current subject');
+  // 9. 本批视图（2026-12-05 Tristan 定：学科页只呈现本次录入的新卡，
+  // 已入库的卡不渲染）：本批 4 张卡按 AI 顺序排，总览只算本批；
+  // 没有本批视图时只显示去错题库的提示，已入库的卡一道也不渲染。
+  // “仅显示 AI 预判的错题”筛选随旧工具栏一起撤了，不再有。
   const wrongDraft = { id: 101, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',
     question_text: '测试题 2(x+3)=14', student_answer: 'x=5', correct_answer: 'x=4', is_wrong: true,
     options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
@@ -232,22 +229,21 @@ const testCode = `
     observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
     wrong_count: 2, interval_stage: 1, next_review_date: '2026-12-05', created_at: '2026-12-03' };
   subjectQs = [wrongDraft, rightDraft, confirmedRight, confirmedWrong];
-  onlyWrong = false; batchSel.clear(); renderSubjectList(); updateBatchBar();
+  lastBatchIds = [104, 102, 101, 103]; lastBatchSubject = '数学'; curSubject = '数学';
+  renderSubjectList();
   let lh = document.getElementById('subject-list').innerHTML;
-  assert(lh.includes('测试题') && lh.includes('全对题') && lh.includes('已确认全对题') && lh.includes('已确认错题'), 'default should show all questions, got ' + lh);
-  assert(document.getElementById('unconfirmed-count').textContent.includes('未确认 2 道'), 'unconfirmed count should be 2 without filter, got ' + document.getElementById('unconfirmed-count').textContent);
-  toggleOnlyWrong({ checked: true });
+  // 按 lastBatchIds 的顺序（AI 返回顺序），不是服务端倒序
+  const order = [lh.indexOf('已确认错题'), lh.indexOf('全对题'), lh.indexOf('测试题'), lh.indexOf('已确认全对题')];
+  assert(order.every((v, i) => i === 0 || v > order[i - 1]), 'batch view should follow AI order, got ' + JSON.stringify(order));
+  const sum = document.getElementById('batch-summary').innerHTML;
+  assert(sum.includes('总计识别 4 题'), 'batch summary should count 4, got ' + sum);
+  assert(sum.includes('做错了 2 张') && sum.includes('正确 2 张') && sum.includes('没做 0 张'), 'batch summary should count wrong/right/not-done, got ' + sum);
+  assert(sum.includes('去错题库查看全部'), 'batch summary should link to manage page');
+  // 清掉本批视图：已入库的卡也不渲染，只剩提示
+  clearBatchView(); renderSubjectList();
   lh = document.getElementById('subject-list').innerHTML;
-  assert(lh.includes('测试题') && lh.includes('已确认错题'), 'filtered list should keep wrong questions, got ' + lh);
-  assert(!lh.includes('全对题') && !lh.includes('已确认全对题'), 'filtered list should hide correct questions, got ' + lh);
-  assert(document.getElementById('unconfirmed-count').textContent.includes('未确认 1 道'), 'unconfirmed count should follow filter, got ' + document.getElementById('unconfirmed-count').textContent);
-  assert(document.getElementById('batch-all').disabled === false, 'batch-all should enable when filtered list has questions');
-  toggleBatchAll({ checked: true });
-  assert(batchSel.has(101) && batchSel.has(104) && !batchSel.has(102) && !batchSel.has(103), 'batch-all should only select visible wrong questions, got ' + JSON.stringify([...batchSel]));
-  toggleOnlyWrong({ checked: false });
-  lh = document.getElementById('subject-list').innerHTML;
-  assert(lh.includes('全对题') && lh.includes('已确认全对题'), 'unchecking filter should restore all questions, got ' + lh);
-  assert(batchSel.size === 0, 'toggling filter should clear batch selection');
+  assert(!lh.includes('测试题') && !lh.includes('已确认错题'), 'without batch view stored cards must not render, got ' + lh);
+  assert(lh.includes('去错题库查看全部'), 'empty batch view should point to manage page');
   // 10. 选项编号检查（2026-12-04 第 464 题实报）：带编号的正常选项不能被
   // 误判缺编号——“A. 尽情”点后有个空格，正则必须允许；裸选项仍要拦。
   assert(JSON.stringify(optionsMissingLetters(['A. 尽情','B. 尽头','C. 完了','D. 完结'])) === '[]',

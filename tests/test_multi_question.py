@@ -341,25 +341,28 @@ def test_frontend_single_question_upload_and_subject_unconfirmed_markup():
     assert 'data-page="reviewq"' not in html and 'id="sec-reviewq"' not in html
     assert "loadReviewQueue" not in html and "reviewq-count" not in html
     assert "/api/admin/review-queue" not in html
-    # 未确认题改在学科页处理：题库卡有“确认录入”（走原 /confirm 接口），
-    # 草稿卡和题库卡都有删除（走原单删接口，进回收站）；表头有一键全部录入、
-    # 清空未确认和批量删除。
-    assert "confirmFromCard" in html and "确认录入" in html
-    assert "/api/questions/${id}/confirm" in html
+    # 未确认题只在首页本次录入视图处理，录入直接入库（2026-12-05 17:37
+    # Tristan 定：逐张“确认录入”按钮已去掉）；草稿卡和题库卡都有删除
+    # （走原单删接口，直接删）；旧学科页工具栏（一键全部录入、清空未确认、
+    # 批量删除）已随已入库卡列表一起撤掉，批量确认只走本批视图的
+    # confirmSelected，批量删除只在管理页。
+    assert "confirmFromCard" not in html
+    assert "/api/questions/batch-confirm" in html
     assert "delDraft" in html and "delQ" in html
-    assert 'id="btn-confirm-all-unconfirmed"' in html and "confirmAllUnconfirmed" in html
-    assert 'id="btn-clear-unconfirmed"' in html and "clearUnconfirmed" in html
-    assert 'id="batch-del-btn"' in html and "batchDelete" in html
-    # 一键全部录入的跳过规则：识别失败、没题干、没正确答案、待人工切题
+    assert 'id="btn-confirm-all-unconfirmed"' not in html and "confirmAllUnconfirmed" not in html
+    assert 'id="btn-clear-unconfirmed"' not in html and "clearUnconfirmed" not in html
+    assert 'id="batch-del-btn"' not in html and "batchDelete" not in html
+    assert "confirmSelected" in html and "mgBatchDelete" in html
+    # 批量确认直接入库（2026-12-05 17:37 Tristan 定：确认入库关口已去掉）
     assert "recognition_status==='failed'" in html
-    assert "没正确答案" in html and "待人工切题" in html
+    assert "还没题干" not in html and "还没有单题原图" not in html
     # 全站扫一遍：学科 <select> 只剩导航那一处（导航是链接不是下拉）；
     # 其余 <select> 只能是档案/提供商/年级/角色，id 里不许带 subject；
     # 例外：文本录入表单的 te-subject（2026-12-04 Tristan 定：贴文本时选
     # 档案+学科，选项随档案刷新、后端再校验科目归属，不串档案）。
     import re as _re
     _sel_ids = _re.findall(r'<select id="([^"]+)"', html)
-    assert _sel_ids and all('subject' not in s or s == 'te-subject' for s in _sel_ids), _sel_ids
+    assert _sel_ids and all('subject' not in s or s in ('te-subject', 'entry-subject') for s in _sel_ids), _sel_ids
     # 设置页清理空题按钮
     assert "cleanupEmpty" in html and "cleanup-empty-drafts" in html
     # 切档案时学科页按新档案重载（待审校页已删，不再有待审校页的重载分支）
