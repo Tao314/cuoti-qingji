@@ -91,7 +91,7 @@ def test_subject_mode_only_that_subject():
 
 
 def test_frontend_two_entry_modes():
-    """前端：随机做 / 做这科两个入口，随机写死 random、做这科读科目选择框。"""
+    """前端：随机做 / 按录入先后顺序做两个入口，随机写死 random、按录入先后顺序做读科目选择框。"""
     body = _fn("startReview")
     assert "mode==='random'" in body
     assert "reviewSubject=''" in body and "reviewOrder='random'" in body

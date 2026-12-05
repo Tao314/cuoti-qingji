@@ -1,5 +1,5 @@
 """重做本次题数选择（2026-12-05 Tristan 定）：开始前可选本次做几道
-（5/10/20/全部，默认全部到期题），做到数就停，做完显示已完成 X 道、
+（5/10/20/全部，默认全部），做到数就停，做完显示已完成 X 道、
 还剩 Y 道；只限本次的数量，不是每日上限——做完再开始还能继续做。"""
 import asyncio
 import os
@@ -167,7 +167,7 @@ def test_start_again_continues_not_a_daily_cap(monkeypatch):
         nxt = _next(profile=1, session_id=sess["id"])
         assert _answer(nxt["question"]["id"], 1, sess["id"], "correct", f"cap-ok-{i}").status_code == 200
     assert _next(profile=1, session_id=sess["id"])["target_reached"] is True
-    sess2 = _start(profile=1)  # 不选 = 全部到期题，同一场次换目标继续做
+    sess2 = _start(profile=1)  # 不选 = 全部，同一场次换目标继续做
     assert sess2["id"] == sess["id"] and sess2.get("target_count") is None
     for i in range(2):
         nxt = _next(profile=1, session_id=sess["id"])
@@ -194,7 +194,7 @@ def test_frontend_count_picker_and_done_counts():
     """前端：重做开始前有“本次做几道”选择（5/10/20/全部，默认全部）；
     开始时把 target_count 发给后端；做完按后端回的数显示已完成/还剩。"""
     assert 'id="review-count"' in HTML
-    for opt in ('value="5"', 'value="10"', 'value="20"', '全部到期题'):
+    for opt in ('value="5"', 'value="10"', 'value="20"', '>全部</option>'):
         assert opt in HTML, opt
     assert "target_count:cnt" in HTML or "target_count" in HTML
     assert "本次做完了：已完成" in HTML and "还剩" in HTML

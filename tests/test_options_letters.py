@@ -205,8 +205,8 @@ def test_frontend_option_letter_hint_and_confirm_guard():
     assert "optionsMissingMsg(_opts)" not in html
     assert "optionsMissingMsg(q.options||[])" not in html
     # 重练/显示用 cleanHtml 原样渲染选项：带编号的选项照常显示；
-    # 选项先经 normStrList 归一化成数组再 .map（字符串直接 .map 会崩，
-    # 2026-12-04 重练点开始报 q.options.map is not a function）
+    # 选项先经 splitStemOptions 拆分（数组优先、没有就拆题干里嵌着的选项）
+    # 再 .map，每项一个 div、一行一个（2026-12-05 23:18/23:19 Tristan 定）。
     assert "function cleanHtml(q,delFig)" in html  # 配图可逐张删，delFig 控制删除按钮
     assert "normStrList(q.options)" in html
-    assert "_opts.map(o=>`<div>${esc(o)}</div>`)" in html
+    assert "_sp.opts.map(o=>`<div>${mathHtml(o)}</div>`)" in html

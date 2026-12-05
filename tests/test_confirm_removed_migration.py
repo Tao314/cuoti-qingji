@@ -69,7 +69,9 @@ def _legacy_db():
 
 
 def _insert_legacy(db_path, pid, text, status="draft", collection="pending_collected",
-                   correct="正解", next_date=None):
+                   correct="正解", next_date=None, created_at="2026-12-05 12:00:00"):
+    # 默认 created_at 在 22:53 截止之前：这批是 21:36 口径要转的旧残留；
+    # 22:53 之后建的行是新流程的待确认卡，启动迁移不再替它们入库。
     old = appmod.DB_PATH
     appmod.DB_PATH = Path(db_path)
     try:
@@ -78,10 +80,10 @@ def _insert_legacy(db_path, pid, text, status="draft", collection="pending_colle
                 """INSERT INTO questions (profile_id, subject, question_text,
                      student_answer, correct_answer, recognition_status,
                      collection_status, next_review_date, parent_reviewed,
-                     confirmed_answer, answer_status)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
+                     confirmed_answer, answer_status, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (pid, "数学", text, "错解", correct, status, collection,
-                 next_date, 0, "", "uncertain"))
+                 next_date, 0, "", "uncertain", created_at))
             return cur.lastrowid
     finally:
         appmod.DB_PATH = old
@@ -125,6 +127,51 @@ def test_migration_converts_legacy_unconfirmed_to_collected():
         assert _row(d, db_path)["next_review_date"] == TOMORROW
         assert _row(f, db_path)["next_review_date"] == TOMORROW
         assert _row(keep, db_path)["next_review_date"] == "2026-12-20"
+    finally:
+        os.unlink(db_path)
+
+
+def test_migration_skips_summary_cards():
+    """题干是总结/统计段的坏卡不转已入库（2026-12-05 Tristan 报）：仍是草稿，
+    等清理入口删，不进错题库。"""
+    db_path, pid = _legacy_db()
+    try:
+        s1 = _insert_legacy(db_path, pid, "**最终统计**：共生成 **20** 张题卡（卡号1-20）")
+        s2 = _insert_legacy(db_path, pid, "**题目数量核对**：图片包含4个大题，总计 **20** 题。")
+        good = _insert_legacy(db_path, pid, "旧草稿题 2(x+3)=14")
+        old = appmod.DB_PATH
+        appmod.DB_PATH = Path(db_path)
+        try:
+            appmod.init_db()
+        finally:
+            appmod.DB_PATH = old
+        for qid in (s1, s2):
+            r = _row(qid, db_path)
+            assert r["recognition_status"] == "draft", r
+            assert r["collection_status"] == "pending_collected", r
+        r = _row(good, db_path)
+        assert r["recognition_status"] == "confirmed" and r["collection_status"] == "collected"
+    finally:
+        os.unlink(db_path)
+
+
+def test_migration_skips_post_cutoff_drafts():
+    """22:53 之后建的待确认卡是新流程（识别后点确认才入库），启动迁移不再
+    替它们入库：仍是草稿，等用户点“录入勾选的题”。"""
+    db_path, pid = _legacy_db()
+    try:
+        new = _insert_legacy(db_path, pid, "新流程草稿题 6(x+1)=12",
+                             created_at="2026-12-05 23:30:00")
+        old = appmod.DB_PATH
+        appmod.DB_PATH = Path(db_path)
+        try:
+            appmod.init_db()
+            appmod.init_db()  # 幂等：跑两遍还是草稿
+        finally:
+            appmod.DB_PATH = old
+        r = _row(new, db_path)
+        assert r["recognition_status"] == "draft", r
+        assert r["collection_status"] == "pending_collected", r
     finally:
         os.unlink(db_path)
 

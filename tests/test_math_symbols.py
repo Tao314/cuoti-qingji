@@ -183,13 +183,13 @@ def test_fraction_answer_survives_review_round_trip(monkeypatch):
 
 def test_frontend_renders_math_without_losing_text():
     """前端展示：KaTeX 认 $...$、\\(...\\)、\\[...\\] 三种定界符、失败留原文；
-    esc 转义引号不丢字。（静态检查：tex() 有 try/catch、mathHtml 就是 esc、
-    三种分隔符成对出现。）"""
+    esc 转义引号不丢字。（静态检查：tex() 有 try/catch、mathHtml 先 esc 再转
+    Markdown 表格、三种分隔符成对出现。）"""
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
     assert "renderMathInElement(el,{delimiters:" in html
     assert "try{ renderMathInElement" in html
-    assert "function mathHtml(t){ return esc(t); }" in html
+    assert "function mathHtml(t){ return mdTableHtml(esc(t)); }" in html
     # 2026-12-05 21:28 Tristan 报第 14 题：AI 用 \\(...\\) 定界符，KaTeX 只认
     # $...$ 就原样显示；tex() 必须三种定界符都认（行内/块级各两种写法）
     assert r"{left:'$$',right:'$$',display:true}" in html
@@ -257,6 +257,6 @@ def test_frontend_latex_preview_in_draft_card():
     assert "题干：${mathHtml(q.question_text" in html
     assert html.count("tex(box);") >= 3  # 测试识别/拆卡/复习历史等
     # 重做对照/管理页/详情本来就调 tex()，举一反三确认没漏
-    assert "tex(r); }" in html  # renderReviewQuestion
+    assert "tex(r); reviewUpdateNav(); }" in html  # renderReviewQuestion
     assert "tex($('sec-manage'))" in html
-    assert "tex(box); box.scrollIntoView" in html  # mgShowDetail
+    assert "tex(page); window.scrollTo(0,0)" in html  # mgShowDetail 详情单独页

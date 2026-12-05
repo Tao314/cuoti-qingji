@@ -75,7 +75,7 @@ def test_drafts_asc_same_batch_drafts_in_ai_order_confirmed_still_desc():
     assert client.get(base + "&sort=bogus").status_code == 400
 
 
-def test_drafts_asc_pagination_and_manage_includes_drafts():
+def test_drafts_asc_pagination_and_manage_excludes_drafts():
     p = _profile()
     c = [_mk(p, f"已确认题{i} 2(x+3)=14") for i in (1, 2, 3)]
     d = [_draft(p, f"同批草稿题{i} 3(x+1)=12") for i in (1, 2, 3)]
@@ -83,15 +83,14 @@ def test_drafts_asc_pagination_and_manage_includes_drafts():
     # 分页在分段排序之后算：前两条就是同批草稿的第 1、2 张
     assert _ids(client.get(base + "&sort=drafts_asc&limit=2").json()) == [
         d[0]["id"], d[1]["id"]]
-    # 管理页：默认倒序、草稿也是入库题、全列（2026-12-05 已确认概念去掉）
+    # 管理页：默认倒序，只列已入库的题（2026-12-05 22:53 Tristan 定：没点确认
+    # 的草稿不进管理库，只在识别结果区）
     mg = client.get(f"/api/admin/manage/questions?profile={p}").json()
-    assert mg["total"] == 6
-    assert _ids(mg["questions"]) == [d[2]["id"], d[1]["id"], d[0]["id"],
-                                     c[2]["id"], c[1]["id"], c[0]["id"]]
+    assert mg["total"] == 3
+    assert _ids(mg["questions"]) == [c[2]["id"], c[1]["id"], c[0]["id"]]
     assert _ids(client.get(
         f"/api/admin/manage/questions?profile={p}&sort=earliest"
-    ).json()["questions"]) == [c[0]["id"], c[1]["id"], c[2]["id"],
-                              d[0]["id"], d[1]["id"], d[2]["id"]]
+    ).json()["questions"]) == [c[0]["id"], c[1]["id"], c[2]["id"]]
 
 
 def test_loadsubject_carries_drafts_asc_only():

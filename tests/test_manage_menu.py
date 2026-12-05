@@ -70,7 +70,11 @@ def test_manage_page_has_filters_view_edit_delete():
     assert 'id="mg-q"' in HTML  # 搜索
     assert 'id="mg-sort"' in HTML  # 排序
     assert 'id="mg-list"' in HTML
-    assert 'id="mg-detail"' in HTML
+    # 详情是单独页，不再嵌在管理页列表下方（2026-12-05 Tristan 定）
+    assert 'id="mg-detail"' not in HTML
+    assert 'id="sec-manage-detail"' in HTML
+    assert 'id="mg-detail-page"' in HTML
+    assert "mgBackToList" in HTML and "返回错题管理" in HTML
     assert "mgBatchDelete" in HTML and "批量删除" in HTML
     assert "mgBatchApply" in HTML and "批量应用" in HTML
     assert "function loadManage" in HTML
@@ -82,10 +86,19 @@ def test_manage_page_has_filters_view_edit_delete():
 
 
 def test_manage_page_counts_and_stats():
-    """错题管理页总览：错题总量/待复习/已掌握三张卡 + 基础统计；
-    2026-12-05 17:37 Tristan 定：待确认视图已取消。"""
-    assert 'id="mg-total"' in HTML
+    """错题管理页总览（2026-12-05 22:58/23:11 Tristan 定：三张大统计卡、
+    “基础统计”卡都已撤）：统计信息只留复习状态那一组（mg-status-line）和
+    “共 X 道”那一行（mg-total-note）；大卡、mgOpenCard、“正在看”、
+    基础统计都已去掉。"""
+    assert 'id="mg-total"' not in HTML
     assert 'id="mg-pending-confirm"' not in HTML
-    assert 'id="mg-due"' in HTML
-    assert 'id="mg-mastered"' in HTML
-    assert 'id="mg-stats"' in HTML
+    assert 'id="mg-due"' not in HTML
+    assert 'id="mg-mastered"' not in HTML
+    assert "mgOpenCard" not in HTML
+    assert 'id="mg-profile-note"' not in HTML
+    assert "正在看：" not in HTML
+    assert 'id="mg-total-note"' in HTML
+    assert 'id="mg-status-line"' in HTML
+    assert 'id="mg-stats"' not in HTML
+    assert "基础统计" not in HTML
+    assert "loadManageStats" not in HTML

@@ -146,5 +146,5 @@ def test_no_finished_copy_anywhere():
     assert '"本场已结束' not in src
     assert '"今日复习已结束' not in src
     # 前端入口永远能点开始：loadReview 里已结束场次走 ready 分支，不走死路
-    assert "上次已结束，点“随机做”或选科目点“做这科”继续复习" in html
+    assert "上次已结束，点“随机做”或选科目点“按录入先后顺序做”继续复习" in html
     assert "再练一轮" in html

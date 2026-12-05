@@ -86,12 +86,15 @@ def test_home_is_entry_page():
 
 
 def test_preview_shows_child_and_subject_with_confirm_cancel():
-    """预览：图上方孩子名字+科目，下方确认、取消；确认走整页识别。"""
+    """预览：确认、取消；孩子+科目只在上方选择框里，不在预览卡里重复出现（2026-12-05 23:21 Tristan 定）。"""
     for frag in ("function showEntryPreview", "function confirmEntryPreview",
                  "function cancelEntryPreview", "function entryChildName",
                  "paperEntryUploadAsync(inputId,btnId,'正在识别整页试卷"):
         assert frag in HTML, frag
-    assert "${esc(entryChildName())} · ${esc(curSubject)}" in HTML
+    # 预览卡里不再有“孩子 · 科目”标题行；孩子+科目只在识别结果区的 batch-head 出现一次
+    seg = HTML.split("function showEntryPreview")[1].split("function cancelEntryPreview")[0]
+    assert "${esc(entryChildName())} · ${esc(curSubject)}" not in seg
+    assert "function updateEntryBatchHead" in HTML
     # 预览里不再有单题/整页二选一，也没有“开始识别”
     assert "startDirectEntry" not in HTML and "startPaperEntry" not in HTML
     assert "cameraPaperEntry" not in HTML and "cameraUpload" not in HTML

@@ -1574,20 +1574,29 @@ def init_db():
         # interval_stage=0、下次复习日默认明天（已有值不动）、parent_reviewed=1。
         # 不删题。空题干的行不动（仍是草稿，走一键清理空题删）；已掌握的行不动。
         # 启动时幂等：已入库的行条件不命中。
-        c.execute(
-            "UPDATE questions SET recognition_status='confirmed',"
-            " collection_status='collected', parent_reviewed=1, interval_stage=0,"
-            " next_review_date=CASE WHEN NULLIF(TRIM(COALESCE(next_review_date,'')), '') IS NULL"
-            " THEN date('now','localtime','+1 day') ELSE next_review_date END,"
-            " needs_review=0,"
-            " confirmed_answer=CASE WHEN TRIM(COALESCE(confirmed_answer,''))='' THEN correct_answer"
-            " ELSE confirmed_answer END,"
-            " answer_status=CASE WHEN TRIM(COALESCE(correct_answer,''))<>'' THEN 'confident'"
-            " ELSE answer_status END,"
-            " updated_at=datetime('now','localtime')"
-            " WHERE deleted_at IS NULL AND TRIM(COALESCE(question_text,''))<>''"
-            " AND mastery_status<>'mastered'"
-            " AND (recognition_status IN ('draft','failed') OR collection_status<>'collected')")
+        # 2026-12-05 22:53 Tristan 定（识别后点确认才入库）：只转 22:53 之前建
+        # 的旧残留，此后新建的识别卡是等用户点“录入勾选的题”才入库的新流程，
+        # 启动迁移不再替它们入库；题干是总结/统计段的坏卡不转（走清理入口删）。
+        _legacy_cutoff = "2026-12-05 22:53:00"
+        for _r in c.execute(
+                "SELECT id, question_text FROM questions"
+                " WHERE deleted_at IS NULL AND TRIM(COALESCE(question_text,''))<>''"
+                " AND mastery_status<>'mastered' AND created_at<?"
+                " AND (recognition_status IN ('draft','failed') OR collection_status<>'collected')",
+                (_legacy_cutoff,)).fetchall():
+            if llm_mod.is_summary_text(_r["question_text"] or ""):
+                continue
+            c.execute(
+                "UPDATE questions SET recognition_status='confirmed',"
+                " collection_status='collected', parent_reviewed=1, interval_stage=0,"
+                " next_review_date=CASE WHEN NULLIF(TRIM(COALESCE(next_review_date,'')), '') IS NULL"
+                " THEN date('now','localtime','+1 day') ELSE next_review_date END,"
+                " needs_review=0,"
+                " confirmed_answer=CASE WHEN TRIM(COALESCE(confirmed_answer,''))='' THEN correct_answer"
+                " ELSE confirmed_answer END,"
+                " answer_status=CASE WHEN TRIM(COALESCE(correct_answer,''))<>'' THEN 'confident'"
+                " ELSE answer_status END,"
+                " updated_at=datetime('now','localtime') WHERE id=?", (_r["id"],))
         # 之前版本里 deleted_at 默认值是 ''，统一改回 NULL（NULL=未删，幂等）
         c.execute("UPDATE questions SET deleted_at=NULL WHERE deleted_at=''")
         # reviews 表加列（场次/阶段/提示/独立答对/答案文本/复习时间）
@@ -3548,8 +3557,10 @@ async def _paper_recognize_and_insert(prof, profile, subject, sub, name, rel,
     rows = []
     with conn() as c:
         for item in res["questions"]:
-            rows.append(_insert_paper_card(c, prof, profile, subject, sub, name,
-                                           rel, orient_status, item, ai_raw))
+            _d = _insert_paper_card(c, prof, profile, subject, sub, name,
+                                    rel, orient_status, item, ai_raw)
+            if _d is not None:  # 题干是总结段的坏卡不插
+                rows.append(_d)
     asyncio.create_task(_ai_worker_kick())
     if large_warning:
         warnings.append(large_warning)
@@ -3562,11 +3573,15 @@ def _insert_paper_card(c, prof, profile, subject, sub, name, rel, orient_status,
     figure_bbox 另裁另存（只为卡片里显示配图，识别时传的是原图、不动图）。
     AI 给的题目、答案、批复、错因、知识点原样归类进卡，缺的留空，不建分析
     任务补字段、不补步骤（2026-12-04 23:53 Tristan 定分工）。
+    题干是总结/统计段的坏卡不插（返回 None，调用方跳过；解析漏网的最后一道
+    防线，见 llm.is_summary_text）。
     返回更新后的行 dict。"""
     # 整页图不存作原图（original_image 留空）；题目自己的配图按 figure_bbox
     # 另裁、存 figure_images，没有配图/截不出来就不建图；
     # AI 给的题目、答案、批复、错因、知识点原样归类进卡，缺的留空，
     # 不建分析任务补字段、不补步骤（2026-12-04 23:53 Tristan 定分工）。
+    if llm_mod.is_summary_text((item or {}).get("question_text") or ""):
+        return None
     q = _insert_single_draft(c, profile, subject, rel, orient_status,
                              store_as_source=True)
     d = _apply_recognize_result(c, q, item, ai_raw, prof)
@@ -3628,6 +3643,8 @@ async def _paper_recognize_and_insert_stream(prof, profile, subject, sub, name, 
                 continue
             item = payload
             no = (item.get("card_no") or "").strip()
+            if llm_mod.is_summary_text((item or {}).get("question_text") or ""):
+                continue  # 题干是总结/统计段的坏卡不入库（含纠正卡分支）
             with conn() as c:
                 if no and no in seen_no:
                     # 纠正卡：更新已插的那行（文字字段重写），不新建、不重裁配图
@@ -3849,6 +3866,8 @@ def parse_text_entry(text):
         if not line or _TEXT_ENTRY_SEP_RE.match(line):
             continue
         line = re.sub(r"^[-*•]\s+", "", line)
+        if llm_mod.is_summary_line(line):
+            break  # 文末总结/统计段出现即停，不进任何卡的字段
         m = _TEXT_ENTRY_NO_RE.match(line)
         if m:
             _flush()
@@ -6672,11 +6691,12 @@ def set_question_kps(qid: int, body: QuestionKpsBody, profile: int = Query(...),
 
 
 # ---------- P0 错题库管理：总览 / 管理列表与详情 / 批量改 / 管理统计 ----------
-# 管理库含全部未删除的题（2026-12-05 Tristan 定：已确认概念彻底去掉，
-# 不再按确认/收录状态过滤；旧版待确认残留由 init_db 迁移改已入库）。
-_MANAGE_WHERE = "profile_id=? AND deleted_at IS NULL"
+# 管理库只含已入库的题（2026-12-05 22:53 Tristan 定：识别后点确认才入库；
+# 未确认的识别卡只在识别结果区/待审校队列，不进管理库。22:53 之前的旧版
+# 待确认残留由 init_db 迁移改已入库，见启动迁移）。
+_MANAGE_WHERE = "profile_id=? AND deleted_at IS NULL AND collection_status='collected'"
 # 全部孩子口径：_MANAGE_WHERE 去掉 profile_id=?，其余口径不变。
-_MANAGE_WHERE_ALL = "deleted_at IS NULL"
+_MANAGE_WHERE_ALL = "deleted_at IS NULL AND collection_status='collected'"
 
 
 def _resolve_manage_profile(c, profile):
@@ -6702,7 +6722,8 @@ def _manage_filters(c, profile, subject=None, grade=None, knowledge_point=None,
     """管理列表共用 WHERE：返回 (where_sql, args)；grade 与档案不符直接返回 None
     表示空集（档案已按孩子隔离，年级是档案的属性，不跨孩子查）。
     profile=None 表示全部孩子：不按档案过滤，grade 改走档案表 EXISTS 校验。
-    scope 参数保留兼容（confirmed/pending/all 都一样，不再按确认状态过滤）；
+    scope 参数保留兼容（confirmed/pending/all 都一样）；管理库只含已入库的题，
+    未确认的识别卡不在这里（2026-12-05 22:53 Tristan 定：识别后点确认才入库）；
     due=只含到期待复习的（在学且下次复习日<=今天）。"""
     prof = get_profile(c, profile) if profile is not None else None
     if grade is not None and profile is not None and grade != prof["grade"]:
@@ -6711,7 +6732,7 @@ def _manage_filters(c, profile, subject=None, grade=None, knowledge_point=None,
         raise HTTPException(400, "scope 只能是 confirmed/pending/all（已确认/待确认/全部）")
     args = [profile] if profile is not None else []
     _pfx = "profile_id=? AND " if profile is not None else ""
-    sql = _pfx + "deleted_at IS NULL"
+    sql = _pfx + "deleted_at IS NULL AND collection_status='collected'"
     if grade is not None and profile is None:
         sql += " AND EXISTS (SELECT 1 FROM profiles p WHERE p.id=questions.profile_id AND p.grade=?)"
         args.append(grade)
@@ -6761,9 +6782,9 @@ def _manage_sort(sort):
 @app.get("/api/admin/manage/overview")
 def manage_overview(profile: str = Query(...), _user=Depends(current_user)):
     """管理总览（按孩子隔离，profile=all 时汇总全部孩子）：总量/各学科数/
-    各复习状态数/最近新增/最薄弱知识点。总量=全部未删除的题；mastered/due/
-    各复习状态/最近新增都是全部未删除题的口径，不再分确认没确认（2026-12-05
-    Tristan 定）。orphan_subjects 列出题在、但学科已不在该孩子学科里的学科
+    各复习状态数/最近新增/最薄弱知识点。总量=已入库的未删除题（未确认的识别卡
+    不计，等用户点录入才进库，2026-12-05 22:53 Tristan 定）；mastered/due/
+    各复习状态/最近新增都是已入库口径。orphan_subjects 列出题在、但学科已不在该孩子学科里的学科
     （改学科后留下的孤儿题，学科页导航里没有入口，只能从管理页找）；all 时指
     不在任一孩子学科里的学科。"""
     with conn() as c:
@@ -6777,7 +6798,7 @@ def manage_overview(profile: str = Query(...), _user=Depends(current_user)):
             for _s in profile_subjects(_pr):
                 if _s not in _subjects:
                     _subjects.append(_s)
-        total = c.execute("SELECT COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL",
+        total = c.execute("SELECT COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL AND collection_status='collected'",
                           _pargs).fetchone()[0]
         mastered = c.execute(
             f"SELECT COUNT(*) FROM questions WHERE {where} AND "
@@ -6794,7 +6815,7 @@ def manage_overview(profile: str = Query(...), _user=Depends(current_user)):
         for s in _subjects:
             by_subject.append({
                 "subject": s,
-                "total": c.execute("SELECT COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL AND subject=?",
+                "total": c.execute("SELECT COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL AND collection_status='collected' AND subject=?",
                                    (*_pargs, s)).fetchone()[0],
                 "mastered": c.execute(
                     f"SELECT COUNT(*) FROM questions WHERE {where} AND subject=?"
@@ -6817,7 +6838,7 @@ def manage_overview(profile: str = Query(...), _user=Depends(current_user)):
         orphan_subjects = [
             {"subject": r[0], "total": r[1]}
             for r in c.execute(
-                "SELECT subject, COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL"
+                "SELECT subject, COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL AND collection_status='collected'"
                 " GROUP BY subject ORDER BY COUNT(*) DESC", _pargs).fetchall()
             if r[0] not in _subjects]
         return {"profile": profile_out(profs[0]) if pid is not None else None,
@@ -6842,7 +6863,8 @@ def manage_list(profile: str = Query(...), q: str | None = None,
     """管理列表：题目文字/知识点/错因搜；孩子（profile 隔离，profile=all 时
     列出全部孩子的题）/学科/年级/知识点/难度/复习状态/错因筛；最新/最早/
     难度/优先级/最近复习排；组合筛选、可清空（前端把参数置空即清空）。
-    分页 limit 默认 50、上限 200。scope 参数保留兼容，不再按确认状态过滤；
+    分页 limit 默认 50、上限 200。scope 参数保留兼容；管理库只含已入库的题，
+    未确认的识别卡不在这里（2026-12-05 22:53 Tristan 定：识别后点确认才入库）；
     due=1 只含到期待复习的。"""
     if not 1 <= limit <= 200:
         raise HTTPException(400, "limit 只能是 1–200")
@@ -6890,6 +6912,48 @@ def manage_detail(qid: int, profile: int = Query(...), _user=Depends(current_use
             """SELECT * FROM question_edits WHERE question_id=?
                ORDER BY created_at DESC, id DESC LIMIT 20""", (qid,)).fetchall()]
         return out
+
+
+def _summary_cards(c, pid):
+    """题干是总结/统计段的坏卡（pid=None 时全部孩子）：只看未删除的行，
+    口径与解析/迁移共用 llm.is_summary_text（题干开头第一行）。"""
+    rows = c.execute(
+        "SELECT id, profile_id, subject, question_text FROM questions"
+        " WHERE deleted_at IS NULL" + (" AND profile_id=?" if pid is not None else ""),
+        ([pid] if pid is not None else [])).fetchall()
+    return [dict(r) for r in rows if llm_mod.is_summary_text(r["question_text"] or "")]
+
+
+@app.get("/api/admin/manage/summary-cards")
+def manage_summary_cards(profile: str = Query(...), _user=Depends(current_user)):
+    """已入库的总结段坏卡清单（题干是 AI 末尾总结/统计段的卡）：只列，不删。"""
+    with conn() as c:
+        pid, _ = _resolve_manage_profile(c, profile)
+        cards = _summary_cards(c, pid)
+        return {"total": len(cards),
+                "cards": [{"id": x["id"], "profile_id": x["profile_id"],
+                           "subject": x["subject"],
+                           "question_text": (x["question_text"] or "")[:80]}
+                          for x in cards]}
+
+
+class ManageCleanupBody(BaseModel):
+    profile: str = "all"
+
+
+@app.post("/api/admin/manage/cleanup-summary-cards")
+def manage_cleanup_summary_cards(body: ManageCleanupBody, _user=Depends(current_user)):
+    """清理已入库的总结段坏卡（2026-12-05 Tristan 报：总结段被建成卡进了错题库）：
+    按题干口径找，全部彻底删除（和单删同一口径，不进回收站）；只删坏卡，好题不动。"""
+    with conn() as c:
+        pid, _ = _resolve_manage_profile(c, body.profile)
+        cards = _summary_cards(c, pid)
+        ids = [x["id"] for x in cards]
+        files = _collect_purge_files(c, ids)
+        for qid in ids:
+            _hard_delete_question(c, qid)
+    _unlink_orphan_files(files)
+    return {"deleted": len(ids), "ids": ids}
 
 
 class ManageBatchUpdateBody(BaseModel):
@@ -6982,7 +7046,7 @@ def manage_stats(profile: str = Query(...), _user=Depends(current_user)):
         for s in _subjects:
             by_subject.append({
                 "subject": s,
-                "total": c.execute("SELECT COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL AND subject=?",
+                "total": c.execute("SELECT COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL AND collection_status='collected' AND subject=?",
                                    (*_pargs, s)).fetchone()[0],
                 "mastered": c.execute(
                     f"SELECT COUNT(*) FROM questions WHERE {where} AND subject=?"
@@ -7057,7 +7121,7 @@ def manage_kp_tree(profile: int | None = Query(None), _user=Depends(current_user
             d.update(agg.get(r["id"], {"question_count": 0, "mastered": 0,
                                        "pending_review": 0, "last_wrong_at": None}))
             tree.setdefault(r["subject"], {}).setdefault(r["domain"] or "未分组", []).append(d)
-        unclassified_where = _MANAGE_WHERE if profile is not None else "deleted_at IS NULL"
+        unclassified_where = _MANAGE_WHERE if profile is not None else _MANAGE_WHERE_ALL
         unclassified = c.execute(
             f"""SELECT COUNT(*) FROM questions WHERE {unclassified_where}
                  AND NOT EXISTS (SELECT 1 FROM question_knowledge_points l

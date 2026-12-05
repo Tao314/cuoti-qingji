@@ -156,22 +156,25 @@ def test_settings_menu_four_groups_in_order():
     assert menu.index("LLM 设置") < menu.index("提示词设置")
     assert menu.index("提示词设置") < menu.index("测试端口")
     assert menu.index("测试端口") < menu.index("系统与账户")
-    assert menu.index("系统与账户") < menu.index("错题管理")
-    assert menu.index("错题管理") < menu.index("用户管理")
+    # 2026-12-05 23:01 Tristan 定：设置中心错题管理入口已撤（主菜单是唯一入口）
+    assert "错题管理" not in menu
+    assert menu.index("系统与账户") < menu.index("用户管理")
     assert menu.index("用户管理") < menu.index("版本")
 
 
 def test_settings_menu_group_items_unchanged():
-    """只改分区和顺序：九个入口一个不少，入口目标、默认显隐都不变；
+    """只改分区和顺序：入口目标、默认显隐都不变；
     回收站入口已取消（2026-12-05 17:30 Tristan 定）。
+    错题管理入口已撤（2026-12-05 23:01 Tristan 定：主菜单是唯一入口）。
     用户管理 / 测试端口两项不分权限（2026-12-05 18:19 定），默认显示。"""
     menu = _settings_menu()
     for key in ("showSettingsPage('llm')", "showSettingsPage('prompts')",
                 "showSettingsPage('kids')", "showSettingsPage('error-types')",
                 "showSettingsPage('knowledge-points')", "showSettingsPage('users')",
-                "showSettingsPage('test')", "showSettingsPage('version')",
-                "show('manage')"):
+                "showSettingsPage('test')", "showSettingsPage('version')"):
         assert key in menu, key
+    assert "show('manage')" not in menu
+    assert "错题管理" not in menu
     assert "show('trash')" not in menu and "回收站" not in menu
     # 用户管理 / 测试端口不分权限，默认显示
     for mid in ("settings-menu-users", "settings-menu-test"):

@@ -7,7 +7,12 @@
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
 <style>
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#344054;background:#F7F5EE;display:flex;min-height:100vh}
+/* 横向溢出总闸（2026-12-05 23:17 Tristan 报：重做页题目左右撑破屏幕；照 fund-valuation 的做法）：
+   页面本身绝不横向撑破，clip 不建滚动容器、不破坏 sticky 侧栏，hidden 是旧浏览器回退；
+   长文本在各自容器里换行，超宽内容只在容器内横滑。 */
+html,body{overflow-x:hidden;overflow-x:clip;overscroll-behavior-x:none}
+img,input,select,button,textarea{max-width:100%}
+body{margin:0;font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#344054;background:#F7F5EE;display:flex;min-height:100vh;width:100%;position:relative}
 /* 左侧深绿侧边栏（学霸错题本） */
 aside{width:216px;background:#14532d;color:#dcfce7;padding:18px 14px;flex-shrink:0;position:sticky;top:0;height:100vh;overflow:auto}
 aside h1{font-size:17px;margin:2px 0;color:#f0fdf4;white-space:nowrap}
@@ -29,13 +34,13 @@ aside select{width:100%;padding:8px;border:1px solid #166534;border-radius:8px;b
 .nav-drop-menu a{display:block;color:#dcfce7;text-decoration:none;padding:9px 10px;border-radius:8px;cursor:pointer;font-size:14px}
 .nav-drop-menu a:hover{background:#166534}
 .nav-drop-menu a.on{background:#166534;color:#fff;font-weight:600}
-main{flex:1;padding:18px 20px 40px;max-width:960px;min-width:0}
+main{flex:1;padding:18px 20px 40px;width:100%;max-width:960px;min-width:0}
 /* 设置中心分区标题（2026-12-04 一期）：四个区的小标题，只分区不改功能 */
 .settings-group{margin:14px 0 2px;font-size:12px;color:#667085;font-weight:600}
 .topbar{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-bottom:14px;flex-wrap:wrap}
 .topbar h2{margin:0;font-size:20px;color:#14532d}
 .topbar-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
-.card{background:#fff;border:1px solid #E7E5D9;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(20,83,45,.04)}
+.card{background:#fff;border:1px solid #E7E5D9;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 1px 2px rgba(20,83,45,.04);max-width:100%}
 /* 2026-12-05 19:32 Tristan 定：识别结果区“只看错题”——打开只显示批复
    “做错了”的卡，正确/没做/待判断的隐藏，关掉恢复全部；只隐藏、不改勾选、
    不改顺序、不改入库。卡片根节点带 data-batch-wrong，容器 class 控制显隐，
@@ -93,7 +98,19 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
 .kp-sugg-item:hover{background:#F2F4F7}
 .muted{color:#98A2B3;font-size:12px}
 .warn{color:#B42318}
-.qtext{font-size:15px;font-weight:600}
+.qtext{font-size:15px;font-weight:600;overflow-wrap:anywhere;min-width:0}
+/* 长文本换行（2026-12-05 23:17：以前只在手机端换行，桌面端长题干/长公式也会撑破；
+   改成全端换行；行内公式再长也不撑破卡片，块级公式超宽时在行内横滑） */
+.opts,.opts div,.steps li,.formula,.print-qtext,.print-opts{overflow-wrap:anywhere;min-width:0}
+.kv>*{min-width:0;overflow-wrap:anywhere}
+.katex-display{overflow-x:auto;overflow-y:hidden;max-width:100%}
+/* Markdown 表格展示（2026-12-05 23:33）：AI 原文里的 GFM 表格转成真表格，超宽时在卡内横滑 */
+.md-table-wrap{overflow-x:auto;max-width:100%;margin:8px 0}
+.md-table{border-collapse:collapse;font-size:13px}
+.md-table th,.md-table td{border:1px solid #E7E5D9;padding:6px 8px;text-align:left;white-space:normal}
+.md-table th{background:#F0FDF4;color:#14532d}
+/* 段落换行保留（2026-12-05 23:33）：AI 原文的分段、换行按原文显示，不压扁 */
+.qtext,.ans-box,.opts,.steps li,.err-line,.math-view,.print-qtext,.print-opts,.formula,.expl,.card p{white-space:pre-line}
 /* 草稿卡编辑框是 textarea、渲染不了公式：框下放一行渲染预览（显示态），
    编辑框仍是原始文本；空预览不占地方 */
 .math-view{margin:2px 0 6px;font-size:14px;overflow-wrap:anywhere}
@@ -166,8 +183,8 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   <div id="subject-nav" class="nav-drop-menu" style="display:none"></div>
 </aside>
 <main>
-  <div class="topbar">
-    <h2 id="page-title">首页总览</h2>
+  <div class="topbar" id="topbar" style="display:none">
+    <h2 id="page-title"></h2>
     <div class="topbar-actions">
       <input type="file" id="photo" accept="image/*,.pdf,.docx" multiple style="display:none" onchange="photoEntry()">
       <button class="ghost sm" id="btn-upload" style="display:none" onclick="document.getElementById('photo').click()" title="从手机/电脑选一张或多张图：先预览确认，确认后才识别，可取消；单张图可再选单题还是整页，多张图走切题上传">上传图片</button>
@@ -183,7 +200,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
        识别结果出来后顶部错题录入卡片隐藏（2026-12-05 19:40 Tristan 定），
        取消录入或录入完成回首页时再出现。 -->
   <section id="sec-home">
-    <div class="card" id="entry-card"><h3>错题录入</h3>
+    <div class="card" id="entry-card">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <label style="width:auto">孩子 <select id="entry-profile" style="width:auto;display:inline-block" onchange="selectEntryProfile(this.value)"></select></label>
         <label style="width:auto">科目 <select id="entry-subject" style="width:auto;display:inline-block" onchange="selectEntrySubject(this.value)"></select></label>
@@ -235,38 +252,37 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     </div>
   </section>
 
-  <!-- 错题重做：只走新版每日复习引擎（/api/review/*），不走旧 today/reviews 接口 -->
+  <!-- 错题重做：只走新版每日复习引擎（/api/review/*），不走旧 today/reviews 接口；
+       2026-12-05 23:41 Tristan 定：到期概念去掉——重做就是选孩子→选科目/随机做→
+       按选的数量做；2026-12-05 23:43：复习历史卡片去掉，只留选择区+题卡 -->
   <section id="sec-review" style="display:none">
-    <div class="card"><h3>今日复习 <span class="muted" id="review-meta"></span></h3>
-      <p class="muted" id="review-status-line">开始前选本次做几道（默认全部到期题），做到数就停；只限本次，不是每日上限，没做完下次继续。</p>
-      <div id="review-picker" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">
-        <label style="width:auto">孩子 <select id="review-profile" style="width:auto;display:inline-block" onchange="selectEntryProfile(this.value)"></select></label>
-        <button id="btn-review-random" onclick="startReview('random',this)">随机做</button>
-        <label style="width:auto">科目 <select id="review-subj" style="width:auto;display:inline-block"><option value="">全部</option></select></label>
-        <button id="btn-review-subject" onclick="startReview('subject',this)">做这科</button>
-        <label style="width:auto">本次做几道 <select id="review-count" style="width:auto;display:inline-block"><option value="">全部到期题</option><option value="5">5 道</option><option value="10">10 道</option><option value="20">20 道</option></select></label>
+    <div class="card">
+      <p class="muted" id="review-status-line">开始前选本次做几道（默认全部），做到数就停；只限本次，不是每日上限，没做完下次继续。</p>
+      <div id="review-picker">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">
+          <label style="width:auto">孩子 <select id="review-profile" style="width:auto;display:inline-block" onchange="selectEntryProfile(this.value)"></select></label>
+          <label style="width:auto">科目 <select id="review-subj" style="width:auto;display:inline-block"><option value="">全部</option></select></label>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0">
+          <button id="btn-review-random" onclick="startReview('random',this)">随机做</button>
+          <button id="btn-review-subject" onclick="startReview('subject',this)">按录入先后顺序做</button>
+          <label style="width:auto">本次做几道 <select id="review-count" style="width:auto;display:inline-block"><option value="">全部</option><option value="5">5 道</option><option value="10">10 道</option><option value="20">20 道</option></select></label>
+        </div>
       </div>
-      <button id="btn-review-finish" onclick="finishReview(this)" style="display:none">结束今日复习</button>
       <div id="round" style="margin-top:12px"></div>
     </div>
-    <div class="card"><h3>复习历史</h3><div id="review-history"><p class="muted">加载中…</p></div></div>
   </section>
 
-  <!-- 错题管理 P0：总览 + 搜/筛/排 + 批量改 + 统计；详情里的复习记录与编辑留痕只读。
+  <!-- 错题管理 P0：总览 + 搜/筛/排 + 批量改；详情里的复习记录与编辑留痕只读。
        2026-12-05 17:37 Tristan 定：错题卡不需要待确认，录入直接入库，管理页不再有待确认视图。 -->
   <section id="sec-manage" style="display:none">
-    <div style="margin-bottom:12px"><button class="ghost" onclick="show('settings')">← 返回设置菜单</button></div>
     <!-- 孩子选择（2026-12-05 Tristan 定：错题按孩子分开）：顶部选孩子/全部，
-         下面三个数字、复习状态、题卡列表、基础统计都跟着选的走；上次选的记
+         下面复习状态、题卡列表都跟着选的走；上次选的记
          住，下次打开默认沿用；没记过默认当前孩子。 -->
     <div class="card" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <label style="width:auto">孩子 <select id="mg-profile" style="width:auto;display:inline-block" onchange="selectManageProfile(this.value)"></select></label>
-      <span class="muted" id="mg-profile-note"></span>
-    </div>
-    <div class="grid4">
-      <div class="card stat" style="cursor:pointer" title="点进查看全部错题" onclick="mgOpenCard('total')"><b id="mg-total">–</b><span>错题总量</span></div>
-      <div class="card stat" style="cursor:pointer" title="点进查看到期待复习的题" onclick="mgOpenCard('due')"><b id="mg-due">–</b><span>待复习（到期）</span></div>
-      <div class="card stat" style="cursor:pointer" title="点进查看已掌握的题" onclick="mgOpenCard('mastered')"><b id="mg-mastered">–</b><span>已掌握</span></div>
+      <!-- 学科筛选（2026-12-05 Tristan 定：从下面搜索区移到上面，和孩子选择并排） -->
+      <label style="width:auto">学科 <select id="mg-subj" style="width:auto;display:inline-block" onchange="loadManageList()"><option value="">全部学科</option></select></label>
     </div>
     <p class="muted" id="mg-total-note"></p>
     <div class="card"><h3>复习状态</h3><div id="mg-status-line"><p class="muted">加载中…</p></div>
@@ -274,7 +290,6 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div class="card"><h3>搜索、筛选、排序</h3>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <input id="mg-q" placeholder="搜题干 / 知识点 / 错因" style="flex:1;min-width:160px" onkeydown="if(event.key==='Enter')loadManageList()">
-        <select id="mg-subj" style="width:auto"><option value="">全部学科</option></select>
         <select id="mg-difficulty" style="width:auto"><option value="">全部难度</option><option value="simple">简单</option><option value="normal">中等</option><option value="hard">困难</option></select>
         <select id="mg-status" style="width:auto"><option value="">全部状态</option><option value="pending">待复习</option><option value="reviewing">复习中</option><option value="consolidating">待巩固</option><option value="mastered">已掌握</option></select>
         <select id="mg-error" style="width:auto"><option value="">全部错因</option></select>
@@ -290,15 +305,21 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
         <select id="mg-b-kp" style="width:auto"><option value="">知识点不变</option></select>
         <button class="ghost" id="mg-batch-apply-btn" onclick="mgBatchApply(this)">批量应用</button>
         <button class="ghost danger" id="mg-batch-del-btn" onclick="mgBatchDelete(this)">批量删除</button>
+        <button class="ghost danger" onclick="mgCleanupSummaryCards(this)">清理总结段误建卡</button>
         <button class="ghost" onclick="openPrintPreview('questions')">打印题目</button>
         <button class="ghost" onclick="openPrintPreview('answers')">打印答案</button>
         <span class="muted">没勾选就印当前列表；勾选了只印选中的。先出预览，确认后再打印。</span>
       </div>
-      <div id="mg-card-filter" style="display:none;margin-top:8px"></div>
       <div id="mg-list" style="margin-top:8px"><p class="muted">加载中…</p></div>
-      <div id="mg-detail" style="margin-top:8px"></div>
     </div>
-    <div class="card"><h3>基础统计</h3><div id="mg-stats"><p class="muted">加载中…</p></div></div>
+  </section>
+
+  <!-- 错题详情单独页（2026-12-05 Tristan 定）：管理页点卡片“详情”后只显示
+       这一张卡的全部内容，不再和其他卡片排在同一页；顶部“返回”回到管理页
+       列表（打开前的位置/筛选状态）。 -->
+  <section id="sec-manage-detail" style="display:none">
+    <div style="margin-bottom:12px"><button class="ghost" onclick="mgBackToList()">← 返回错题管理</button></div>
+    <div id="mg-detail-page"></div>
   </section>
 
   <!-- 系统设置（家长） -->
@@ -316,7 +337,6 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div class="kv"><span>提示词设置</span><button class="ghost sm" onclick="showSettingsPage('prompts')">进入</button></div>
       <div class="kv" id="settings-menu-test"><span>测试端口</span><button class="ghost sm" onclick="showSettingsPage('test')">进入</button></div>
       <h4 class="settings-group">系统与账户</h4>
-      <div class="kv"><span>错题管理</span><button class="ghost sm" onclick="show('manage')">进入</button></div>
       <div class="kv" id="settings-menu-users"><span>用户管理</span><button class="ghost sm" onclick="showSettingsPage('users')">进入</button></div>
       <div class="kv"><span>版本</span><button class="ghost sm" onclick="showSettingsPage('version')">进入</button></div>
     </div>
@@ -456,11 +476,49 @@ function savePid(){ try{ if(typeof localStorage==='undefined') return; localStor
 let curSubjects=['数学','语文','英语','科学'];
 // 复习场次状态（新版每日复习引擎）：刷新不重置，科目/顺序存在 sessionStorage 里恢复
 let reviewSession=null, reviewQ=null, reviewHintUsed=false, reviewQStart=0, reviewSubmitted=null, reviewSubject='', reviewOrder='created', reviewPractice=false, reviewPracticeRound=0;
+// 重做题卡栈（2026-12-05 23:39 Tristan 定：上一题/下一题翻卡）：本轮出过的题按顺序记在这里，
+// 每项 {q, res, data, full, view, hintUsed}；res=null=还没判，data=提交后后端回的整包，
+// full=点查看后取回的整题（含错解/正确答案），view=当前展开的查看项。
+let reviewStack=[], reviewStackIdx=-1, reviewFullQ=null;
 const SUBJECT_POOL=['数学','语文','英语','科学','物理','化学','生物','历史','地理'];
 function tex(el){ if(window.renderMathInElement){ try{ renderMathInElement(el,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false}); }catch(e){} } }
 // AI 有时用 $...$、有时用 \(...\)/\[...\]（2026-12-05 21:28 Tristan 报第 14 题 \(AB=2\) 没渲染）：
 // 三种定界符都要认，KaTeX 只认 $...$ 是根因；throwOnError:false 失败留原文。
-function mathHtml(t){ return esc(t); } // KaTeX 由 tex() 对容器统一渲染
+// Markdown 表格展示（2026-12-05 23:33 Tristan 报：AI 回复里的实验数据表被压成一行）：
+// 只改展示，不改存库、不改 AI 原文：把 GFM 表格（表头 + |---|---| 分隔行 + 行）
+// 转成真正的 <table>；其他文字原样 esc，单行文本、无表格时输出与 esc 完全一致。
+// 行内按 | 切单元格时跳过 $...$ / $$...$$ 里的 |（如 $P(A|B)$、$|x|$），不切错公式。
+function _splitTableRow(line){ const out=[]; let cur='', inInline=false, inDisplay=false;
+  for(let i=0;i<line.length;i++){ const c=line[i];
+    if(c==='$'&&line[i+1]==='$'){ cur+='$$'; i++; inDisplay=!inDisplay; continue; }
+    if(c==='$'){ cur+='$'; inInline=!inInline; continue; }
+    if(c==='|'&&!inInline&&!inDisplay){ out.push(cur); cur=''; continue; }
+    cur+=c; }
+  out.push(cur); return out; }
+function mdTableHtml(t){
+  const lines=String(t).split('\n');
+  const cells=line=>{ const parts=_splitTableRow(line.trim());
+    if(parts.length&&parts[0].trim()==='') parts.shift();
+    if(parts.length&&parts[parts.length-1].trim()==='') parts.pop();
+    return parts.map(c=>c.trim()); };
+  const isDelim=line=>{ const cs=cells(line); return cs.length>=2 && cs.every(c=>/^:?-+:?$/.test(c)); };
+  let out=[], i=0;
+  while(i<lines.length){
+    if(i+1<lines.length && lines[i].trim().startsWith('|') && lines[i].includes('|') && isDelim(lines[i+1])){
+      const head=cells(lines[i]), aligns=cells(lines[i+1]).map(c=>/^:-+:$/.test(c)?'center':/^-+:$/.test(c)?'right':'left');
+      let rows=[], j=i+2;
+      while(j<lines.length && lines[j].trim().startsWith('|') && lines[j].includes('|') && !isDelim(lines[j])){ rows.push(cells(lines[j])); j++; }
+      if(head.length>=2 && rows.length){
+        let h='<div class="md-table-wrap"><table class="md-table"><thead><tr>'+head.map((c,k)=>'<th style="text-align:'+aligns[k]+'">'+c+'</th>').join('')+'</tr></thead><tbody>';
+        h+=rows.map(r=>'<tr>'+r.map((c,k)=>'<td style="text-align:'+(aligns[k]||'left')+'">'+c+'</td>').join('')+'</tr>').join('');
+        out.push(h+'</tbody></table></div>');
+        i=j; continue;
+      }
+    }
+    out.push(lines[i]); i++;
+  }
+  return out.join('\n'); }
+function mathHtml(t){ return mdTableHtml(esc(t)); } // KaTeX 由 tex() 对容器统一渲染；换行靠 CSS pre-line 保留
 // 草稿卡渲染预览（2026-12-05 修 LaTeX 不显示）：题目/答案是 textarea、
 // KaTeX 进不去，框下另放一行显示态预览，编辑框仍是原始文本；输入时同步刷新。
 // throwOnError:false 已进 tex()：单条坏公式/截断的 $ 不拖垮整块渲染。
@@ -532,7 +590,11 @@ async function delErrorType(id,reassignTo){ const st=$('errortypes-status');
 function errOpts(sel,allowPending){ const list=allowPending?ERR_TYPES:ERR_TYPES_REAL;
   return '<option value="">— 未填 —</option>'+list.map(t=>`<option value="${t}"${errOptTitle(t)} ${t===sel?'selected':''}>${t}</option>`).join(''); }
 function setSec(id,d){ const el=$(id); if(el) el.style.display=d; }
-function setTitle(t){ const el=$('page-title'); if(el) el.textContent=t; }
+function setTitle(t){ const el=$('page-title'); if(!el) return; el.textContent=t||'';
+  // 2026-12-05 23:23 Tristan 定：信息不要重复显示——页面大标题去掉，
+  // 导航栏里的名字就是标题；顶栏只在标题有内容时才出现（学科页显示学科名，
+  // 学科页不在导航里，标题是唯一出处），主页面顶栏整个隐藏，不留空条。
+  const bar=$('topbar'); if(bar) bar.style.display=t?'':'none'; }
 // 科目下拉（2026-12-04：学科收进“学科 ▾”一个入口，点开再选；和孩子下拉
 // 同一套做法（a 按钮 + fixed 菜单），外观、点开方式、交互都照孩子选择下拉来；
 // 菜单 fixed 定位在按钮下方，不被横滑导航裁掉；选科后页面不变，只是入口合并）。
@@ -590,6 +652,7 @@ function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'�
   setAddBtn(false); // 2026-12-05 最终定：录入入口只在首页错题录入页，顶栏按钮不再出现
   for(const x of Object.keys(TITLES)) setSec('sec-'+x,'none');
   setSec('sec-manage','none');
+  setSec('sec-manage-detail','none');
   setSec('sec-subject','block'); setTitle(sub);
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
   loadSubject(sub); window.scrollTo(0,0); }
@@ -602,7 +665,8 @@ function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   for(const x of Object.keys(TITLES)) setSec('sec-'+x,x===s?'block':'none');
   setSec('sec-subject','none');
   setSec('sec-manage',s==='manage'?'block':'none');
-  setTitle(s==='manage'?'错题管理':(TITLES[s]||''));
+  setSec('sec-manage-detail','none');
+  setTitle(''); // 页面大标题去掉，导航栏里的名字就是标题
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.page===s));
   if(s==='home')loadHome(); if(s==='review')loadReview(); if(s==='manage')loadManage();
   if(s==='settings'){ showSettingsMenu(); loadSettings(); } window.scrollTo(0,0); }
@@ -639,7 +703,8 @@ async function refreshSubjects(){ const subs=await api(`/api/subjects?profile=${
   curSubjects=subs.subjects||['数学'];
   if(!curSubjects.includes(curSubject)) curSubject=curSubjects[0];
   renderSubjectNav(); }
-function visibleSection(){ for(const x of Object.keys(TITLES)){ const el=$('sec-'+x); if(el && el.style.display!=='none') return x; }
+function visibleSection(){ const md=$('sec-manage-detail'); if(md && md.style.display!=='none') return 'manage-detail';
+  for(const x of Object.keys(TITLES)){ const el=$('sec-'+x); if(el && el.style.display!=='none') return x; }
   const mg=$('sec-manage'); if(mg && mg.style.display!=='none') return 'manage';
   const sub=$('sec-subject'); if(sub && sub.style.display!=='none') return 'subject'; return 'home'; }
 async function reloadCurrentPage(){ const sec=visibleSection();
@@ -647,6 +712,7 @@ async function reloadCurrentPage(){ const sec=visibleSection();
   // 统计还是上一个孩子的，右边内容不跟着档案走。
   if(sec==='subject'){ showSubject(curSubject); return; }  // 新孩子若没有当前学科，curSubject 已在 refreshSubjects 里切到该孩子第一科
   if(sec==='manage'){ await loadManage(); return; }
+  if(sec==='manage-detail'){ mgBackToList(); return; } // 切档案时详情页回列表，不留上个孩子的题
   if(sec==='home') await loadHome();
   else if(sec==='review'){ resetReviewState(); await loadReview(); }
   else if(sec==='settings') await loadSettings(); }
@@ -791,15 +857,15 @@ function kpPickerValue(prefix){ const box=$(prefix+'-box'); if(!box) return null
 function errLine(q){ const r=(q.error_reason||'').trim(), t=(q.error_type||'').trim(), t2=(q.error_type_secondary||'').trim();
   if(!r&&!t) return '';
   if(!r) return `<p class="err-line">错因类型：${esc(t)}${t2?`（次：${esc(t2)}）`:''}</p>`;
-  return `<p class="err-line">错因：${esc(r)}${t?`（${esc(t)}${t2?`，次：${esc(t2)}`:''}）`:''}</p>`; }
+  return `<p class="err-line">错因：${mathHtml(r)}${t?`（${esc(t)}${t2?`，次：${esc(t2)}`:''}）`:''}</p>`; }
 // 题目解析行（2026-12-05 整页 # 格式新增字段）：题目解析、题目知识点、
 // 配图文字，有才显示、空的整行不显示；插进 qCard、showSteps（两处）、
 // 管理页卡片、testQCard。
 function explLine(q){ const e=(q.explanation||'').trim(), t=normStrList(q.topic_knowledge_points), f=(q.figure_text||'').trim();
   let s='';
-  if(e) s+=`<p>题目解析：${esc(e)}</p>`;
+  if(e) s+=`<div class="expl">题目解析：${mathHtml(e)}</div>`;
   if(t.length) s+=`<p class="muted">题目知识点：${t.map(esc).join('、')}</p>`;
-  if(f) s+=`<p class="muted">配图：${esc(f)}</p>`;
+  if(f) s+=`<div class="muted">配图：${mathHtml(f)}</div>`;
   return s; }
 function metaLine(q,o){ o=o||{}; const p=[];
   if(q.subject) p.push(esc(q.subject));
@@ -927,7 +993,7 @@ function isUnconfirmed(q){ return q.collection_status!=='collected'||(q.recognit
 // 知识点 + 元信息；错解/正确答案/步骤默认不展开，点“看解析”才进
 // #steps-{id} 折叠区（showSteps 填）。未确认的题卡上多一个“确认录入”按钮，
 // 点了直接按卡上现有内容确认入库（确认接口不变）；不想要就点“删除”直接删。
-function qCard(q,home,batch){ return `<div class="card"${batch?` data-batch-wrong="${(q.is_wrong===true||q.is_wrong===1)?'1':'0'}"`:''}>${qStatusLabel(q)==='正式'?'':`<span class="tag warn">${esc(qStatusLabel(q))}</span> `}${q.card_no?`<span class="tag">卡号 ${esc(q.card_no)}</span> `:''}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
+function qCard(q,home,batch){ return `<div class="card"${batch?` data-batch-wrong="${(q.is_wrong===true||q.is_wrong===1)?'1':'0'}"`:''}>${qStatusLabel(q)==='正式'?'':`<span class="tag warn">${esc(qStatusLabel(q))}</span> `}${q.card_no?`<span class="tag">卡号 ${esc(q.card_no)}</span> `:''}<div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div>
   ${cleanHtml(q,true)}
   ${sliceImgHtml(q)}
   ${errLine(q)}
@@ -958,7 +1024,7 @@ async function loadSubject(sub){ curSubject=sub; const [s,qs]=await Promise.all(
   const bs=(s.by_subject||[]).find(x=>x.subject===sub)||{total:0,due:0,mastered:0};
   const rate=bs.total?Math.round(bs.mastered/bs.total*100):0;
   $('m-total').textContent=bs.total; $('m-due').textContent=bs.due; $('m-mastered').textContent=bs.mastered; $('m-rate').textContent=rate+'%';
-  $('m-remind').textContent=bs.due?`今天有 ${bs.due} 道${sub}题待复习，先做最重要的一两道。`:`今天没有待复习的${sub}题。`;
+  $('m-remind').textContent=bs.due?`今天有${sub}题待复习，先做最重要的一两道。`:`今天没有待复习的${sub}题。`;
   if(lastBatchIds&&lastBatchSubject&&lastBatchSubject!==sub) clearBatchView();
   subjectQs=qs;
   renderSubjectList();
@@ -1001,13 +1067,12 @@ function cancelEdit(){
   for(const f of ['e-no','e-q','e-s','e-a','e-o','e-e','e-opt','e-wrong','e-et','e-et2','e-steps','e-next']){ const el=$(f); if(el) el.value=''; }
   const kp=$('e-kp'); if(kp) kp.innerHTML='';
   const r=editReturn; editReturn=null;
+  if(r==='manage-detail'){ mgShowDetail(mgDetailId); return; }
   if(r && r!=='subject') show(r); }
 // ---------- P0 错题管理：总览 + 搜/筛/排 + 批量改 + 统计 ----------
 // 管理库：列表走 /api/admin/manage/questions，详情走同前缀单题接口；单题全文
 // 编辑仍在学科页 edit-card（openEdit），删除走现有直接删接口；复习记录
-// 与编辑留痕只读展示，不提供改口。顶部三个数字卡片点得进去（mgOpenCard）：
-// 总量=全部未删除的题（含学科已移除的孤儿题），
-// 待复习=到期的题，已掌握=已掌握的题；点卡片即按该范围筛列表。
+// 与编辑留痕只读展示，不提供改口。
 let mgQs=[], mgSel=new Set(), mgKpLib=[], mgKpTree=null;
 // 管理页孩子选择（2026-12-05 Tristan 定）：'all'=全部孩子，数字=单个孩子 id；
 // 上次选的记 localStorage（wq-manage-profile），下次打开默认沿用；没记过
@@ -1025,13 +1090,12 @@ function mgFillProfileSelect(){
   else if(typeof mgProfile!=='number'||!profiles.find(x=>x.id===mgProfile)) mgProfile=pid;
   const sel=$('mg-profile');
   if(sel) sel.innerHTML='<option value="all">全部孩子</option>'+(profiles||[]).map(p=>`<option value="${p.id}"${p.id===mgProfile?' selected':''}>${esc(p.name)}（${esc(p.grade)}）</option>`).join('');
-  const note=$('mg-profile-note'); if(note) note.textContent='正在看：'+mgProfileName();
 }
 function mgSubjectsForSelection(){
   if(mgProfile==='all'){ const out=[]; for(const p of (profiles||[])) for(const s of (p.subjects||[])) if(!out.includes(s)) out.push(s); return out; }
   const p=(profiles||[]).find(x=>x.id===mgProfile); return (p&&p.subjects)||curSubjects||[];
 }
-function selectManageProfile(v){ mgProfile=v==='all'?'all':+v; mgSaveProfile(); mgSel.clear(); mgCardFilter=null; const line=$('mg-card-filter'); if(line) line.style.display='none'; loadManage(); }
+function selectManageProfile(v){ mgProfile=v==='all'?'all':+v; mgSaveProfile(); mgSel.clear(); loadManage(); }
 // 知识点库年级：12 个值，与后端 GRADES 一致（小学一年级～六年级、初一～初三、高一～高三）
 const KP_GRADE_GROUPS={"小学":["小学一年级","小学二年级","小学三年级","小学四年级","小学五年级","小学六年级"],"初中":["初一","初二","初三"],"高中":["高一","高二","高三"]};
 const KP_PRIORITY_GRADES=["小学四年级","初三"]; // 常用年级排前面（与后端 PRIORITY_GRADES 同值）
@@ -1065,8 +1129,6 @@ async function loadManage(){
   mgFillSelects();
   try{
     const ov=await api(`/api/admin/manage/overview?profile=${mgProfileParam()}`);
-    $('mg-total').textContent=ov.total;
-    $('mg-due').textContent=ov.due; $('mg-mastered').textContent=ov.mastered;
     // 孤儿学科的题学科页找不到，在这里点出来。
     const _tn=$('mg-total-note');
     if(_tn){ const _orph=(ov.orphan_subjects||[]);
@@ -1075,16 +1137,8 @@ async function loadManage(){
     $('mg-status-line').innerHTML=['pending','reviewing','consolidating','mastered'].map(k=>`<div class="kv"><span>${MG_STATUS_LABEL[k]}</span><b>${bs[k]||0} 道</b></div>`).join('');
     $('mg-weakest').textContent=ov.weakest_knowledge_point?`最薄弱知识点：${ov.weakest_knowledge_point.knowledge_point}（${ov.weakest_knowledge_point.score} 分）`:'暂无薄弱知识点。';
   }catch(e){ $('mg-status-line').innerHTML='<p class="muted">总览加载失败：'+esc(e.message||e)+'</p>'; }
-  await Promise.all([loadManageList(), loadManageStats()]);
+  await loadManageList();
 }
-// 管理页数字卡片点进筛选（2026-12-04 Tristan 定：卡片不再只是数字展示）。
-let mgCardFilter=null;
-const MG_CARD_LABEL={total:'全部错题',due:'待复习（到期）',mastered:'已掌握'};
-const MG_CARD_EMPTY={total:'还没有错题，先去首页录入。',due:'没有到期待复习的题。',mastered:'还没有已掌握的题。'};
-function mgOpenCard(key){ mgCardFilter=key; const line=$('mg-card-filter');
-  if(line){ line.style.display=''; line.innerHTML=`当前查看：<b>${esc(MG_CARD_LABEL[key]||key)}</b> <button class="ghost sm" onclick="mgClearCardFilter()">清除</button>`; }
-  loadManageList(); }
-function mgClearCardFilter(){ mgCardFilter=null; const line=$('mg-card-filter'); if(line) line.style.display='none'; loadManageList(); }
 // 管理行上的“去重练”：带该题学科进重练页（复用重练页的科目筛选）。
 // 题是另一个孩子的时先把全局孩子切过去，重练场次、待复习数都按孩子隔离。
 async function mgGoReview(id){ const q=(mgQs||[]).find(x=>x.id===id); const sub=q?q.subject:'';
@@ -1094,9 +1148,6 @@ async function mgGoReview(id){ const q=(mgQs||[]).find(x=>x.id===id); const sub=
   show('review'); }
 function mgQuery(){
   const p=new URLSearchParams({profile:mgProfileParam(),limit:50});
-  if(mgCardFilter==='total') p.set('scope','all');
-  else if(mgCardFilter==='due') p.set('due','1');
-  else if(mgCardFilter==='mastered') p.set('review_status','mastered');
   const q=$('mg-q').value.trim(); if(q) p.set('q',q);
   const sub=$('mg-subj').value; if(sub) p.set('subject',sub);
   const dif=$('mg-difficulty').value; if(dif) p.set('difficulty',dif);
@@ -1114,11 +1165,11 @@ async function loadManageList(){
     mgKpLib=await api('/api/knowledge-points/library'+(sub?`?subject=${encodeURIComponent(sub)}`:''));
     $('mg-b-kp').innerHTML='<option value="">知识点不变</option>'+mgKpLib.map(k=>`<option value="${esc(k.id)}">${esc(k.subject)} · ${esc(k.name)}</option>`).join('');
     $('mg-list').innerHTML=mgQs.map(q=>{
-      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>${kpHtml(q)}${errLine(q)}${explLine(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id},${q.profile_id})">编辑</button><button class="ghost" onclick="mgGoReview(${q.id})">去重练</button><button class="ghost danger" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||`<p class="muted">${MG_CARD_EMPTY[mgCardFilter]||'没有符合条件的错题。'}</p>`;
+      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div>${kpHtml(q)}${errLine(q)}${explLine(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id},${q.profile_id})">编辑</button><button class="ghost" onclick="mgGoReview(${q.id})">去重练</button><button class="ghost danger" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||'<p class="muted">没有符合条件的错题。</p>';
     mgUpdateBatchBar(); tex($('sec-manage'));
   }catch(e){ $('mg-list').innerHTML='<p class="muted">列表加载失败：'+esc(e.message||e)+'</p>'; }
 }
-function mgClearFilters(){ $('mg-q').value=''; $('mg-subj').value=''; $('mg-difficulty').value=''; $('mg-status').value=''; $('mg-error').value=''; $('mg-sort').value='latest'; mgCardFilter=null; const line=$('mg-card-filter'); if(line) line.style.display='none'; loadManageList(); }
+function mgClearFilters(){ $('mg-q').value=''; $('mg-subj').value=''; $('mg-difficulty').value=''; $('mg-status').value=''; $('mg-error').value=''; $('mg-sort').value='latest'; loadManageList(); }
 function mgToggle(id,checked){ if(checked) mgSel.add(id); else mgSel.delete(id); mgUpdateBatchBar(); }
 function mgToggleAll(cb){ if(cb.checked) mgQs.forEach(q=>mgSel.add(q.id)); else mgSel.clear(); document.querySelectorAll('#mg-list input[type=checkbox]').forEach(el=>{ el.checked=cb.checked; }); mgUpdateBatchBar(); }
 function mgUpdateBatchBar(){ const n=mgSel.size; const c=$('mg-batch-count'); if(c) c.textContent=n?`已选 ${n} 道`:''; const a=$('mg-batch-all'); if(a){ a.checked=mgQs.length>0&&mgQs.every(q=>mgSel.has(q.id)); a.disabled=!mgQs.length; } }
@@ -1149,6 +1200,15 @@ async function mgBatchDelete(btn){
     }
     mgSel.clear(); loadManage(); });
 }
+// 清理总结段误建卡（2026-12-05 Tristan 报：AI 末尾总结段被建成卡进了错题库）：
+// 先查清单，没有就报没有；有就让家长确认条数再删（彻底删除，和单删同一口径）。
+async function mgCleanupSummaryCards(btn){
+  const r=await api(`/api/admin/manage/summary-cards?profile=${mgProfileParam()}`);
+  if(!r.total){ alert('没有发现题干是总结/统计段的异常卡'); return; }
+  const prev=(r.cards||[]).slice(0,3).map(x=>`第 ${x.id} 题 ${x.subject||''}：${(x.question_text||'').slice(0,30)}`).join('\n');
+  if(!confirm(`发现 ${r.total} 道异常卡（题干是 AI 的总结/统计段，如“最终统计”“题目数量核对”），确定删除吗？删后无法恢复。\n${prev}`))return;
+  await withBtn(btn,async()=>{ const d=await api('/api/admin/manage/cleanup-summary-cards',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:mgProfileParam()})}); alert(`已清理 ${d.deleted} 道异常卡`); loadManage(); });
+}
 // ---------- 分开打印（2026-12-05 21:46 Tristan 定：题目归题目打印，答案归
 // 答案打印；点打印前先出预览，确认后再真正打印；浏览器打印，不另做 PDF 导出） ----------
 // 打印范围：勾选了就只印选中的，没勾选就印当前筛选列表（管理页列表一次最多
@@ -1167,9 +1227,10 @@ function mgPrintSource(){
 function printCardHtml(q,i,kind){
   const head=`<div class="print-qnum">第 ${i+1} 题${q.card_no?` · 卡号 ${esc(q.card_no)}`:''} · ${esc(q.subject||'')}</div>`;
   if(kind==='questions'){
-    const opts=normStrList(q.options).map(o=>`<div>${mathHtml(o)}</div>`).join('');
-    const fig=(q.figure_text||'').trim()?`<p class="muted">配图：${esc(q.figure_text)}</p>`:'';
-    return `<div class="print-card">${head}<div class="print-qtext">${mathHtml(q.question_text||'(无题干)')}</div>${opts?`<div class="print-opts">${opts}</div>`:''}${figsHtml(q)}${fig}</div>`;
+    const _sp=splitStemOptions(q);
+    const opts=_sp.opts.map(o=>`<div>${mathHtml(o)}</div>`).join('');
+    const fig=(q.figure_text||'').trim()?`<p class="muted">配图：${mathHtml(q.figure_text)}</p>`:'';
+    return `<div class="print-card">${head}<div class="print-qtext">${mathHtml(_sp.stem||'(无题干)')}</div>${opts?`<div class="print-opts">${opts}</div>`:''}${figsHtml(q)}${fig}</div>`;
   }
   const steps=normStrList(q.solution_steps).map(s=>`<li>${mathHtml(s)}</li>`).join('');
   const expl=(q.explanation||'').trim();
@@ -1211,18 +1272,51 @@ async function mgDelQ(id,btn){
   const _q=(mgQs||[]).find(x=>x.id===id);
   await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${_q?_q.profile_id:pid}`,{method:'DELETE'}); loadManage(); });
 }
+// ---------- 错题详情单独页（2026-12-05 Tristan 定） ----------
+// 管理页点“详情”后只显示这一张卡，不再和其他卡片排在同一页；顶部“返回”
+// 回到管理页列表。返回时恢复打开前的筛选（搜索/学科/难度/状态/错因/排序/
+// 孩子）与滚动位置：只重拉列表（loadManageList），不走
+// loadManage()（它会重建筛选下拉、丢掉已选学科）。
+// mgReturnState 只在从列表第一次进详情时记：详情页内“保存难度/状态”后
+// 重进详情不覆盖，否则返回位置会被刷成详情页顶部。
+let mgDetailId=null, mgReturnState=null;
+function mgSaveReturnState(){
+  mgReturnState={scrollY:window.scrollY||0,
+    q:$('mg-q').value, subj:$('mg-subj').value, difficulty:$('mg-difficulty').value,
+    status:$('mg-status').value, error:$('mg-error').value, sort:$('mg-sort').value,
+    profile:mgProfile};
+}
+function mgBackToList(){
+  const st=mgReturnState;
+  setSec('sec-manage-detail','none');
+  setSec('sec-manage','block');
+  document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.page==='manage'));
+  if(st){
+    mgProfile=st.profile;
+    $('mg-q').value=st.q; $('mg-subj').value=st.subj; $('mg-difficulty').value=st.difficulty;
+    $('mg-status').value=st.status; $('mg-error').value=st.error; $('mg-sort').value=st.sort;
+    loadManageList().then(()=>window.scrollTo(0,st.scrollY||0));
+  } else { loadManage(); window.scrollTo(0,0); }
+}
 async function mgShowDetail(id){
-  const box=$('mg-detail'); if(!box) return;
+  const page=$('mg-detail-page'); if(!page) return;
+  // 还在列表页才记返回状态；已在详情页（保存后重进）不覆盖。
+  const det=$('sec-manage-detail');
+  if(!det||det.style.display==='none') mgSaveReturnState();
+  mgDetailId=id;
   try{
     const _q=(mgQs||[]).find(x=>x.id===id);
     const _prof=_q?_q.profile_id:pid; mgDetailProfile=_prof;
     const d=await api(`/api/admin/manage/questions/${id}?profile=${_prof}`);
-    box.innerHTML=`<div class="card"><h3>详情 · 第 ${d.id} 题</h3><div class="qtext">${mathHtml(d.question_text||'(无题干)')}</div>${ansPair(d)}${errLine(d)}${kpHtml(d)}<ol class="steps">${(d.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${metaLine(d,{stage:true,created:true,extra:[MG_STATUS_LABEL[d.manage_status]||'',MG_DIFF_LABEL[d.difficulty]||'']})}
+    page.innerHTML=`<div class="card"><h3>详情 · 第 ${d.id} 题</h3><div class="qtext">${mathHtml(splitStemOptions(d).stem||'(无题干)')}</div>${optsHtml(d)}${ansPair(d)}${errLine(d)}${kpHtml(d)}<ol class="steps">${(d.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${metaLine(d,{stage:true,created:true,extra:[MG_STATUS_LABEL[d.manage_status]||'',MG_DIFF_LABEL[d.difficulty]||'']})}
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"><label style="width:auto">难度 <select id="mg-d-diff" style="width:auto;display:inline-block">${Object.entries(MG_DIFF_LABEL).map(([v,l])=>`<option value="${v}" ${v===d.difficulty?'selected':''}>${l}</option>`).join('')}</select></label><label style="width:auto">复习状态 <select id="mg-d-status" style="width:auto;display:inline-block">${Object.entries(MG_STATUS_LABEL).map(([v,l])=>`<option value="${v}" ${v===d.manage_status?'selected':''}>${l}</option>`).join('')}</select></label><button onclick="mgSaveQuick(${d.id},this)">保存难度/状态</button><button class="ghost" onclick="openEdit(${d.id},${d.profile_id})">去学科页编辑全文</button></div>
     <h3>复习记录（只读，系统自动记）</h3>${(d.reviews||[]).map(r=>`<div class="kv"><span>${esc(r.review_date||'')} · 第 ${(r.stage_before??0)+1} 档 → 第 ${(r.stage_after??0)+1} 档${r.hint_used?' · 用过提示':''}</span><span>${r.result==='correct'?'做对':'做错'}</span></div>`).join('')||'<p class="muted">暂无复习记录。</p>'}
     <h3>编辑留痕（只读）</h3>${(d.edits||[]).map(e=>`<div class="kv"><span>${esc(e.field)}：${esc((e.old_value||'').slice(0,20))} → ${esc((e.new_value||'').slice(0,20))}</span><span>${esc(e.edited_by||'')} · ${esc((e.created_at||'').slice(0,16))}</span></div>`).join('')||'<p class="muted">暂无编辑记录。</p>'}</div>`;
-    tex(box); box.scrollIntoView({behavior:'smooth'});
-  }catch(e){ box.innerHTML='<p class="muted">详情加载失败：'+esc(e.message||e)+'</p>'; }
+    setSec('sec-manage','none');
+    setSec('sec-manage-detail','block');
+    tex(page); window.scrollTo(0,0);
+  }catch(e){ page.innerHTML='<p class="muted">详情加载失败：'+esc(e.message||e)+'</p>';
+    setSec('sec-manage','none'); setSec('sec-manage-detail','block'); window.scrollTo(0,0); }
 }
 async function mgSaveQuick(id,btn){
   const b={profile:mgDetailProfile||pid,ids:[id],difficulty:$('mg-d-diff').value,review_status:$('mg-d-status').value};
@@ -1315,23 +1409,15 @@ async function mgKpDeleteConfirm(kid,btn){
   const target=$('mg-kp-reassign-'+kid).value;
   await withBtn(btn,async()=>{ const r=await api(`/api/knowledge-points/library/${encodeURIComponent(kid)}?reassign_to=${encodeURIComponent(target)}`,{method:'DELETE'}); alert(`已把 ${r.moved_questions} 道题重新归类并删除该知识点`); loadManageKp(); loadManageList(); });
 }
-async function loadManageStats(){
-  try{
-    const st=await api(`/api/admin/manage/stats?profile=${mgProfileParam()}`);
-    $('mg-stats').innerHTML=`<p><b>按学科</b></p>${(st.by_subject||[]).map(x=>`<div class="kv"><span>${esc(x.subject)} · ${x.total} 道 · 待复习 ${x.due} 道</span><b>${x.mastered} 已掌握</b></div>`).join('')||'<p class="muted">暂无。</p>'}
-    <p><b>按复习状态</b></p>${Object.entries(st.by_review_status||{}).map(([k,v])=>`<div class="kv"><span>${MG_STATUS_LABEL[k]||k}</span><b>${v} 道</b></div>`).join('')}
-    <p><b>按错因</b></p>${(st.by_error_type||[]).map(x=>`<div class="kv"><span>${esc(x.error_type)}</span><b>${x.count} 道</b></div>`).join('')||'<p class="muted">暂无。</p>'}
-    <p><b>按知识点（前 20）</b></p>${(st.by_knowledge_point||[]).map(x=>`<div class="kv"><span>${esc(x.subject)} · ${esc(x.name)} · ${x.total} 道 · ${x.mastered} 已掌握</span><b>${x.pending_review} 待复习</b></div>`).join('')||'<p class="muted">暂无。</p>'}`;
-  }catch(e){ $('mg-stats').innerHTML='<p class="muted">统计加载失败：'+esc(e.message||e)+'</p>'; }
-}
 // ---------- 错题重练：新版每日复习引擎 ----------
 // 三态：准备（先选科目+顺序）/ 复习中（一次一道，提交前只见题干）/ 结束（做完、主动结束）。
 // 顺序只影响场次内出题顺序：created=按录入顺序，random=随机（后端按场次 id 定种子洗牌，
 // 刷新不乱序）；取题池不变，仍是 P0＞P1＞P2＞P3 的候选池。科目/顺序存 sessionStorage，
 // 刷新恢复场次时接着用，不重置场次。旧 today/reviews 接口本页不再调用。
-const REVIEW_PRIO={0:'P0 重点',1:'P1 逾期',2:'P2 新收录',3:'P3 即将到期'};
-function resetReviewState(){ reviewSession=null; reviewQ=null; reviewHintUsed=false; reviewSubmitted=null; const r=$('round'); if(r) r.innerHTML=''; }
-function reviewSetButtons(state){ const pk=$('review-picker'); if(pk) pk.style.display=state==='ready'?'':'none'; const fin=$('btn-review-finish'); if(fin) fin.style.display=state==='active'?'':'none'; }
+// （2026-12-05 23:41 Tristan 定：到期概念去掉，优先级 P0-P3 的到期文案也不再显示，
+// 只留第 N 档；阶段/下次复习日数据在后端留着不动，以后要加回来还能加。）
+function resetReviewState(){ reviewSession=null; reviewQ=null; reviewHintUsed=false; reviewSubmitted=null; reviewStack=[]; reviewStackIdx=-1; reviewFullQ=null; const r=$('round'); if(r) r.innerHTML=''; }
+function reviewSetButtons(state){ const pk=$('review-picker'); if(pk) pk.style.display=state==='active'?'none':''; }
 function reviewNextUrl(){ let u=`/api/review/next?profile=${pid}&session_id=${reviewSession.id}&order=${encodeURIComponent(reviewOrder||'created')}`; if(reviewSubject) u+=`&subject=${encodeURIComponent(reviewSubject)}`; if(reviewPractice) u+=`&practice=1&practice_round=${reviewPracticeRound}`; return u; }
 async function loadReview(){
   // 档案切换后旧的重练科目可能不在新档案学科里（sessionStorage 是全局的，
@@ -1342,13 +1428,10 @@ async function loadReview(){
   if(rp) rp.innerHTML=(profiles||[]).map(p=>`<option value="${p.id}"${p.id===pid?' selected':''}>${esc(p.name)}（${esc(p.grade)}）</option>`).join('');
   const sel=$('review-subj');
   if(sel){ const cur=sel.value||reviewSubject||''; sel.innerHTML='<option value="">全部</option>'+(curSubjects||[]).map(s=>`<option value="${esc(s)}" ${s===cur?'selected':''}>${esc(s)}</option>`).join(''); }
-  let ov={}; let sess=null;
-  try{ [ov,sess]=await Promise.all([api(`/api/review/overview?profile=${pid}`).catch(()=>({})),api(`/api/review/session?profile=${pid}`).catch(()=>null)]); sess=(sess&&sess.session)||null; }catch(e){ ov={}; sess=null; }
+  let sess=null;
+  try{ sess=await api(`/api/review/session?profile=${pid}`).catch(()=>null); sess=(sess&&sess.session)||null; }catch(e){ sess=null; }
   reviewSession=sess;
-  const done=ov.completed_count||0;
-  const meta=$('review-meta'); if(meta) meta.textContent=`${ov.date||''} · 已完成 ${done} 道 · 待复习 ${ov.total_due||0} 道`;
-  loadReviewHistory();
-  if(!sess){ reviewSetButtons('ready'); const st=$('review-status-line'); if(st) st.textContent='先选孩子、选本次做几道，再点“随机做”或选科目点“做这科”。默认全部到期题，做完为止；只限本次的数量，不是每日上限。'; const r=$('round'); if(r) r.innerHTML='<p class="muted">还没开始：选本次做几道，点“随机做”或选科目点“做这科”。</p>'; return; }
+  if(!sess){ reviewSetButtons('ready'); const st=$('review-status-line'); if(st) st.textContent='先选孩子、选本次做几道，再点“随机做”或选科目点“按录入先后顺序做”。默认全部，做完为止；只限本次的数量，不是每日上限。'; const r=$('round'); if(r) r.innerHTML='<p class="muted">还没开始：选本次做几道，点“随机做”或选科目点“按录入先后顺序做”。</p>'; return; }
   if(sess.status==='active'){
     try{ reviewSubject=sessionStorage.getItem('wq-review-subject')||''; const o=sessionStorage.getItem('wq-review-order'); if(o==='created'||o==='random') reviewOrder=o; }catch(e){}
     // 场次恢复时 sessionStorage 里的旧学科也要再校验一次（上面那次校验在
@@ -1356,45 +1439,106 @@ async function loadReview(){
     if(reviewSubject && !curSubjects.includes(reviewSubject)){ reviewSubject=''; try{ sessionStorage.removeItem('wq-review-subject'); }catch(e){} }
     if(sel) sel.value=reviewSubject;
     reviewSetButtons('active');
-    const st=$('review-status-line'); if(st) st.textContent=`复习进行中：${reviewSubject||'全部科目'} · ${reviewOrder==='random'?'随机顺序':'按录入顺序'}${sess.target_count?` · 本次 ${sess.target_count} 道`:' · 全部到期题'} · 刷新不重置场次。`;
+    const st=$('review-status-line'); if(st) st.textContent=`复习进行中：${reviewSubject||'全部科目'} · ${reviewOrder==='random'?'随机顺序':'按录入顺序'}${sess.target_count?` · 本次 ${sess.target_count} 道`:' · 全部'} · 刷新不重置场次。`;
     await fetchNextReview(); return;
   }
   reviewSetButtons('ready');
   // 2026-12-04 Tristan 定：重练不要“今日已结束就锁死”——上次已结束的场次
   // 进来不是死路，照样能点开始继续复习（后端 start 会重开该场次）。
-  const st2=$('review-status-line'); if(st2) st2.textContent='上次已结束，点“随机做”或选科目点“做这科”继续复习。';
-  const r2=$('round'); if(r2) r2.innerHTML='<p class="muted">上次已结束，点“随机做”或选科目点“做这科”继续复习。</p>';
+  const st2=$('review-status-line'); if(st2) st2.textContent='上次已结束，点“随机做”或选科目点“按录入先后顺序做”继续复习。';
+  const r2=$('round'); if(r2) r2.innerHTML='<p class="muted">上次已结束，点“随机做”或选科目点“按录入先后顺序做”继续复习。</p>';
 }
-async function startReview(mode,btn){ // 2026-12-05 17:40 Tristan 定：随机做=全部科目随机顺序；做这科=指定科目按录入顺序
+async function startReview(mode,btn){ // 2026-12-05 17:40 Tristan 定：随机做=全部科目随机顺序；按录入先后顺序做=指定科目按录入顺序
   if(mode==='random'){ reviewSubject=''; reviewOrder='random'; }
   else { const sel=$('review-subj'); reviewSubject=sel?sel.value:''; reviewOrder='created'; }
-  reviewPractice=false;
+  reviewPractice=false; reviewStack=[]; reviewStackIdx=-1; reviewFullQ=null;
   const cntSel=$('review-count'); const cnt=cntSel&&cntSel.value?parseInt(cntSel.value,10):null;
   try{ sessionStorage.setItem('wq-review-subject',reviewSubject); sessionStorage.setItem('wq-review-order',reviewOrder); }catch(e){}
-  await withBtn(btn,async()=>{ const s=await api('/api/review/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,target_count:cnt})}); reviewSession=s; reviewSetButtons('active'); const st=$('review-status-line'); if(st) st.textContent=`复习进行中：${reviewSubject||'全部科目'} · ${reviewOrder==='random'?'随机顺序':'按录入顺序'}${cnt?` · 本次 ${cnt} 道`:' · 全部到期题'} · 刷新不重置场次。`; await fetchNextReview(); }); }
+  // 2026-12-05 23:46 Tristan 定：点按钮后直接出题卡——先把选择区收起、题卡区写
+  // “正在出题”，不等接口回来；接口失败则把选择区放回来、不卡死。
+  reviewSetButtons('active'); const _r=$('round'); if(_r) _r.innerHTML='<p class="muted">正在出题…</p>';
+  await withBtn(btn,async()=>{ let s;
+    try{ s=await api('/api/review/start',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,target_count:cnt})}); }
+    catch(e){ reviewSetButtons('ready'); const r=$('round'); if(r) r.innerHTML='<p class="warn">开始失败：'+esc(e.message||e)+'</p>'; return; }
+    reviewSession=s; const st=$('review-status-line'); if(st) st.textContent=`复习进行中：${reviewSubject||'全部科目'} · ${reviewOrder==='random'?'随机顺序':'按录入顺序'}${cnt?` · 本次 ${cnt} 道`:' · 全部'} · 刷新不重置场次。`; await fetchNextReview(); }); }
 async function fetchNextReview(){ if(!reviewSession) return;
   reviewSubmitted=null; reviewQ=null; reviewHintUsed=false;
   let d; try{ d=await api(reviewNextUrl()); }catch(e){ const r=$('round'); if(r) r.innerHTML='<p class="warn">取题失败：'+esc(e.message||e)+'</p>'; return; }
-  if(!d.question){ renderReviewDone(d.practice?'practice-done':'done', d); loadReviewHistory(); return; }
+  if(!d.question){ renderReviewDone(d.practice?'practice-done':'done', d); return; }
+  reviewStack.push({q:d.question,res:null,data:null,full:null,view:null,hintUsed:false});
+  reviewStackIdx=reviewStack.length-1;
   renderReviewQuestion(d.question); }
 // 做题视图（提交前）：只出识别出的题干文本 + 选项文本（cleanHtml：印刷选项 +
 // 题目配图）；单题原图不显示（2026-12-03 Tristan 定：原图只在审阅视图核对
 // 用，不在做题视图当题目出）；错解、正确答案、错因、步骤全隐去。
+// 按钮分三行（2026-12-05 23:39 Tristan 定）：上行查看（提示/录入时的错误答案/
+// 正确答案，点开看对照，不算答题）、中行判定（做对/做错，按原有逻辑）、下行
+// 翻卡（上一题/下一题/退出）。判定行和查看行、翻卡行不混在一起。
 function renderReviewQuestion(q){ reviewQ=q; reviewQStart=Date.now(); reviewHintUsed=false; reviewSubmitted=null;
-  const prio=REVIEW_PRIO[q.priority]||'';
   const r=$('round'); if(!r) return;
-  r.innerHTML=`<div class="card"><div class="muted">${esc(q.subject||'')} · ${prio?esc(prio)+' · ':''}第 ${(q.interval_stage||0)+1} 档${(q.consecutive_wrong||0)?` · 连续答错 ${q.consecutive_wrong} 次`:''}</div>
-  <div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
+  const _sp=splitStemOptions(q);
+  r.innerHTML=`<div class="card"><div class="muted">${esc(q.subject||'')} · 第 ${(q.interval_stage||0)+1} 档${(q.consecutive_wrong||0)?` · 连续答错 ${q.consecutive_wrong} 次`:''}</div>
+  <div class="qtext">${mathHtml(_sp.stem||'(无题干)')}</div>
   ${cleanHtml(q)}
-  <div id="review-hint-box"></div><div id="review-result"></div>
-  <div id="review-actions-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+  <div id="review-hint-box"></div><div id="review-view-box"></div><div id="review-result"></div>
+  <div id="review-view-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
   <button class="ghost" id="btn-review-hint" onclick="reviewHint(${q.id},this)">提示</button>
+  <button class="ghost" onclick="reviewShowWrong(${q.id},this)">录入时的错误答案</button>
+  <button class="ghost" onclick="reviewShowAnswer(${q.id},this)">正确答案</button></div>
+  <div id="review-judge-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
   <button onclick="submitReview(${q.id},'correct',this)">做对 ✓</button>
-  <button class="ghost" onclick="submitReview(${q.id},'wrong',this)">做错 ✗</button></div></div>`;
-  tex(r); }
+  <button class="ghost" onclick="submitReview(${q.id},'wrong',this)">做错 ✗</button></div>
+  <div id="review-nav-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+  <button class="ghost" id="btn-review-prev" onclick="reviewPrev()">上一题</button>
+  <button class="ghost" id="btn-review-next" onclick="reviewNext()">下一题</button>
+  <button class="ghost" onclick="finishReview(this)">退出</button></div></div>`;
+  tex(r); reviewUpdateNav(); }
+// 翻卡（2026-12-05 23:39）：只在栈里前后翻，不重新取题；下一题没判完、且已是
+// 最后一张时灰掉（没判完不能跳过——后端 next 只认已判的题，没判的还会重出，
+// 点了也还是这道题）；判完后下一题走引擎取下一道（答错 1 次会重出再练一次）。
+function reviewUpdateNav(){ const prev=$('btn-review-prev'), next=$('btn-review-next');
+  if(prev) prev.disabled=reviewStackIdx<=0;
+  const cur=reviewStack[reviewStackIdx];
+  if(next) next.disabled=!(reviewStackIdx<reviewStack.length-1||(cur&&cur.res)); }
+function reviewPrev(){ if(reviewStackIdx<=0) return; reviewStackIdx--; reviewShowEntry(reviewStack[reviewStackIdx]); }
+function reviewNext(){ if(reviewStackIdx<reviewStack.length-1){ reviewStackIdx++; reviewShowEntry(reviewStack[reviewStackIdx]); return; }
+  const cur=reviewStack[reviewStackIdx]; if(!cur||!cur.res) return; fetchNextReview(); }
+function reviewShowEntry(en){ if(!en) return;
+  renderReviewQuestion(en.q);
+  if(en.full) reviewFullQ=en.full;
+  if(en.hintUsed){ reviewHintUsed=true; const hb=$('btn-review-hint'); if(hb) hb.disabled=true; }
+  if(en.view) reviewRenderView(en.view);
+  if(en.res){ reviewSubmitted=en.data; renderReviewResult(en.data,en.res); } }
+// 查看整题（含错解/正确答案）：提交前题干接口只给题干，点查看时才另调一次
+// /api/questions/{id} 取整题；取过一次就记在栈里，翻回来不再调。
+async function reviewFullQuestion(id,btn){ if(reviewFullQ&&reviewFullQ.id===id) return reviewFullQ;
+  let q=null;
+  await withBtn(btn,async()=>{ try{ q=await api(`/api/questions/${id}?profile=${pid}`); }catch(e){ alert(e.message); } });
+  if(q){ reviewFullQ=q; const en=reviewStack[reviewStackIdx]; if(en) en.full=q; }
+  return q; }
+function reviewRenderView(kind){ const en=reviewStack[reviewStackIdx]; const box=$('review-view-box'); if(!box||!en||!en.full) return;
+  const q=en.full;
+  box.innerHTML=kind==='wrong'
+    ?`<div class="ans-box wrong"><label>录入时的错误答案</label><div>${mathHtml(q.student_answer||'（无）')}</div></div>`
+    :`<div class="ans-box right"><label>正确答案</label><div>${mathHtml(q.correct_answer||'（无）')}</div></div>`;
+  tex(box); }
+async function reviewShowWrong(id,btn){ const en=reviewStack[reviewStackIdx];
+  if(en&&en.view==='wrong'){ en.view=null; const box=$('review-view-box'); if(box) box.innerHTML=''; return; }
+  const q=await reviewFullQuestion(id,btn); if(!q) return;
+  if(en) en.view='wrong';
+  reviewRenderView('wrong'); }
+async function reviewShowAnswer(id,btn){ const en=reviewStack[reviewStackIdx];
+  if(en&&en.view==='answer'){ en.view=null; const box=$('review-view-box'); if(box) box.innerHTML=''; return; }
+  const q=await reviewFullQuestion(id,btn); if(!q) return;
+  // 看正确答案算用过提示：和点“提示”一样记进 review_hints，之后做对不进档；
+  // 只记一次（后端 INSERT OR IGNORE），不建复习记录；提示按钮跟着灰掉。
+  if(!reviewHintUsed){ try{ await api('/api/review/hint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question_id:id,profile:pid,session_id:reviewSession.id})}); }catch(e){} reviewHintUsed=true; const hb=$('btn-review-hint'); if(hb) hb.disabled=true; }
+  if(en){ en.view='answer'; en.hintUsed=true; }
+  reviewRenderView('answer'); }
 async function reviewHint(id,btn){ if(reviewHintUsed||!reviewSession) return; if(btn) btn.disabled=true;
   try{ const r=await api('/api/review/hint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question_id:id,profile:pid,session_id:reviewSession.id})});
-    reviewHintUsed=true; const box=$('review-hint-box'); if(box){ box.innerHTML=`<p class="muted">提示（第 1 步）：${mathHtml(r.hint||'暂无提示')}</p>`; tex(box); }
+    reviewHintUsed=true; const en=reviewStack[reviewStackIdx]; if(en) en.hintUsed=true;
+    const box=$('review-hint-box'); if(box){ box.innerHTML=`<p class="muted">提示（第 1 步）：${mathHtml(r.hint||'暂无提示')}</p>`; tex(box); }
   }catch(e){ if(btn) btn.disabled=false; alert(e.message); } }
 async function submitReview(id,res,btn){ if(!reviewSession||reviewSubmitted) return;
   const dur=Math.max(0,Math.round((Date.now()-reviewQStart)/1000));
@@ -1402,34 +1546,34 @@ async function submitReview(id,res,btn){ if(!reviewSession||reviewSubmitted) ret
     try{ d=await api('/api/review/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question_id:id,profile:pid,session_id:reviewSession.id,result:res,duration_seconds:dur,idempotency_key:(reviewPractice?`practice-${reviewPracticeRound}-`:'')+crypto.randomUUID(),answer_text:'',practice:reviewPractice})}); }
     catch(e){ alert(e.message); return; }
     reviewSubmitted=d;
-    renderReviewResult(d,res); loadReviewHistory(); }); }
+    const en=reviewStack[reviewStackIdx]; if(en){ en.res=res; en.data=d; en.hintUsed=reviewHintUsed; en.view=null; }
+    renderReviewResult(d,res); reviewUpdateNav(); }); }
 function renderReviewResult(d,res){ const box=$('review-result'); if(!box) return;
   const rv=d.review||{}; const hinted=rv.hint_used?1:0;
   const note=reviewPractice?'再练一轮：只记一次，不推进阶段、不改下次复习时间。':(res==='correct' ? (hinted?'提示后答对：不进档、不清连续答错，不算独立掌握。':(rv.independent_correct?'独立答对：进一档。':'答对了。')) : '答错：回第 1 档，明天再来。');
   const diff=d.difficult?'<p class="warn">连续答错 3 次，已标记持续困难，暂停机械重复。</p>':'';
-  const row=$('review-actions-row'); if(row) row.style.display='none';
-  box.innerHTML=`<p><b>${res==='correct'?'做对了':'做错了'}</b> · ${esc(note)}${rv.stage_before!=null?` 第 ${rv.stage_before+1} 档 → 第 ${rv.stage_after+1} 档。`:''}</p>${ansPair(d)}${(d.solution_steps||[]).length?`<ol class="steps">${d.solution_steps.map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`:''}${errLine(d)}${kpHtml(d)}${d.next_review_date?`<p class="muted">下次复习 ${esc(d.next_review_date)}</p>`:''}${diff}<div style="display:flex;gap:8px;margin-top:10px"><button onclick="fetchNextReview()">下一题</button></div>`;
+  // 判完：判定行、查看行都藏起来（对照已在下面 ansPair 里，不重复显示）；
+  // 翻卡行留着，下一题走翻卡行的按钮，不再另起一个。
+  const jr=$('review-judge-row'); if(jr) jr.style.display='none';
+  const vr=$('review-view-row'); if(vr) vr.style.display='none';
+  const vb=$('review-view-box'); if(vb) vb.innerHTML='';
+  box.innerHTML=`<p><b>${res==='correct'?'做对了':'做错了'}</b> · ${esc(note)}${rv.stage_before!=null?` 第 ${rv.stage_before+1} 档 → 第 ${rv.stage_after+1} 档。`:''}</p>${ansPair(d)}${(d.solution_steps||[]).length?`<ol class="steps">${d.solution_steps.map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`:''}${errLine(d)}${kpHtml(d)}${d.next_review_date?`<p class="muted">下次复习 ${esc(d.next_review_date)}</p>`:''}${diff}`;
   tex(box); }
 async function finishReview(btn){ if(!reviewSession) return;
-  await withBtn(btn,async()=>{ await api('/api/review/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,session_id:reviewSession.id})}); reviewSession=null; reviewPractice=false; reviewSetButtons('ready'); let doneLine=''; try{ const ov=await api(`/api/review/overview?profile=${pid}`); doneLine=`已完成 ${ov.completed_count||0} 道，还剩 ${ov.total_due||0} 道。`; }catch(e){} const st=$('review-status-line'); if(st) st.textContent=`已结束：${doneLine}点“随机做”或选科目点“做这科”可以继续复习。`; const r=$('round'); if(r) r.innerHTML=`<p class="muted">已结束：${esc(doneLine)}点“随机做”或选科目点“做这科”可以继续复习。</p>`; loadReviewHistory(); }); }
+  await withBtn(btn,async()=>{ await api('/api/review/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,session_id:reviewSession.id})}); reviewSession=null; reviewPractice=false; reviewStack=[]; reviewStackIdx=-1; reviewFullQ=null; reviewSetButtons('ready'); let doneLine=''; try{ const ov=await api(`/api/review/overview?profile=${pid}`); doneLine=`已完成 ${ov.completed_count||0} 道。`; }catch(e){} const st=$('review-status-line'); if(st) st.textContent=`已结束：${doneLine}点“随机做”或选科目点“按录入先后顺序做”可以继续复习。`; const r=$('round'); if(r) r.innerHTML=`<p class="muted">已结束：${esc(doneLine)}点“随机做”或选科目点“按录入先后顺序做”可以继续复习。</p>`; }); }
 function renderReviewDone(reason, d){ reviewSetButtons('done');
-  // 2026-12-04 Tristan 定：重练没有“做完就锁死”——到期题做完只显示
-  // “做完了”，随时可以再练一轮；已结束那句旧文案已删掉。
+  // 2026-12-04 Tristan 定：重练没有“做完就锁死”——做完只显示“做完了”，
+  // 随时可以再练一轮；已结束那句旧文案已删掉。
   // 2026-12-05：本次选了题数的，做到数就停，写清已完成几道、还剩几道。
   let msg;
   if(reason==='practice-done') msg='再练一轮也做完了，好好休息。';
   else if(d&&d.target_reached) msg=`本次做完了：已完成 ${d.completed_count||0} 道，还剩 ${d.remaining_count||0} 道。`;
-  else if(d&&d.completed_count!=null) msg=`今天的到期题都做完了：已完成 ${d.completed_count} 道，还剩 ${d.remaining_count||0} 道。`;
-  else msg='今天的到期题都做完了。';
+  else if(d&&d.completed_count!=null) msg=`都做完了：已完成 ${d.completed_count} 道，还剩 ${d.remaining_count||0} 道。`;
+  else msg='都做完了。';
   const el=$('review-status-line'); if(el) el.textContent=msg;
   const r=$('round'); if(r) r.innerHTML=`<p>${esc(msg)}</p><div style="display:flex;gap:8px;margin-top:10px"><button onclick="startPracticeRound()">再练一轮（今天做过的题）</button></div>`;
   reviewQ=null; reviewSubmitted=null; }
-async function startPracticeRound(){ if(!reviewSession) return; reviewPractice=true; reviewPracticeRound=(reviewPracticeRound||0)+1; reviewSetButtons('active'); const st=$('review-status-line'); if(st) st.textContent='再练一轮：今天做过的题，只记一次，不推进阶段。'; await fetchNextReview(); }
-async function loadReviewHistory(){ const box=$('review-history'); if(!box) return;
-  try{ const h=await api(`/api/review/history?profile=${pid}&limit=20`); const list=Array.isArray(h)?h:[];
-    box.innerHTML=list.map(r=>`<div class="kv"><span>${esc((r.question_text||'').slice(0,24))} · ${esc(r.subject||'')}</span><span>${esc(r.review_date||'')} · ${r.result==='correct'?'做对':'做错'}${r.hint_used?' · 用过提示':''}</span></div>`).join('')||'<p class="muted">暂无复习记录。</p>';
-    tex(box);
-  }catch(e){ box.innerHTML='<p class="muted">复习历史加载失败：'+esc(e.message||e)+'</p>'; } }
+async function startPracticeRound(){ if(!reviewSession) return; reviewPractice=true; reviewPracticeRound=(reviewPracticeRound||0)+1; reviewStack=[]; reviewStackIdx=-1; reviewFullQ=null; reviewSetButtons('active'); const st=$('review-status-line'); if(st) st.textContent='再练一轮：今天做过的题，只记一次，不推进阶段。'; await fetchNextReview(); }
 // 设置二级菜单（2026-12-04：设置页先列菜单项，点一项再进该项的设置页，返回回菜单；
 // 后端 API 不动，只改前端组织方式；进设置页先回菜单，保存后留在当前子页）。
 let settingsPage=null;
@@ -1701,7 +1845,7 @@ function showEntryPreview(files,kind){ if(!files||!files.length) return;
   const box=$('entry-preview'); if(!box) return;
   const isImg=f=>(f.type||'').startsWith('image/')||/\.(jpe?g|png|webp|heic|heif)$/i.test(f.name||''); // iPhone 照片默认 HEIC，Safari 能直接预览显示
   const imgs=list.map((f,i)=>isImg(f)?`<img src="${urls[i]}" alt="待识别图片预览" style="max-height:60vh;object-fit:contain">`:`<p class="muted">${esc(f.name||'文件')} · ${(f.size/1024).toFixed(0)} KB（传上去直接识别）</p>`).join('');
-  box.innerHTML=`<h3>${esc(entryChildName())} · ${esc(curSubject)}</h3><p class="muted">看清这是要识别的图再确认：图错了点“取消”，不建卡、不调 AI，可重新传。</p><div class="figs">${imgs}</div><p class="muted">${list.map(f=>esc(f.name||'图片')+' · '+(f.size/1024).toFixed(0)+' KB').join('<br>')}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button onclick="confirmEntryPreview(this)">确认</button> <button class="ghost" onclick="cancelEntryPreview()">取消</button></div>`;
+  box.innerHTML=`<p class="muted">看清这是要识别的图再确认：图错了点“取消”，不建卡、不调 AI，可重新传。</p><div class="figs">${imgs}</div><p class="muted">${list.map(f=>esc(f.name||'图片')+' · '+(f.size/1024).toFixed(0)+' KB').join('<br>')}</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button onclick="confirmEntryPreview(this)">确认</button> <button class="ghost" onclick="cancelEntryPreview()">取消</button></div>`;
   if(box) box.style.display='block';
   const res=$('entry-results'); if(res) res.style.display='none';
   show('home'); }
@@ -1740,10 +1884,44 @@ function gateHtml(q){ const p=q.parent_reviewed?1:0; let s='';
 function figsHtml(q,delFig){ const _figs=normStrList(q.figure_images);
   if(!_figs.length) return '';
   return `<div class="figs">${_figs.map(f=>`<span style="display:inline-block;position:relative"><img src="/uploads/${esc(f)}" alt="题目配图">${delFig?` <button class="ghost sm" style="position:absolute;top:2px;right:2px" onclick="delFigure(${q.id},'${esc(f)}',this)">删除</button>`:''}</span>`).join('')}</div>`; }
-function cleanHtml(q,delFig){ let s=''; const _opts=normStrList(q.options), _figs=normStrList(q.figure_images);
-  if(_opts.length) s+=`<div class="opts">${_opts.map(o=>`<div>${esc(o)}</div>`).join('')}</div>`;
+function cleanHtml(q,delFig){ let s=''; const _sp=splitStemOptions(q), _figs=normStrList(q.figure_images);
+  if(_sp.opts.length) s+=`<div class="opts">${_sp.opts.map(o=>`<div>${mathHtml(o)}</div>`).join('')}</div>`;
   s+=figsHtml(q,delFig);
   return s; }
+// 候选项展示分行（2026-12-05 23:18/23:19 Tristan 定：只改展示，不改存库数据、不改 AI 原文）：
+// 题干一段，A/B/C/D 每项一行，一行一个选项。options 数组有就用它；没有就把题干里
+// 嵌着的“A. … B. … C. … D. …”在展示时拆出来（整页 # 格式没有 #选项 字段，选项
+// 本来就嵌在 #题目 里）；只拆末尾连续的 A→B→C→D 一组、至少 A/B 两项，拆不出
+// 来就原样显示，不猜、不改字。拆出的题干不再含选项，不重复显示。
+function splitStemOptions(q){
+  const text=String(q.question_text||'');
+  const arr=normStrList(q.options);
+  const re=/(^|[ \t\n\r（(）)。，；：])([A-D])\s*[.、)）．。:：]\s*/g;
+  let m, marks=[];
+  while((m=re.exec(text))){ marks.push({letter:m[2], at:m.index+(m[1]?m[1].length:0), sepEnd:re.lastIndex}); }
+  let run=null;
+  for(let i=0;i<marks.length;i++){
+    if(marks[i].letter!=='A') continue;
+    let j=i;
+    while(j+1<marks.length && marks[j+1].letter.charCodeAt(0)===marks[j].letter.charCodeAt(0)+1) j++;
+    if(j>i) run={start:i, end:j}; // 取最后一组：末尾的选项块
+  }
+  if(!run) return {stem:text, opts:arr};
+  const first=marks[run.start];
+  // 选项块里出现换行后的新小题号（（2）/2）…），说明这组“选项”后面还跟了下一小题，
+  // 不是本题末尾的选项块，不拆，原样显示。
+  if(/\n[ \t]*[（(]?\s*[2-9]\s*[)）]/.test(text.slice(first.sepEnd))) return {stem:text, opts:arr};
+  const stem=text.slice(0, first.at).replace(/[ \t\n\r]+$/,'');
+  const opts=[];
+  for(let k=run.start;k<=run.end;k++){
+    const s=marks[k].sepEnd, e=(k<run.end)?marks[k+1].at:text.length;
+    const body=text.slice(s, e).replace(/[ \t\n\r]+$/,'');
+    opts.push(marks[k].letter+'. '+body);
+  }
+  return {stem, opts: arr.length?arr:opts};
+}
+function optsHtml(q){ const o=splitStemOptions(q).opts;
+  return o.length?`<div class="opts">${o.map(x=>`<div>${mathHtml(x)}</div>`).join('')}</div>`:''; }
 // 逐张删配图（2026-12-05 Tristan 定）：只删点的这一张，不影响其他配图和题目。
 async function delFigure(id,file,btn){ if(!confirm('确定删除这张配图吗？只删这一张，其他配图和题目不受影响。'))return;
   await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/figure?profile=${pid}&file=${encodeURIComponent(file)}`,{method:'DELETE'});
@@ -1835,10 +2013,10 @@ function draftViewHtml(q){ const id=q.id; const failed=q.recognition_status==='f
   const hasText=(q.question_text||'').trim()||(q.student_answer||'').trim();
   const textRecognize=!q.original_image&&(q.question_text||'').trim()&&!(q.correct_answer||'').trim()&&!q.needs_manual_crop&&q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered';
   const imgRecognize=q.original_sliced&&q.original_image&&!q.needs_manual_crop&&q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered';
-  const opts=normStrList(q.options), steps=normStrList(q.solution_steps);
+  const opts=splitStemOptions(q).opts, steps=normStrList(q.solution_steps);
   let s=`${gateHtml(q)}${q.created_at?`<span class="muted">录入 ${fmtDate(q.created_at)}</span>`:''}`;
   if(q.card_no) s+=` <span class="tag">卡号 ${esc(q.card_no)}</span>`;
-  s+=`<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>`;
+  s+=`<div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div>`;
   if(opts.length) s+=`<div class="opts">${opts.map(o=>`<div>${mathHtml(o)}</div>`).join('')}</div>`;
   s+=figsHtml(q,true);
   if(q.needs_manual_crop&&q.source_image) s+=cropHtml('row-'+id,q.source_image)+`<button onclick="cropSave('row-${id}',${id},this)">切出这道题</button> <button class="ghost" onclick="directRecognizeRow(${id},this)">直接识别整张图</button> <span class="muted">框选切出单题原图后才能确认；切不出来就直接识别整张图当一道题。</span>`;

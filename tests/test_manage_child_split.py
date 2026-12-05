@@ -192,7 +192,10 @@ def test_manage_frontend_child_selector():
     assert "wq-manage-profile" in HTML
     assert "mgProfileParam()" in HTML
     assert "/api/admin/manage/overview?profile=${mgProfileParam()}" in HTML
-    assert "/api/admin/manage/stats?profile=${mgProfileParam()}" in HTML
+    # “基础统计”卡已撤（2026-12-05 23:11）：前端不再调 /api/admin/manage/stats，
+    # 后端接口本身还在（其他测试直接调接口验证口径）
+    assert "loadManageStats" not in HTML
+    assert "mg-stats" not in HTML
     assert "profile:mgProfileParam()" in HTML
     assert "mgFillProfileSelect()" in HTML and "selectManageProfile" in HTML
     # “全部”视图下详情/删除/编辑按题所属孩子；批量改/批量删按孩子分组调
@@ -205,4 +208,6 @@ def test_manage_frontend_child_selector():
     # 重做页本身已有孩子选择器且走当前孩子
     assert 'id="review-profile"' in HTML
     assert "/api/review/overview?profile=${pid}" in HTML
-    assert "/api/review/history?profile=${pid}" in HTML
+    # 2026-12-05 23:43：复习历史卡片去掉，前端不再调 /api/review/history
+    # （后端接口/数据留着，管理页详情里的复习记录还在）
+    assert "/api/review/history?profile=${pid}" not in HTML

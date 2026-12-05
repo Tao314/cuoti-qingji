@@ -67,28 +67,30 @@ def test_overview_counts_and_weakest():
     assert ov["weakest_knowledge_point"]["knowledge_point"] == "去括号"
 
 
-def test_manage_list_search_filter_sort_and_draft_included():
+def test_manage_list_search_filter_sort_and_draft_excluded():
+    # 2026-12-05 22:53 Tristan 定：没点确认的草稿不进管理库（只在识别结果区）
     p = _profile()
     a = _mk(p, "搜索关键词苹果题", difficulty="hard")
     b = _mk(p, "普通香蕉题", difficulty="simple")
     d = _draft(p, "搜索关键词草稿")
     base = f"/api/admin/manage/questions?profile={p}"
     lst = client.get(base).json()
-    assert lst["total"] == 3
-    assert {q["id"] for q in lst["questions"]} == {a["id"], b["id"], d["id"]}
+    assert lst["total"] == 2
+    assert {q["id"] for q in lst["questions"]} == {a["id"], b["id"]}
+    assert d["id"] not in {q["id"] for q in lst["questions"]}
     assert client.get(base + "&q=苹果").json()["total"] == 1
     assert client.get(base + "&q=去括号").json()["total"] == 2  # 知识点文字搜
     assert client.get(base + "&difficulty=hard").json()["total"] == 1
     assert client.get(base + "&subject=语文").json()["total"] == 0
     assert client.get(base + "&grade=小学四年级").json()["total"] == 0  # 年级不符=空集
-    assert client.get(base + "&review_status=pending").json()["total"] == 3
+    assert client.get(base + "&review_status=pending").json()["total"] == 2
     assert client.get(base + "&review_status=mastered").json()["total"] == 0
     hard_first = client.get(base + "&sort=difficulty").json()["questions"]
     assert hard_first[0]["id"] == a["id"] and hard_first[0]["difficulty_label"] == "困难"
     earliest = client.get(base + "&sort=earliest").json()["questions"]
     assert earliest[0]["id"] == a["id"]
     page = client.get(base + "&limit=1&offset=1").json()
-    assert page["total"] == 3 and len(page["questions"]) == 1
+    assert page["total"] == 2 and len(page["questions"]) == 1
     # /api/questions 新参数：q / difficulty / sort 同样可用
     got = client.get(f"/api/questions?profile={p}&q=香蕉&difficulty=simple").json()
     assert len(got) == 1 and got[0]["id"] == b["id"]
@@ -101,7 +103,14 @@ def test_batch_update_and_manual_review_status():
     a = _mk(p, "批量题一")
     b = _mk(p, "批量题二")
     draft = _draft(p)
-    # 草稿也是已入库的题：批量改不再因含草稿整批拒绝
+    # 草稿还没进管理库：批量改含草稿整批拒绝（id 不在库里）
+    r = client.post("/api/admin/manage/questions/batch-update", json={
+        "profile": p, "ids": [a["id"], draft["id"]], "difficulty": "hard"})
+    assert r.status_code == 400, r.text
+    # 草稿点确认进库后，批量改才认它
+    r = client.post(f"/api/questions/{draft['id']}/confirm?profile={p}", json={
+        "question_text": "草稿题干", "correct_answer": "正解"})
+    assert r.status_code == 200, r.text
     r = client.post("/api/admin/manage/questions/batch-update", json={
         "profile": p, "ids": [a["id"], draft["id"]], "difficulty": "hard"})
     assert r.status_code == 200, r.text

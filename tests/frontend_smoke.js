@@ -31,6 +31,7 @@ function makeEl(id) {
 globalThis.__checked = [];
 globalThis.__confirmCalls = [];
 globalThis.__batchConfirmCalls = [];
+globalThis.__pageHtml = html; // 冒烟断言里查原始页面结构用（vm 里读不到模块级 const html）
 globalThis.document = {
   getElementById(id) { if (!els.has(id)) els.set(id, makeEl(id)); return els.get(id); },
   querySelectorAll(sel) {
@@ -188,12 +189,20 @@ const testCode = `
   showSettingsMenu();
   assert(document.getElementById('settings-menu').style.display === '', 'back should return to menu');
   assert(document.getElementById('kids-card').style.display === 'none', 'kids card should hide after back');
-  // 8b2. 管理页数字卡片点进筛选：点“待确认”即按待确认筛列表，不抛错
-  mgOpenCard('pending');
-  assert(mgCardFilter === 'pending', 'card filter should be pending after clicking pending card');
-  assert(document.getElementById('mg-card-filter').style.display === '', 'card filter line should show');
-  mgClearCardFilter();
-  assert(mgCardFilter === null, 'card filter should clear');
+  // 8b2. 管理页三张大统计卡已撤（2026-12-05 22:58 Tristan 定）：总量/待复习/
+  // 已掌握大卡、mgOpenCard 点进筛选、“正在看”重复行一起去掉；学科筛选移到
+  // 孩子选择同一行，搜索区里不再有学科下拉；设置中心错题管理入口已撤。
+  const __html = globalThis.__pageHtml;
+  assert(!__html.includes('id="mg-total"'), 'big total card should be gone');
+  assert(!__html.includes('id="mg-due"'), 'big due card should be gone');
+  assert(!__html.includes('id="mg-mastered"'), 'big mastered card should be gone');
+  assert(!__html.includes('mgOpenCard'), 'mgOpenCard should be gone');
+  assert(!__html.includes('id="mg-profile-note"'), 'profile note should be gone');
+  assert(!__html.includes('正在看：'), 'profile note text should be gone');
+  assert(__html.indexOf('id="mg-subj"') < __html.indexOf('搜索、筛选、排序'), 'subject filter should be in the top row, not the search area');
+  assert(__html.indexOf('id="mg-profile"') < __html.indexOf('id="mg-subj"'), 'subject filter should sit after the profile picker');
+  assert(!__html.includes('<span>错题管理</span><button'), 'settings manage entry should be gone');
+  assert(__html.split('返回设置菜单').length - 1 === 1, 'only the settings sub-page back button should remain');
   // 8c. 主菜单去掉学科（2026-12-05 Tristan 定）：侧栏不再有「学科 ▾」按钮，
   // 学科页从首页各科卡片进；科目下拉 JS 留着，菜单默认收起、点开显示、
   // 选科后收起并切到该科，showSubject 不抛错。
@@ -307,6 +316,83 @@ const testCode = `
   assert(document.getElementById('draft-edit-201').style.display === 'none', 'edit should close on second toggle');
   assert(document.getElementById('draft-view-201').style.display === 'block', 'display should return after editing');
   assert(document.getElementById('draft-view-201').innerHTML.indexOf('批复：') !== -1, 'display should refresh from form values after editing');
+  // 13. 候选项展示分行（2026-12-05 23:18/23:19 Tristan 定）：题干一段，A/B/C/D 每项一行；
+  // 只改展示，不改存库、不改 AI 原文；options 数组有就用它，没有就拆题干里嵌着的选项。
+  const sp1 = splitStemOptions({ question_text: '下列说法正确的是（ ）A. 苹果 B. 香蕉 C. 橙子 D. 葡萄', options: [] });
+  assert(sp1.stem === '下列说法正确的是（ ）', 'stem should stop before A, got ' + sp1.stem);
+  assert(sp1.opts.length === 4 && sp1.opts[0] === 'A. 苹果' && sp1.opts[3] === 'D. 葡萄', 'embedded options should split one per line');
+  const sp2 = splitStemOptions({ question_text: '求 x 的值', options: ['A. 1', 'B. 2'] });
+  assert(sp2.stem === '求 x 的值' && sp2.opts.length === 2, 'options array should win when present');
+  const sp3 = splitStemOptions({ question_text: '如图 A 所示，求阴影面积', options: [] });
+  assert(sp3.stem === '如图 A 所示，求阴影面积' && sp3.opts.length === 0, 'lone A. marker must not split');
+  const sp4 = splitStemOptions({ question_text: '（1）选出正确的 A. 甲 B. 乙\\n（2）再选一个 C. 丙 D. 丁', options: [] });
+  assert(sp4.opts.length === 0, 'options followed by next sub-question must not split, got ' + JSON.stringify(sp4.opts));
+  const sp5 = splitStemOptions({ question_text: '下列正确的是（ ）A. $x=1$ B. 2 C. 3 D. 4', options: [] });
+  assert(sp5.opts.length === 4 && sp5.opts[0].indexOf('$x=1$') !== -1, 'math in options must survive the split');
+  const oh = optsHtml({ question_text: '下列说法正确的是（ ）A. 苹果 B. 香蕉', options: [] });
+  assert(oh.indexOf('<div>A. 苹果</div><div>B. 香蕉</div>') !== -1, 'optsHtml should render one div per option, got ' + oh);
+  // 重做页走同一拆分：题干里不再含选项，选项另起一段、每项一行
+  const rq = { id: 301, subject: '数学', question_text: '下列说法正确的是（ ）A. 苹果 B. 香蕉 C. 橙子 D. 葡萄', interval_stage: 0, consecutive_wrong: 0 };
+  renderReviewQuestion(rq);
+  const roundHtml = document.getElementById('round').innerHTML;
+  assert(roundHtml.indexOf('下列说法正确的是（ ）</div>') !== -1, 'review stem should exclude options');
+  assert(roundHtml.indexOf('<div>A. 苹果</div>') !== -1, 'review should show options one per line');
+  // 横向溢出总闸（2026-12-05 23:17）：照 fund 的做法，全端防撑破、长文本换行
+  assert(globalThis.__pageHtml.indexOf('overflow-x:clip') !== -1, 'page must carry overflow-x clip guard');
+  assert(globalThis.__pageHtml.indexOf('.katex-display{overflow-x:auto') !== -1, 'display math must scroll inside instead of bursting the page');
+  assert(globalThis.__pageHtml.indexOf('img,input,select,button,textarea{max-width:100%}') !== -1, 'media and controls must not exceed container width');
+  // 14. Markdown 表格与段落（2026-12-05 23:33 Tristan 报：第 26 题化学题实验数据表被压成一行）：
+  // 展示时保留 AI 原文的段落和换行，Markdown 表格渲染成真表格；只改展示，不改存库。
+  const mdIn = '实验数据如下：\\n| 实验次数 | 第1次 | 第2次 |\\n|---|---:|---:|\\n| 加入CaCl2溶液的质量/克 | 20.0 | 20.0 |';
+  const mdOut = mathHtml(mdIn);
+  assert(mdOut.indexOf('<table class="md-table">') !== -1, 'GFM table should render as a real table, got ' + mdOut);
+  assert(mdOut.indexOf('>实验次数</th>') !== -1, 'table header cell should survive');
+  assert(mdOut.indexOf('text-align:right') !== -1, '---: column should align right');
+  assert(mdOut.indexOf('20.0') !== -1, 'table body cell should survive');
+  assert(mdOut.indexOf('| 实验次数 |') === -1, 'pipe text must not leak into rendered output');
+  assert(mdOut.indexOf('实验数据如下：') !== -1, 'text before the table should stay');
+  assert(mathHtml('求 x 的值') === esc('求 x 的值'), 'plain single-line text must pass through unchanged');
+  assert(mathHtml('A|B 的概率 $P(A|B)$') === esc('A|B 的概率 $P(A|B)$'), 'pipe text without a delimiter row must not become a table');
+  const mdMath = mathHtml('| 式子 | 值 |\\n|---|---|\\n| $P(A|B)$ | 0.5 |');
+  assert(mdMath.indexOf('$P(A|B)$') !== -1, 'pipe inside $...$ must not split the cell');
+  const mdMulti = mathHtml('第一段。\\n\\n第二段。\\n第三行。');
+  assert(mdMulti.indexOf('第一段。\\n\\n第二段。\\n第三行。') !== -1, 'paragraphs and line breaks must survive in the raw text for pre-line CSS');
+  // 重做页题干含表时也渲染成真表格
+  const rq2 = { id: 302, subject: '化学', question_text: mdIn, interval_stage: 0, consecutive_wrong: 0 };
+  renderReviewQuestion(rq2);
+  const roundHtml2 = document.getElementById('round').innerHTML;
+  assert(roundHtml2.indexOf('<table class="md-table">') !== -1, 'review stem table should render as a real table');
+  assert(roundHtml2.indexOf('| 实验次数 |') === -1, 'review stem must not show raw pipe text');
+  // 15. 重做题卡三行按钮 + 翻卡（2026-12-05 23:39 Tristan 定）：查看行/判定行/翻卡行；
+  // 上一题/下一题走栈；没判完且已是最后一张时下一题灰掉；查看按需取整题，
+  // 看正确答案算用过提示。
+  reviewStack=[]; reviewStackIdx=-1; reviewFullQ=null;
+  const qA={id:401,subject:'数学',question_text:'第一题',interval_stage:0,consecutive_wrong:0,options:[],figure_images:[]};
+  const qB={id:402,subject:'数学',question_text:'第二题',interval_stage:0,consecutive_wrong:0,options:[],figure_images:[]};
+  reviewStack.push({q:qA,res:'correct',data:{review:{hint_used:false,independent_correct:true,stage_before:0,stage_after:1}},full:null,view:null,hintUsed:false});
+  reviewStack.push({q:qB,res:null,data:null,full:null,view:null,hintUsed:false});
+  reviewStackIdx=1;
+  renderReviewQuestion(qB);
+  const navHtml=document.getElementById('round').innerHTML;
+  assert(navHtml.indexOf('id="review-view-row"')!==-1,'card should have view row');
+  assert(navHtml.indexOf('id="review-judge-row"')!==-1,'card should have judge row');
+  assert(navHtml.indexOf('id="review-nav-row"')!==-1,'card should have nav row');
+  assert(navHtml.indexOf('录入时的错误答案')!==-1 && navHtml.indexOf('正确答案')!==-1,'view row should have the two view buttons');
+  assert(navHtml.indexOf('上一题')!==-1 && navHtml.indexOf('下一题')!==-1 && navHtml.indexOf('退出')!==-1,'nav row should have prev/next/exit');
+  assert(document.getElementById('btn-review-next').disabled===true,'next should be disabled on unanswered last card');
+  assert(document.getElementById('btn-review-prev').disabled===false,'prev should be enabled when there is a previous card');
+  reviewPrev();
+  assert(document.getElementById('round').innerHTML.indexOf('第一题')!==-1,'prev should show the previous card');
+  assert(document.getElementById('btn-review-next').disabled===false,'next should be enabled after going back');
+  reviewNext();
+  assert(document.getElementById('round').innerHTML.indexOf('第二题')!==-1,'next should return to the current card');
+  reviewSession={id:1};
+  await reviewShowWrong(402);
+  assert(document.getElementById('review-view-box').innerHTML.indexOf('录入时的错误答案')!==-1,'wrong-answer view should show');
+  await reviewShowAnswer(402);
+  assert(document.getElementById('review-view-box').innerHTML.indexOf('正确答案')!==-1,'correct-answer view should show');
+  assert(reviewHintUsed===true,'viewing the correct answer should mark hint used');
+  assert(document.getElementById('btn-review-hint').disabled===true,'hint button should grey out after viewing the answer');
   console.log('FRONTEND_SMOKE_PASS');
 })().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
 `;

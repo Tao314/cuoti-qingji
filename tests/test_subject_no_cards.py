@@ -61,8 +61,7 @@ def test_stored_cards_go_to_manage_page():
     html = _html()
     assert 'id="sec-manage"' in html
     assert 'id="mg-list"' in html
-    assert "mgOpenCard('total')" in html
-    assert "mgOpenCard('pending')" not in html
+    assert "mgOpenCard" not in html  # 三张大统计卡已撤（2026-12-05 22:58）
     assert "function loadManage" in html
     assert "去错题库查看全部" in html
 

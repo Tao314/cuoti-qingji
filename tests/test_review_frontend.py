@@ -204,7 +204,7 @@ def test_next_never_leaks_answers_before_submit(monkeypatch):
 # ---------- 前端静态：复习页只走新引擎 ----------
 def test_review_page_uses_only_new_engine_apis():
     for fn in ("loadReview", "startReview", "fetchNextReview", "submitReview",
-               "reviewHint", "finishReview", "loadReviewHistory"):
+               "reviewHint", "finishReview"):
         body = _fn(fn)
         assert "/api/today" not in body, f"{fn} 还在调旧 /api/today"
         assert "/api/reviews" not in body, f"{fn} 还在调旧 /api/reviews"
@@ -214,19 +214,25 @@ def test_review_page_uses_only_new_engine_apis():
     assert "/api/review/answer" in _fn("submitReview")
     assert "/api/review/hint" in _fn("reviewHint")
     assert "/api/review/finish" in _fn("finishReview")
-    assert "/api/review/overview" in _fn("loadReview")
-    assert "/api/review/history" in _fn("loadReviewHistory")
+    # 2026-12-05 23:41/23:43：到期总览和复习历史卡片都去掉——loadReview 不再拉
+    # overview（只拉 session），历史只留后端接口、不再有前端 loader。
+    assert "/api/review/overview" not in _fn("loadReview")
+    assert "/api/review/overview" in _fn("finishReview")
+    assert "loadReviewHistory" not in HTML
     assert "/api/review/session" in _fn("loadReview")
     assert "startRound" not in HTML and "roundQs" not in HTML
 
 
 def test_review_picker_subject_and_order():
     """2026-12-05 17:40 Tristan 定：重做入口先选孩子，再选“随机做”或
-    选指定科目点“做这科”；随机做=全部科目随机顺序，做这科=指定科目按录入顺序。"""
+    选指定科目点“按录入先后顺序做”；随机做=全部科目随机顺序，按录入先后
+    顺序做=指定科目按录入顺序。2026-12-05 23:44/23:45：选择区分两行，
+    第一行孩子+科目，第二行两个按钮+本次做几道。"""
     assert 'id="review-profile"' in HTML
     assert 'id="btn-review-random"' in HTML and "随机做" in HTML
     assert 'id="review-subj"' in HTML
-    assert 'id="btn-review-subject"' in HTML and "做这科" in HTML
+    assert 'id="btn-review-subject"' in HTML and "按录入先后顺序做" in HTML
+    assert "做这科" not in HTML
     assert 'id="review-order"' not in HTML
     assert 'id="btn-review-start"' not in HTML
     assert "startReview('random'" in HTML
@@ -258,4 +264,4 @@ def test_hidden_entries_not_reachable():
     # 2026-12-05 Tristan 定：主菜单加“错题管理”（孩子、错题重练、错题管理、设置中心），TITLES 跟着多一个 manage；其余隐藏入口口径不变。
     assert keys == {"home", "review", "manage", "settings"}, keys
     assert "cleanupEmpty" in HTML and "cleanup-empty-drafts" in HTML  # 收集线的清理空题保留
-    assert 'id="review-history"' in HTML  # 重练线：复习历史保留
+    assert 'id="review-history"' not in HTML  # 2026-12-05 23:43：复习历史卡片去掉

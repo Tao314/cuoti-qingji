@@ -1343,6 +1343,8 @@ def _parse_bold_paper(raw):
             continue
         if s in ("---", "***", "___") or set(s) <= {"-", "*"}:
             continue
+        if is_summary_line(s):
+            break  # AI 末尾的总结/统计段：不是卡内容，停止解析
         if _BOLD_CARD_HEAD.match(s):
             _flush()
             cur, cur_field = {}, None
@@ -1437,6 +1439,54 @@ def _check_card_count(raw, items):
             f"（按卡号去重后），可能有遗漏，请核对")
 
 
+# AI 输出末尾的总结/统计段（2026-12-05 Tristan 报：整页识别末尾的
+# “题目数量核对：图片包含 4 个大题……总计 20 题”“最终统计：共生成 20 张
+# 题卡”“孩子答案与正确率复核：正确题目：1, 2, 5, 6……”被切进卡、进了题库）。
+# 规则：文末总结/统计段出现即停，不进任何卡的字段；题干本身就是总结段的
+# 卡不建（见 _paper_items_from_raw 的过滤与 app.py 的入库守卫）。
+# 只认行首的段标题形态：去行首 markdown（#、-、**）后，段名 + 冒号/句末，
+# 或“共生成 N 张题卡 / 总计 N 题”这类计数行。题干里偶尔出现的“统计图…”
+# （统计后跟图/表/数据等）不算，避免误杀真题。
+_SUMMARY_HEADS = ("题目数量核对", "最终统计", "孩子答案与正确率复核",
+                  "答案与正确率复核", "核对说明", "核对结果", "统计结果",
+                  "卡片数量")
+_SUMMARY_HEADS_COLON = ("总结", "整体情况", "统计")
+_SUMMARY_COUNT_RE = re.compile(r"^(共|一共|总计|合计)\s*\**\s*\d+\s*(张|道)?(题|卡)?")
+_SUMMARY_GENERATE_RE = re.compile(r"共生成\**\s*\d+\s*张")
+
+
+def _clean_summary_head(line):
+    t = (line or "").strip()
+    t = re.sub(r"^[#\-•·*\s]+", "", t)  # 行首 # 标题、- 列表符、** 加粗
+    t = re.sub(r"[*#]", "", t[:32]).strip()
+    return t
+
+
+def is_summary_line(line):
+    """这一行是不是 AI 输出末尾的总结/统计段开头（出现即停）。"""
+    head = _clean_summary_head(line)
+    if not head:
+        return False
+    for h in _SUMMARY_HEADS:
+        if head.startswith(h):
+            return True
+    for h in _SUMMARY_HEADS_COLON:
+        if head == h or (head.startswith(h) and head[len(h)] in ("：", ":", "、", "，", " ")):
+            return True
+    if _SUMMARY_COUNT_RE.match(head) or _SUMMARY_GENERATE_RE.search(head):
+        return True
+    return False
+
+
+def is_summary_text(text):
+    """一段题干是不是总结/统计段（只看开头第一行非空行）：纯总结段建成的
+    坏卡、启动迁移、清理入口共用这一口径。"""
+    for line in (text or "").splitlines():
+        if line.strip():
+            return is_summary_line(line)
+    return False
+
+
 def _parse_hash_paper(raw):
     """按 # 标记切整页识别的自由文本（2026-12-05 Tristan 定，解析主路；
     JSON 只作备选）：每张卡以 #题目 开头，多卡之间可有 --- 分隔线；
@@ -1491,8 +1541,8 @@ def _parse_hash_paper(raw):
             continue  # 卡间分隔线
         if s.startswith("**#"):
             continue  # 卡号标题行，如 **#题目2**，不是字段内容
-        if s.startswith("核对说明") or any(rx.match(s) for rx in _STATED_COUNT_RES):
-            break  # AI 末尾的核对/统计行：不是卡内容，停止解析，不污染最后一张卡
+        if is_summary_line(s):
+            break  # AI 末尾的总结/统计段：不是卡内容，停止解析，不污染最后一张卡
         key, content = _marker_of(line)
         if key is None and not s.startswith("#"):
             # 裸写卡号：短值、无句内标点才认，避免题干里的“卡号…”被抢
@@ -1578,7 +1628,7 @@ def _parse_free_text_paper(raw):
             continue
         if s in ("---", "***", "___") or set(s) <= {"-", "*"}:
             continue
-        if s.startswith(("核对说明", "总结", "整体情况")):
+        if s.startswith(("核对说明", "总结", "整体情况")) or is_summary_line(s):
             break  # 末尾核对/总结段不是题，停止解析
         m = _FREE_TEXT_HEAD.match(s)
         if m:
@@ -1700,6 +1750,13 @@ def _paper_items_from_raw(raw, error_types=None):
                     top_warnings = top_warnings + [
                         f"AI 未按 #卡号 格式回卡片，已按题号切出 {len(items)} 道，"
                         "仅含题干，答案/判对请家长核对补填"]
+    # 兜底过滤：题干本身就是总结/统计段的卡不建（解析停规则没拦住的漏网，
+    # 如 JSON 里整道 question_text 就是“最终统计：共生成 20 张题卡”）。
+    _before = len(items)
+    items = [it for it in items if not is_summary_text(it.get("question_text") or "")]
+    if len(items) < _before:
+        top_warnings = top_warnings + [
+            f"已跳过 {_before - len(items)} 道题干为总结/统计段的异常内容，未建卡"]
     # 按 #题目 开卡：AI 回几张建几张，不合卡、不改写（2026-12-05 Tristan 定）；
     # 再按卡号去重纠正卡。
     total = len(items)

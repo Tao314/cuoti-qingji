@@ -196,13 +196,16 @@ def test_frontend_serial_loops_replaced():
     up = up[:up.index("// 直接录入两条线")]
     assert "Promise.all([uploadOne(),uploadOne()])" in up
     assert "歇 2 秒再发下一个" not in up
-    # 首页就是错题录入页，不再拉 stats/today；学科页/重练页仍一次并行取
+    # 首页就是错题录入页，不再拉 stats/today；学科页仍一次并行取
     # （2026-12-04 修“学科页没了”：stats/today 各带 catch，任一挂了也不把
-    # 学科页入口一起带走，并行一次取不变）
+    # 学科页入口一起带走，并行一次取不变）；重练页 2026-12-05 23:41 起不再拉
+    # overview（到期总览去掉，只拉 session），overview 只剩 finishReview
+    # 结束时取一次已完成数。
     _home = SRC[SRC.index("async function loadHome"):SRC.index("async function loadSubject")]
     assert "/api/stats" not in _home and "/api/today" not in _home
     assert "Promise.all([api(`/api/stats?profile=${pid}`),api(`/api/questions?profile=${pid}&subject=" in SRC
-    assert "Promise.all([api(`/api/review/overview?profile=${pid}`)" in SRC
+    assert "Promise.all([api(`/api/review/overview?profile=${pid}`)" not in SRC
+    assert "/api/review/overview?profile=${pid}" in SRC
 
 
 def test_frontend_smoke_passes():

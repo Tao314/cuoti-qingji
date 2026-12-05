@@ -28,12 +28,12 @@ def test_draft_display_renders_math_and_field_order():
     html = _html()
     v = html[html.index("function draftViewHtml(q)"):]
     v = v[:v.index("function draftFormValues")]
-    assert "mathHtml(q.question_text" in v
+    assert "mathHtml(splitStemOptions(q).stem" in v
     assert "批复：${esc(wrongText(q))}" in v
     assert "ansPair(q)" in v and "figsHtml(q,true)" in v and "sliceImgHtml(q)" in v
     assert "explLine(q)" in v and "errLine(q)" in v and "kpHtml(q)" in v
     order = [v.index(s) for s in (
-        "card_no", "mathHtml(q.question_text", "opts.map",
+        "card_no", "mathHtml(splitStemOptions(q).stem", "opts.map",
         "figsHtml(q,true)", "sliceImgHtml(q)", "ansPair(q)",
         "wrongText(q)", "explLine(q)", "errLine(q)", "kpHtml(q)",
         "steps.map")]

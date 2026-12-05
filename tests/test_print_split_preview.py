@@ -47,8 +47,8 @@ def test_questions_sheet_has_no_answers():
     """题目版：题干 + 选项 + 配图，不含孩子错解/正确答案/解析/步骤/错因。"""
     fn = _fn("printCardHtml")
     qpart = fn[fn.index("if(kind==='questions')"):fn.index("const steps=")]
-    assert "question_text" in qpart
-    assert "options" in qpart
+    assert "_sp.stem" in qpart  # 题干经 splitStemOptions 拆掉内嵌选项后显示
+    assert "_sp.opts" in qpart  # 选项另起一段、每项一行
     assert "correct_answer" not in qpart
     assert "student_answer" not in qpart
     assert "explanation" not in qpart
