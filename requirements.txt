@@ -2,6 +2,7 @@ fastapi>=0.115
 uvicorn>=0.30
 httpx>=0.27
 pillow>=10.0
+pillow-heif>=1.0  # iPhone 相册默认 HEIC 照片转 JPEG 再识别
 cryptography>=42.0  # 设置页 Key 加密（Fernet）
 python-multipart>=0.0.9
 pytest>=8.0

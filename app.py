@@ -2290,13 +2290,14 @@ async def test_recognize(profile: int = Form(...), subject: str = Form("数学")
     if subject not in allowed:
         raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(allowed)}")
     filename = (file.filename or "").lower()
-    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
-        raise HTTPException(400, "只支持 JPG/PNG/WebP 图片")
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")):
+        raise HTTPException(400, "只支持 JPG/PNG/WebP/HEIC 图片")
     raw = await file.read()
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(400, "文件超过 5MB")
     if not raw:
         raise HTTPException(400, "文件是空的")
+    raw, _ext = _decode_upload_image(raw, filename)
     cfg = settings.get_llm_config()
     with conn() as c:
         cands = [name for _, name in _kp_candidates(c, subject, prof["grade"])]
@@ -2304,8 +2305,8 @@ async def test_recognize(profile: int = Form(...), subject: str = Form("数学")
     questions, warnings = [], []
     slice_ms, vision_model_used = 0, cfg["vision_model"]
     with tempfile.TemporaryDirectory(prefix="wq-test-recog-") as tmpd:
-        tmp = Path(tmpd) / ("test" + (".png" if filename.endswith(".png")
-                                     else ".webp" if filename.endswith(".webp") else ".jpg"))
+        tmp = Path(tmpd) / ("test" + (".png" if _ext == ".png"
+                                     else ".webp" if _ext == ".webp" else ".jpg"))
         tmp.write_bytes(raw)
         t0 = time.monotonic()
         try:
@@ -3143,6 +3144,27 @@ def _direct_entry_save_image(profile, raw, ext=".jpg"):
     return sub, name, f"{profile}/{name}", orient_status
 
 
+def _decode_upload_image(raw, filename):
+    """上传图片解码（2026-12-05 修确认即回退 bug 的根因之一）：
+    iPhone 相册照片默认 HEIC（IMG_xxxx.HEIC），旧校验只认 JPG/PNG/WebP，
+    直接 400，前端报错又写进隐藏区，用户只看到“点了确认、立马回原界面”。
+    HEIC 在这里转成 JPEG 再走原有流程（只转格式、不压缩裁剪，原图仍直传 AI）；
+    转不了（没装 pillow-heif 等）才报 400，并明说去 iPhone 设置里改“最兼容”。
+    返回 (bytes, ext)，ext 是转码后的实际后缀。"""
+    fn = (filename or "").lower()
+    if fn.endswith((".heic", ".heif")):
+        try:
+            from pillow_heif import register_heif_opener
+            register_heif_opener()
+            img = Image.open(io.BytesIO(raw)).convert("RGB")
+            buf = io.BytesIO()
+            img.save(buf, "JPEG", quality=92)
+            return buf.getvalue(), ".jpg"
+        except Exception:
+            raise HTTPException(400, "这张是 HEIC 格式照片，转码失败：请在 iPhone 设置 → 相机 → 格式里选“最兼容”，再重拍一张 JPG 传")
+    return raw, os.path.splitext(fn)[1]
+
+
 def _insert_single_draft(c, profile, subject, rel, orientation_status="ok",
                          store_as_source=False):
     """单题直传建卡（直接识别兜底用）：一张图就是一道题，整张图直接当
@@ -3315,7 +3337,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     if subject not in allowed:
         raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(allowed)}")
     filename = (file.filename or "").lower()
-    if filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
+    if filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")):
         kind = "image"
     elif filename.endswith(".pdf"):
         kind = "pdf"
@@ -3324,11 +3346,13 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
     elif filename.endswith(".doc"):
         raise HTTPException(400, "只支持 .docx，不支持旧版 .doc，请另存为 .docx 再传")
     else:
-        raise HTTPException(400, "只支持 JPG/PNG/WebP 图片、PDF、Word（.docx）")
+        raise HTTPException(400, "只支持 JPG/PNG/WebP/HEIC 图片、PDF、Word（.docx）")
     raw = await file.read()
     limit = 10 * 1024 * 1024 if kind == "pdf" else 5 * 1024 * 1024
     if len(raw) > limit:
         raise HTTPException(400, f"文件超过 {limit // (1024 * 1024)}MB")
+    if kind == "image":
+        raw, _fext = _decode_upload_image(raw, filename)
     sub = UPLOAD_DIR / str(profile)
     sub.mkdir(exist_ok=True)
     cfg = settings.get_llm_config()
@@ -3416,7 +3440,7 @@ async def upload_question(profile: int = Form(...), subject: str = Form("数学"
         # 方向只看 EXIF 有没有（有='ok'，没有='unknown' 方向待确认），
         # 不按 EXIF 转正、不自动摆正，歪了等审核页人工旋转。
         sub, name, rel, orient_status = _direct_entry_save_image(
-            profile, raw, os.path.splitext(filename)[1])
+            profile, raw, _fext)
         large_warning = _large_image_warning(len(raw))
         if large_warning:
             warnings.append(large_warning)
@@ -3499,13 +3523,14 @@ async def direct_entry_question(profile: int = Form(...), subject: str = Form("�
     if subject not in profile_subjects(prof):
         raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(profile_subjects(prof))}")
     filename = (file.filename or "").lower()
-    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
-        raise HTTPException(400, "直接录入只支持 JPG/PNG/WebP 图片")
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")):
+        raise HTTPException(400, "直接录入只支持 JPG/PNG/WebP/HEIC 图片")
     raw = await file.read()
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(400, "文件超过 5MB")
+    raw, _ext = _decode_upload_image(raw, filename)
     sub, name, rel, orient_status = _direct_entry_save_image(
-        profile, raw, os.path.splitext(filename)[1])
+        profile, raw, _ext)
     large_warning = _large_image_warning(len(raw))
     with conn() as c:
         dup = _find_same_image_draft(c, profile, sub / name)
@@ -3628,13 +3653,14 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
     if subject not in profile_subjects(prof):
         raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(profile_subjects(prof))}")
     filename = (file.filename or "").lower()
-    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
-        raise HTTPException(400, "试卷录入只支持 JPG/PNG/WebP 图片")
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")):
+        raise HTTPException(400, "试卷录入只支持 JPG/PNG/WebP/HEIC 图片")
     raw = await file.read()
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(400, "文件超过 5MB")
+    raw, _ext = _decode_upload_image(raw, filename)
     sub, name, rel, orient_status = _direct_entry_save_image(
-        profile, raw, os.path.splitext(filename)[1])
+        profile, raw, _ext)
     large_warning = _large_image_warning(len(raw))
     with conn() as c:
         dups = _find_same_image_rows(c, profile, sub / name)
@@ -3675,13 +3701,14 @@ async def paper_entry_async(profile: int = Form(...), subject: str = Form("数�
     if subject not in profile_subjects(prof):
         raise HTTPException(400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(profile_subjects(prof))}")
     filename = (file.filename or "").lower()
-    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
-        raise HTTPException(400, "试卷录入只支持 JPG/PNG/WebP 图片")
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")):
+        raise HTTPException(400, "试卷录入只支持 JPG/PNG/WebP/HEIC 图片")
     raw = await file.read()
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(400, "文件超过 5MB")
+    raw, _ext = _decode_upload_image(raw, filename)
     sub, name, rel, orient_status = _direct_entry_save_image(
-        profile, raw, os.path.splitext(filename)[1])
+        profile, raw, _ext)
     with conn() as c:
         dups = _find_same_image_rows(c, profile, sub / name)
     if dups:
@@ -4228,13 +4255,14 @@ async def upload_figure(qid: int, profile: int = Query(...),
     if q["recognition_status"] == "mastered":
         raise HTTPException(400, "已掌握的题不用再改配图")
     filename = (file.filename or "").lower()
-    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp")):
-        raise HTTPException(400, "配图只支持 JPG/PNG/WebP 图片")
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")):
+        raise HTTPException(400, "配图只支持 JPG/PNG/WebP/HEIC 图片")
     raw = await file.read()
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(400, "文件超过 5MB")
+    raw, _ext = _decode_upload_image(raw, filename)
     sub, name, rel, _orient = _direct_entry_save_image(
-        profile, raw, os.path.splitext(filename)[1])
+        profile, raw, _ext)
     with conn() as c:
         old = json.loads(q["figure_images"] or "[]")
         new = old + [rel] if rel not in old else old
