@@ -1,0 +1,191 @@
+"""数学特殊符号与分数全链路测试（2026-12-05 20:11/20:12 Tristan 定）：
+△ ～ ∠ ° √ π ± × ÷ ² ³、分数 (√5−1)/2、LaTeX $\\frac{\\sqrt{5}-1}{2}$、
+上下标 x² x₁、½——解析、建卡、展示、入库、重做对照、编辑都不能丢字、
+乱码、截断、解析失败；卡片展示按 AI 原样呈现（KaTeX 只渲染 $...$ 内公式）。
+_llm 层全部 mock，不联网、不用真 Key。
+"""
+import io
+import json
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
+sys.path.insert(0, os.path.dirname(__file__))
+os.environ.setdefault("WQ_DB", "/tmp/wq_test.db")
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from PIL import Image  # noqa: E402
+
+import app as appmod  # noqa: E402
+import llm as llm_mod  # noqa: E402
+from auth_helper import ensure_login  # noqa: E402
+
+client = TestClient(appmod.app)
+client.__enter__()
+ensure_login(client)
+
+MATH_HASH = """#卡号 1
+#题目
+11. 已知△ABC～△DEF，∠A=90°，求∠D 的度数
+#配图
+无
+#孩子的手写答案
+90°
+#这道题的正确答案
+90°
+#批复
+正确
+#题目解析
+相似三角形对应角相等，∠D=∠A=90°。
+#题目知识点
+相似三角形、角度
+#卡号 2
+#题目
+12. 黄金分割数是多少？用分数表示
+#配图
+无
+#孩子的手写答案
+(√5−1)/2
+#这道题的正确答案
+$\\frac{\\sqrt{5}-1}{2}$
+#批复
+正确
+#题目解析
+黄金数 (√5−1)/2≈0.618，也可写作 $\\frac{\\sqrt{5}-1}{2}$。
+#题目知识点
+黄金分割、根号
+#卡号 3
+#题目
+13. 计算：√2×√3÷√6+π−3.14±0.01，x²+2x+1=0 的解 x₁，x₂ 是多少？½+¼=？
+#配图
+无
+#孩子的手写答案
+1+0+（-1），¾
+#这道题的正确答案
+1，x₁=x₂=−1，¾
+#批复
+做错了
+#题目解析
+√2×√3÷√6=1；x²+2x+1=(x+1)²=0 得 x₁=x₂=−1；½+¼=¾。
+#题目知识点
+根式运算、一元二次方程、分数加法
+"""
+
+
+def _img_bytes():
+    b = io.BytesIO()
+    Image.frombytes("RGB", (100, 100), os.urandom(100 * 100 * 3)).save(b, "JPEG")
+    return b.getvalue()
+
+
+def test_hash_parse_keeps_math_symbols_verbatim():
+    """# 解析原样保留符号：△ ～ ∠ ° √ π ± × ÷ ² ³、分数、LaTeX 一个不少。"""
+    items = llm_mod._parse_hash_paper(MATH_HASH)
+    assert len(items) == 3
+    q1, q2, q3 = items
+    assert q1["question_text"] == "11. 已知△ABC～△DEF，∠A=90°，求∠D 的度数"
+    assert q1["explanation"] == "相似三角形对应角相等，∠D=∠A=90°。"
+    assert q2["correct_answer"] == "$\\frac{\\sqrt{5}-1}{2}$"
+    assert q2["student_answer"] == "(√5−1)/2"
+    assert "(√5−1)/2≈0.618" in q2["explanation"]
+    assert "√2×√3÷√6+π−3.14±0.01" in q3["question_text"]
+    assert "x²+2x+1=0" in q3["question_text"] and "x₁，x₂" in q3["question_text"]
+    assert q3["correct_answer"] == "1，x₁=x₂=−1，¾"
+    assert q3["topic_knowledge_points"] == ["根式运算", "一元二次方程", "分数加法"]
+
+
+def test_normalize_keeps_math_symbols_verbatim():
+    """规范化不丢符号：题干/答案/正确答案/解析/知识点原样过。"""
+    items = [llm_mod._normalize_recognize_item(x)
+             for x in llm_mod._parse_hash_paper(MATH_HASH)]
+    assert len(items) == 3
+    assert items[1]["correct_answer"] == "$\\frac{\\sqrt{5}-1}{2}$"
+    assert items[2]["explanation"].startswith("√2×√3÷√6=1")
+    assert items[0]["student_answer"] == "90°"
+
+
+def _clean(profile):
+    with appmod.conn() as c:
+        qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
+        for qid in qids:
+            for tbl in ("question_knowledge_points", "ai_tasks", "review_hints", "reviews",
+                        "ai_qa", "admin_reviews", "attachments"):
+                c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
+            c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
+        c.execute("DELETE FROM questions WHERE variant_of IN (SELECT id FROM questions WHERE profile_id=?)", (profile,))
+        c.execute("DELETE FROM questions WHERE profile_id=?", (profile,))
+        c.execute("DELETE FROM review_sessions WHERE profile_id=?", (profile,))
+        c.execute("DELETE FROM paper_jobs WHERE profile_id=?", (profile,))
+
+
+def _paper_ok(*a, **k):
+    async def _f(*a, **k):
+        parsed = llm_mod._parse_hash_paper(MATH_HASH)
+        items = [llm_mod._normalize_recognize_item(x) for x in parsed]
+        return {"questions": items, "recognition_warnings": [], "ai_raw_json": MATH_HASH,
+                "vision_model_used": "x"}
+    return _f
+
+
+def test_symbols_survive_db_round_trip(monkeypatch):
+    """入库 + API 展示：符号/分数经整页同步入口进库，DB 和接口返回一字不差。"""
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper", _paper_ok())
+    _clean(1)
+    r = client.post("/api/questions/paper-entry", data={"profile": 1, "subject": "数学"},
+                    files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["recognized_count"] == 3, body
+    qs = body["questions"]
+    assert qs[0]["question_text"] == "11. 已知△ABC～△DEF，∠A=90°，求∠D 的度数"
+    assert qs[1]["correct_answer"] == "$\\frac{\\sqrt{5}-1}{2}$"
+    assert qs[1]["student_answer"] == "(√5−1)/2"
+    assert qs[2]["question_text"].startswith("13. 计算：√2×√3÷√6+π−3.14±0.01")
+    assert "x₁=x₂=−1" in qs[2]["correct_answer"]
+    with appmod.conn() as c:
+        rows = c.execute("SELECT question_text, student_answer, correct_answer, explanation "
+                         "FROM questions WHERE profile_id=1 ORDER BY id").fetchall()
+    assert len(rows) == 3
+    assert rows[1]["correct_answer"] == "$\\frac{\\sqrt{5}-1}{2}$"
+    assert rows[2]["question_text"].startswith("13. 计算：√2×√3÷√6+π−3.14±0.01")
+    assert "√2×√3÷√6=1" in rows[2]["explanation"]
+
+
+def test_fraction_answer_survives_review_round_trip(monkeypatch):
+    """重做对照：孩子提交的分数答案原样存进 reviews，不丢分子分母。"""
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper", _paper_ok())
+    _clean(1)
+    r = client.post("/api/questions/paper-entry", data={"profile": 1, "subject": "数学"},
+                    files={"file": ("t.jpg", _img_bytes(), "image/jpeg")})
+    assert r.status_code == 200, r.text
+    qid = r.json()["questions"][1]["id"]
+    with appmod.conn() as c:
+        c.execute("UPDATE questions SET recognition_status='confirmed', "
+                  "collection_status='collected', review_status='pending' WHERE id=?", (qid,))
+    r = client.post("/api/review/start", json={"profile": 1})
+    assert r.status_code == 200, r.text
+    sess = r.json()
+    session_id = sess.get("session_id") or sess.get("id")
+    assert session_id, sess
+    frac = "$\\frac{\\sqrt{5}-1}{2}$"
+    r = client.post("/api/review/answer", json={
+        "question_id": qid, "profile": 1, "session_id": session_id,
+        "result": "correct", "answer_text": frac,
+        "idempotency_key": f"frac-{qid}-{time.time_ns()}"})
+    assert r.status_code == 200, r.text
+    with appmod.conn() as c:
+        row = c.execute("SELECT answer_text FROM reviews WHERE question_id=? "
+                        "ORDER BY id DESC LIMIT 1", (qid,)).fetchone()
+    assert row and row[0] == frac
+
+
+def test_frontend_renders_math_without_losing_text():
+    """前端展示：KaTeX 只渲染 $...$ 公式、失败留原文；esc 转义引号不丢字。
+    （静态检查：tex() 有 try/catch、mathHtml 就是 esc、$ 分隔符成对出现。）"""
+    html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                             "static/index.html"), encoding="utf-8").read()
+    assert "renderMathInElement(el,{delimiters:" in html
+    assert "try{ renderMathInElement" in html
+    assert "function mathHtml(t){ return esc(t); }" in html

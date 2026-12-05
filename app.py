@@ -285,10 +285,21 @@ async def _process_ai_tasks_once():
     return True
 
 
+def _job_progress_cb(job_id):
+    """流式整页识别的进度回调：每出一张卡就回写 paper_jobs.question_ids，
+    前端轮询 /api/questions/paper-entry-status 时能看到已出的卡。"""
+    async def _cb(qids):
+        with conn() as c:
+            c.execute("UPDATE paper_jobs SET question_ids=? WHERE id=?",
+                      (json.dumps(list(qids), ensure_ascii=False), job_id))
+    return _cb
+
+
 async def _process_paper_jobs_once():
-    """Worker 处理一个待处理的整页识别任务：调 vision_recognize_paper
-    （整页预算 150 秒，请求里等不起、放后台跑），认出的题逐道插草稿；
-    失败只留一张 failed 卡（卡上可重试识别）。
+    """Worker 处理一个待处理的整页识别任务：流式认（vision_recognize_paper_stream，
+    整页预算 150 秒，请求里等不起、放后台跑），卡一张一张插草稿、每出一张
+    就回写 paper_jobs.question_ids，前端轮询能看到已出的卡；失败只留一张
+    failed 卡（卡上可重试识别）。
     返回 True=处理了一个，False=无待处理。"""
     with conn() as c:
         row = c.execute("SELECT * FROM paper_jobs WHERE status='pending' ORDER BY created_at LIMIT 1").fetchone()
@@ -311,9 +322,10 @@ async def _process_paper_jobs_once():
         size = (sub / name).stat().st_size
     except OSError:
         size = 0
-    rows, warnings, status = await _paper_recognize_and_insert(
+    rows, warnings, status = await _paper_recognize_and_insert_stream(
         prof, job["profile_id"], job["subject"], sub, name, job["image_rel"],
-        job["orientation_status"] or "ok", _large_image_warning(size))
+        job["orientation_status"] or "ok", _large_image_warning(size),
+        on_progress=_job_progress_cb(job["id"]))
     qids = [r["id"] for r in rows if r.get("id")]
     with conn() as c:
         if status == "failed":
@@ -2202,6 +2214,8 @@ class SettingsBody(BaseModel):
     deepseek_vision_model: str | None = None
     deepseek_vision_fallback_model: str | None = None
     deepseek_text_model: str | None = None
+    # 识别时思考（2026-12-05 20:05 Tristan 定）：on=带思考，off=不带思考（默认）
+    vision_thinking: str | None = None
 
 
 @app.get("/api/settings")
@@ -2214,6 +2228,8 @@ def update_settings(body: SettingsBody, _user=Depends(current_user)):
     data = body.model_dump(exclude_none=True)
     if data.get("llm_provider") not in (None, "glm", "deepseek"):
         raise HTTPException(400, "llm_provider 只能是 glm/deepseek")
+    if data.get("vision_thinking") not in (None, "on", "off"):
+        raise HTTPException(400, "vision_thinking 只能是 on/off")
     for k, v in data.items():
         # Key 为空串表示“不改”（前端留空=保留已存 Key）；模型名等空串也视为不改，
         # 只有视觉备用模型例外：空串=清掉，恢复默认兜底链（前端清掉字段时要能存住）。
@@ -3504,40 +3520,129 @@ async def _paper_recognize_and_insert(prof, profile, subject, sub, name, rel,
     rows = []
     with conn() as c:
         for item in res["questions"]:
-            # 整页图不存作原图（original_image 留空）；题目自己的配图按
-            # figure_bbox 另裁、存 figure_images，没有配图/截不出来就不建图；
-            # AI 给的题目、答案、批复、错因、知识点原样归类进卡，缺的留空，
-            # 不建分析任务补字段、不补步骤（2026-12-04 23:53 Tristan 定分工）。
-            q = _insert_single_draft(c, profile, subject, rel, orient_status,
-                                     store_as_source=True)
-            d = _apply_recognize_result(c, q, item, ai_raw, prof)
-            # 整页视觉一次已给齐错因/知识点/解析，不再有后台分析任务要等：
-            # analysis_status 直接记 success——否则 _insert_single_draft 留下的
-            # 'pending' 会让卡上一直显示“AI 分析中：稍后自动补上”，而整页识别
-            # 路径根本不建 analysis 任务，永远等不到（2026-12-05 真机实测）。
-            # 只改整页路径：单题上传/重识别路径仍走确认时建任务的老流程不动。
-            c.execute("UPDATE questions SET analysis_status='success' WHERE id=?", (q["id"],))
-            d["analysis_status"] = "success"
-            # 题目自己的配图按 AI 给的区域从整页图截出来存 figure_images
-            # （一道题可多张配图：figure_bboxes 有多个框就逐个裁，都存进列表）。
-            _fig_boxes = list(item.get("figure_bboxes") or [])
-            if not _fig_boxes and item.get("figure_bbox"):
-                _fig_boxes = [item["figure_bbox"]]
-            _fig_rels = []
-            for _fig in _fig_boxes[:5]:
-                fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
-                fig_path = _crop_region(sub / name, _fig, fig_dst)
-                if fig_path is None:
-                    continue
-                frel = f"{profile}/{fig_path.name}"
-                _fig_rels.append(frel)
-                c.execute("INSERT INTO attachments (question_id, file_path, file_type) "
-                          "VALUES (?,?,'figure')", (q["id"], frel))
-            if _fig_rels:
-                c.execute("UPDATE questions SET figure_images=? WHERE id=?",
-                          (json.dumps(_fig_rels, ensure_ascii=False), q["id"]))
-                d["figure_images"] = _fig_rels
-            rows.append(d)
+            rows.append(_insert_paper_card(c, prof, profile, subject, sub, name,
+                                           rel, orient_status, item, ai_raw))
+    asyncio.create_task(_ai_worker_kick())
+    if large_warning:
+        warnings.append(large_warning)
+    return rows, warnings, "draft"
+
+
+def _insert_paper_card(c, prof, profile, subject, sub, name, rel, orient_status,
+                       item, ai_raw):
+    """整页识别出一道题就插一道草稿（同步和流式共用）：题目自己的配图按
+    figure_bbox 另裁另存（只为卡片里显示配图，识别时传的是原图、不动图）。
+    AI 给的题目、答案、批复、错因、知识点原样归类进卡，缺的留空，不建分析
+    任务补字段、不补步骤（2026-12-04 23:53 Tristan 定分工）。
+    返回更新后的行 dict。"""
+    # 整页图不存作原图（original_image 留空）；题目自己的配图按 figure_bbox
+    # 另裁、存 figure_images，没有配图/截不出来就不建图；
+    # AI 给的题目、答案、批复、错因、知识点原样归类进卡，缺的留空，
+    # 不建分析任务补字段、不补步骤（2026-12-04 23:53 Tristan 定分工）。
+    q = _insert_single_draft(c, profile, subject, rel, orient_status,
+                             store_as_source=True)
+    d = _apply_recognize_result(c, q, item, ai_raw, prof)
+    # 整页视觉一次已给齐错因/知识点/解析，不再有后台分析任务要等：
+    # analysis_status 直接记 success——否则 _insert_single_draft 留下的
+    # 'pending' 会让卡上一直显示“AI 分析中：稍后自动补上”，而整页识别
+    # 路径根本不建 analysis 任务，永远等不到（2026-12-05 真机实测）。
+    # 只改整页路径：单题上传/重识别路径仍走确认时建任务的老流程不动。
+    c.execute("UPDATE questions SET analysis_status='success' WHERE id=?", (q["id"],))
+    d["analysis_status"] = "success"
+    # 题目自己的配图按 AI 给的区域从整页图截出来存 figure_images
+    # （一道题可多张配图：figure_bboxes 有多个框就逐个裁，都存进列表）。
+    _fig_boxes = list(item.get("figure_bboxes") or [])
+    if not _fig_boxes and item.get("figure_bbox"):
+        _fig_boxes = [item["figure_bbox"]]
+    _fig_rels = []
+    for _fig in _fig_boxes[:5]:
+        fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
+        fig_path = _crop_region(sub / name, _fig, fig_dst)
+        if fig_path is None:
+            continue
+        frel = f"{profile}/{fig_path.name}"
+        _fig_rels.append(frel)
+        c.execute("INSERT INTO attachments (question_id, file_path, file_type) "
+                  "VALUES (?,?,'figure')", (q["id"], frel))
+    if _fig_rels:
+        c.execute("UPDATE questions SET figure_images=? WHERE id=?",
+                  (json.dumps(_fig_rels, ensure_ascii=False), q["id"]))
+        d["figure_images"] = _fig_rels
+    return d
+
+
+async def _paper_recognize_and_insert_stream(prof, profile, subject, sub, name, rel,
+                                             orient_status="ok", large_warning=None,
+                                             on_progress=None):
+    """整页识别流式版（2026-12-05 20:06 Tristan 定：流式回显）：边认边插草稿，
+    每出一张卡就调 on_progress([已插的 id 列表])，Worker 据此回写 paper_jobs，
+    前端轮询能看到已出的卡、不用等全量。同一卡号的纠正卡更新已插的那行，
+    不新建（以后一张为准）。
+    失败且一张都没出时走老路（只留一张 failed 卡）；中途失败且已出卡时保留
+    已出的卡 + 警告，返回 ('draft')——不丢已出的卡。
+    流建不起来（提供商不支持 stream 等）且一张都没出时，退回非流式全量识别。
+    成功返回 (rows, warnings, 'draft')；失败返回 ([failed], [warning], 'failed')。"""
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        cands = [n for _, n in _kp_candidates(c, subject, prof["grade"])]
+        err_types = _error_types(c)
+    rows = []
+    seen_no = {}  # card_no -> rows 里的下标（纠正卡更新用）
+    ai_raw = ""
+    warnings = []
+    try:
+        async for kind, payload in llm_mod.vision_recognize_paper_stream(
+                str(sub / name), subject=subject, grade=prof["grade"],
+                config=cfg, candidate_kps=cands, error_types=err_types):
+            if kind == "done":
+                warnings = payload.get("recognition_warnings") or []
+                ai_raw = payload.get("ai_raw_json") or ""
+                continue
+            item = payload
+            no = (item.get("card_no") or "").strip()
+            with conn() as c:
+                if no and no in seen_no:
+                    # 纠正卡：更新已插的那行（文字字段重写），不新建、不重裁配图
+                    qid = rows[seen_no[no]]["id"]
+                    q = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+                    d = _apply_recognize_result(c, q, item, ai_raw, prof)
+                    c.execute("UPDATE questions SET analysis_status='success' WHERE id=?", (qid,))
+                    d["analysis_status"] = "success"
+                    rows[seen_no[no]] = d
+                else:
+                    d = _insert_paper_card(c, prof, profile, subject, sub, name,
+                                           rel, orient_status, item, ai_raw)
+                    if no:
+                        seen_no[no] = len(rows)
+                    rows.append(d)
+            if on_progress:
+                await on_progress([r["id"] for r in rows])
+    except Exception as e:
+        if not rows:
+            # 一张都没出：流建不起来也可能是提供商不支持 stream，退回非流式
+            try:
+                return await _paper_recognize_and_insert(
+                    prof, profile, subject, sub, name, rel, orient_status, large_warning)
+            except Exception:
+                pass
+            msg = str(e)
+            if "超时" in msg:
+                warning = "整页识别超时，请点“重试识别”，不要重新拍（150 秒内没认完）"
+            elif "限流 429" in msg:
+                warning = f"GLM 限流了（429），等一两分钟再点“重试识别”，不要连点（{msg}）"
+            else:
+                warning = f"整页识别失败：{msg}，请手动填写"
+            with conn() as c:
+                q = _insert_single_draft(c, profile, subject, rel, orient_status)
+                d = _mark_draft_failed(c, q["id"], warning)
+            d = _with_analysis_block(d)
+            return [d], [warning] + ([large_warning] if large_warning else []), "failed"
+        warnings = warnings + [f"识别中途失败（{e}），已出 {len(rows)} 张卡，请核对后手动补剩下的"]
+    if ai_raw:
+        # 流式插卡时 ai_raw 还没全，收尾统一补成完整原文
+        with conn() as c:
+            for r in rows:
+                c.execute("UPDATE questions SET ai_raw_json=? WHERE id=?", (ai_raw, r["id"]))
     asyncio.create_task(_ai_worker_kick())
     if large_warning:
         warnings.append(large_warning)

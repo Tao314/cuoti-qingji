@@ -221,6 +221,75 @@ def test_frontend_paper_entry_goes_async():
     assert "setTimeout(r,3000)" in html
 
 
+def test_frontend_streaming_banner_and_thinking_option():
+    """流式回显提醒 + 思考选项（2026-12-05 20:05/20:06 Tristan 定）：
+    生成中提示“卡片还在生成中，已出 X 张，请稍等，不要离开页面”；
+    设置里有“识别时思考”选项（默认不带思考），前后端都接 vision_thinking。"""
+    html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                             "static/index.html"), encoding="utf-8").read()
+    assert "卡片还在生成中，已出 ${n} 张，请稍等，不要离开页面" in html
+    assert "_paperStreamingHtml" in html
+    assert 'id="s-thinking"' in html
+    assert "不带思考（默认，更快）" in html and "带思考（更慢，可能更准）" in html
+    assert "vision_thinking" in html
+
+
+def _paper_stream_slow(*a, **k):
+    """流式 mock：先出一张卡、停 2 秒、再出一张卡、结束；证明轮询中途能看到已出的卡。"""
+    async def _gen(*a, **k):
+        yield ("card", _single_item())
+        await asyncio.sleep(2)
+        yield ("card", _single_item(question_text="第二题：3+4=?", student_answer="",
+                                    correct_answer="7", is_wrong=True,
+                                    options=["A. 6", "B. 7"], error_type="待判断",
+                                    error_type_secondary="", error_reason="",
+                                    knowledge_points=[], solution_steps=[],
+                                    answer_status="not_applicable"))
+        yield ("done", {"questions": [], "recognition_warnings": [],
+                        "ai_raw_json": "{}", "vision_model_used": "x"})
+    return _gen
+
+
+def test_worker_streams_cards_incrementally(monkeypatch):
+    """Worker 流式认：第一张卡插完后、第二张卡还没出时，轮询已能看到 1 张卡
+    （status=processing、recognized_count=1），不用等全量；跑完 success 共 2 张。"""
+    import threading
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper_stream", _paper_stream_slow())
+    _clean(1)
+    data = _img_bytes()
+    sub = appmod.UPLOAD_DIR / "1"
+    sub.mkdir(exist_ok=True)
+    name = "unit-test-paper-stream.jpg"
+    (sub / name).write_bytes(data)
+    with appmod.conn() as c:
+        cur = c.execute("INSERT INTO paper_jobs (profile_id, subject, image_rel, orientation_status) "
+                        "VALUES (1,'数学',?, 'ok')", (f"1/{name}",))
+        job_id = cur.lastrowid
+    t = threading.Thread(target=lambda: asyncio.run(appmod._process_paper_jobs_once()))
+    t.start()
+    try:
+        # 2 秒窗口内轮询，等 processing + 1 张卡出现
+        seen_partial = False
+        deadline = time.time() + 4
+        while time.time() < deadline:
+            r = client.get(f"/api/questions/paper-entry-status?job_id={job_id}")
+            assert r.status_code == 200, r.text
+            st = r.json()
+            if st["status"] == "processing" and st["recognized_count"] == 1:
+                seen_partial = True
+                break
+            if st["status"] == "success":
+                break
+            time.sleep(0.2)
+        assert seen_partial, "流式中途没看到已出的 1 张卡"
+    finally:
+        t.join(timeout=15)
+    st = _poll_status(job_id)
+    assert st["status"] == "success", st
+    assert st["recognized_count"] == 2
+    assert len(st["question_ids"]) == 2
+
+
 def test_sync_paper_entry_still_works(monkeypatch):
     """同步口子保留（桌面端/测试/兼容）：直接调仍一次返回 2 道草稿。"""
     _mock_llm(monkeypatch)

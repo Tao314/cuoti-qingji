@@ -298,6 +298,8 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <label>视觉模型名</label><input id="s-vision" placeholder="glm-5.3-flash">
       <label>视觉备用模型（可选）</label><input id="s-vision-fallback" placeholder="留空=自动兜底：主模型 429 时依次换 glm-4.6v-flash、glm-4v-flash、glm-4.1v-thinking-flash；填一个模型名则只用它作备用">
       <label>文本模型名</label><input id="s-text" placeholder="glm-4.7-flash">
+      <label>识别时思考</label><select id="s-thinking"><option value="off">不带思考（默认，更快）</option><option value="on">带思考（更慢，可能更准）</option></select>
+      <p class="muted">整页识别和单题识别都走这个设置，改了就生效（默认不带思考，和网页版一致）。</p>
       <button id="btn-save-settings" onclick="saveSettings()">保存设置</button>
       <button class="ghost" id="btn-test-settings" onclick="testSettings()">测试连接</button>
       <p id="settings-status" class="muted"></p>
@@ -1242,6 +1244,7 @@ async function loadSettings(){ const s=await api('/api/settings');
   $('s-vision').value=p==='deepseek'?(s.deepseek_vision_model||''): (s.glm_vision_model||'');
   $('s-vision-fallback').value=p==='deepseek'?(s.deepseek_vision_fallback_model||''): (s.glm_vision_fallback_model||'');
   $('s-text').value=p==='deepseek'?(s.deepseek_text_model||''): (s.glm_text_model||'');
+  $('s-thinking').value=s.vision_thinking||'off';
   $('s-glm-masked').textContent=s.glm_api_key||'未填';
   $('s-ds-masked').textContent=s.deepseek_api_key||'未填';
   loadPrompts(); loadKids(); }  // 孩子管理在设置页恢复：进设置页即拉孩子列表（新增/改名/改学科/停用/删除）
@@ -1280,6 +1283,7 @@ async function saveSettings(){ const p=$('s-provider').value; const b={llm_provi
   if($('s-vision').value) b[p+'_vision_model']=$('s-vision').value;
   b[p+'_vision_fallback_model']=($('s-vision-fallback').value||'').trim();  // 空串=清掉，恢复默认兜底链
   if($('s-text').value) b[p+'_text_model']=$('s-text').value;
+  b.vision_thinking=$('s-thinking').value||'off';
   await withBtn($('btn-save-settings'),async()=>{ await api('/api/settings',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   $('settings-status').textContent='已保存。Key 已加密存服务端，页面不显示完整 Key。'; $('s-glm-key').value=''; $('s-ds-key').value=''; loadSettings(); }); }
 async function testSettings(){ const btn=$('btn-test-settings'); const orig=btn?btn.textContent:'测试连接';
@@ -1431,6 +1435,13 @@ async function directEntryUpload(url,inputId,btnId,progress){
 function _showEntryResults(){ const res=$('entry-results'); if(res) res.style.display='block'; }
 function _paperProgressHtml(elapsedSec){
   return `<p>正在识别整页试卷…已用 ${elapsedSec} 秒，预计最长约 150 秒（2 分半）。</p><p class="warn">请不要离开页面，识别完自动出现题卡；也可以先去做别的，回来刷新页面看（轮询最长 5 分钟，超时也不丢）。</p>`; }
+// 流式回显（2026-12-05 20:06 Tristan 定）：卡片还在生成中要明确提示已出
+// 几张，别让用户以为出了一张就是全部；全部生成完提示消失、再显示完整总览。
+function _paperStreamingHtml(elapsedSec, questions){
+  const qs=questions||[]; const n=qs.length;
+  let h=`<p>卡片还在生成中，已出 ${n} 张，请稍等，不要离开页面。</p><p class="muted">正在识别整页试卷…已用 ${elapsedSec} 秒，预计最长约 150 秒（2 分半）。识别完自动出现完整总览；也可以先去做别的，回来刷新页面看（轮询最长 5 分钟，超时也不丢）。</p>`;
+  if(n) h+=`<div style="border-top:1px solid #EAECF0;margin-top:8px">`+qs.map((q,i)=>`<div style="padding:8px 0;border-bottom:1px solid #EAECF0"><b>第 ${i+1} 张${q.card_no?' · 卡号 '+esc(q.card_no):''}</b> · ${wrongText(q)}<div>${esc((q.question_text||'（空）').slice(0,120))}${(q.question_text||'').length>120?'…':''}</div><div class="muted">孩子答案：${esc(q.student_answer||'（空）')}　|　正确答案：${esc(q.correct_answer||'（空）')}</div></div>`).join('')+`</div>`;
+  return h; }
 async function paperEntryUploadAsync(inputId,btnId,progress,filesArg){
   const files=(filesArg&&filesArg.length)?[...filesArg]:((()=>{ const inp=$(inputId); return inp&&inp.files?[...inp.files]:[]; })());
   const btn=$(btnId); if(btn&&btn.disabled) return; if(btn) btn.disabled=true;
@@ -1448,7 +1459,7 @@ async function paperEntryUploadAsync(inputId,btnId,progress,filesArg){
       catch(e){ netErrs++; if(netErrs>=5) throw e; continue; }
       if(st.status==='success'){ renderUploadFeedback([],[],st.recognition_warnings||[]); if((st.question_ids||[]).length) setBatchView(st.question_ids); else show('home'); return; }
       if(st.status==='failed'){ if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(st.message||'整页识别失败，请点重试识别，不要重新拍')+'</p></div>'; show('home'); return; }
-      if(fbEl) fbEl.innerHTML='<div class="card">'+_paperProgressHtml(Math.round((Date.now()-t0)/1000))+'</div>';
+      if(fbEl){ fbEl.innerHTML='<div class="card">'+_paperStreamingHtml(Math.round((Date.now()-t0)/1000), st.questions||[])+'</div>'; tex(fbEl); }
     }
     if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">识别还在后台跑（超过 5 分钟），请刷新页面查看，认出的题会自动出现，不用重新传。</p></div>'; show('home');
   }catch(e){ const m=e.message||'';

@@ -229,7 +229,7 @@ def test_paper_prompt_regression_no_extras(monkeypatch, tmp_path):
     assert len(captured) == 1
     messages, timeout, kw = captured[0]
     assert timeout == llm_mod.PAPER_VISION_TIMEOUT == 150.0
-    assert kw.get("thinking") == "default"
+    assert kw.get("thinking") is None  # 整页也关思考（2026-12-05 20:04 Tristan 定）：不再传 thinking="default"，走关思考默认
     # 只发一条 user 消息，没有 system 消息
     assert len(messages) == 1
     assert messages[0]["role"] == "user"
@@ -251,7 +251,7 @@ def test_paper_prompt_regression_no_extras(monkeypatch, tmp_path):
 
 def test_paper_sends_original_image_once_no_strips(monkeypatch, tmp_path):
     """原图直传：1170x2080 的竖长页只调一次，传的就是原图字节，不切条；
-    思考走默认、detail=original；候选知识点不进消息；超时是整页预算 150 秒。"""
+    思考关（和单题一致）、detail=original；候选知识点不进消息；超时是整页预算 150 秒。"""
     data = _img_bytes()
     img = tmp_path / "p.jpg"
     img.write_bytes(data)
@@ -268,7 +268,7 @@ def test_paper_sends_original_image_once_no_strips(monkeypatch, tmp_path):
     assert len(captured) == 1
     messages, timeout, kw = captured[0]
     assert timeout == llm_mod.PAPER_VISION_TIMEOUT == 150.0
-    assert kw.get("thinking") == "default"
+    assert kw.get("thinking") is None  # 整页也关思考（2026-12-05 20:04 Tristan 定）：不再传 thinking="default"，走关思考默认
     user_text = messages[0]["content"][0]["text"]
     assert user_text == TRISTAN_PAPER_PROMPT
     assert "cnk_1" not in user_text and "声音的高低" not in user_text

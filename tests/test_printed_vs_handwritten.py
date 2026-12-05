@@ -246,15 +246,16 @@ def test_ask_uses_text_only(monkeypatch):
 def test_image_url_only_in_vision_extract_and_test_ping():
     """静态锁：全站只有第一阶段识别（vision_extract）、第一步切题
     （vision_slice_regions）、第二步单题识别（vision_recognize_card，
-    只发单题切片图）、整页识别（vision_recognize_paper，只发整页试卷图）
+    只发单题切片图）、整页识别（vision_recognize_paper，只发整页试卷图）、
+    整页流式识别（vision_recognize_paper_stream，和非流式同一张整页图）
     和测试连接探针（test_ping，64x64 纯色小图）
     能发图，其他地方一律不许出现 image_url。"""
     src = Path(llm_mod.__file__).read_text()
-    # "image_url" 出现在 5 行里（每行 type + key 各一次），
+    # "image_url" 出现在 6 行里（每行 type + key 各一次），
     # 一行在第一阶段识别，一行在切题，一行在单题识别，一行在整页识别，
-    # 一行在测试连接探针
+    # 一行在整页流式识别，一行在测试连接探针
     lines = [ln for ln in src.splitlines() if "image_url" in ln]
-    assert len(lines) == 5, lines
+    assert len(lines) == 6, lines
     assert "data:image/png;base64,{PROBE_PNG_B64}" in src  # 探针图
     ve = src[src.index("async def vision_extract"):src.index("async def analyze_question")]
     assert "image_url" in ve
@@ -264,6 +265,8 @@ def test_image_url_only_in_vision_extract_and_test_ping():
     assert "image_url" in rc
     pp = src[src.index("async def _paper_recognize_once"):src.index("async def analyze_question")]
     assert "image_url" in pp  # 整页识别：原图直传，发图在 _paper_recognize_once
+    ps = src[src.index("async def vision_recognize_paper_stream"):src.index("async def analyze_question")]
+    assert "image_url" in ps  # 整页流式识别：和非流式同一张整页图
 
 
 # ---------- 4. 识别完成后页面不再显示原图 ----------

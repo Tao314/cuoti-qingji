@@ -142,5 +142,6 @@ def test_confirm_passes_captured_files_and_shows_waiting():
     assert "没有选中图片，上传没有发出去" in HTML
     # 预览认 HEIC 当图片（iPhone 照片默认 HEIC，Safari 能直接预览）
     assert "heic|heif" in HTML
-    # 轮询每 tick 刷新已用秒数
-    assert "_paperProgressHtml(Math.round((Date.now()-t0)/1000))" in HTML
+    # 轮询每 tick 刷新已用秒数 + 已出卡数（流式回显：生成中提示已出 X 张）
+    assert "_paperStreamingHtml(Math.round((Date.now()-t0)/1000), st.questions||[])" in HTML
+    assert "卡片还在生成中，已出 ${n} 张" in HTML

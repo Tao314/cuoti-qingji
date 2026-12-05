@@ -27,6 +27,8 @@ DEFAULTS = {
     "deepseek_vision_model": "deepseek-v4-flash-vision-exp",
     "deepseek_vision_fallback_model": "",
     "deepseek_text_model": "deepseek-chat",
+    # 识别时思考（2026-12-05 20:05 Tristan 定）：on=带思考，off=不带思考（默认）。
+    "vision_thinking": "off",
 }
 SECRET_KEYS = ("glm_api_key", "deepseek_api_key")
 # 环境变量名（仅作后备，生产用设置页）
@@ -42,6 +44,7 @@ ENV_FALLBACK = {
     "deepseek_vision_model": "DEEPSEEK_VISION_MODEL",
     "deepseek_vision_fallback_model": "DEEPSEEK_VISION_FALLBACK_MODEL",
     "deepseek_text_model": "DEEPSEEK_TEXT_MODEL",
+    "vision_thinking": "VISION_THINKING",
 }
 
 
@@ -119,6 +122,7 @@ def get_llm_config(provider: str | None = None) -> dict:
         "vision_model": get_setting(f"{p}_vision_model"),
         "vision_fallback_model": get_setting(f"{p}_vision_fallback_model"),
         "text_model": get_setting(f"{p}_text_model"),
+        "vision_thinking": get_setting("vision_thinking", "off"),
     }
 
 

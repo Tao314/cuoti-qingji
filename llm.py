@@ -458,6 +458,25 @@ async def _call(model, messages, base_url, api_key, timeout=TIMEOUT, json_mode=T
         return content
 
 
+def _thinking_extra_body(config, thinking=None):
+    """DeepSeek 思考开关（2026-12-05 20:05 Tristan 定：设置里可选手写
+    “带思考 / 不带思考”，默认不带思考；整页和单题识别都走这个设置）：
+    thinking=None=走设置（config["vision_thinking"]，"on"=带思考、
+    其他值=不带思考，默认 off）；"default"=不传 thinking 参数、走模型默认；
+    "disabled"=强制关思考。只对 DeepSeek 发 thinking 字段，GLM 不发。
+    返回 extra_body（None=不发）。"""
+    if thinking == "default":
+        return None
+    provider = ((config or {}).get("provider") or PROVIDER).lower()
+    if provider != "deepseek":
+        return None
+    if thinking == "disabled":
+        return {"thinking": {"type": "disabled"}}
+    if str((config or {}).get("vision_thinking") or "off").strip().lower() == "on":
+        return None
+    return {"thinking": {"type": "disabled"}}
+
+
 async def _vision_with_fallback(messages, config, total_timeout, max_models=None,
                               rate_limit_max_retries=0, rate_limit_backoff=None,
                               rate_limit_max_delay=None, max_tokens=None, thinking=None):
@@ -476,19 +495,10 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     chain = vision_fallback_chain(config)
     if max_models is not None:
         chain = chain[:max_models]
-    # P0（ChatGPT 评审发现）：DeepSeek deepseek-flash 默认开思考模式（强度 high），
-    # 可能是识别慢的主因；只对 DeepSeek 关思考（extra_body thinking disabled），
-    # GLM 不受影响。思考关了要先对比准确率再决定是否长期上线（见 README）。
-    # thinking 参数：None=沿用上面这条老规则（单题识别等求快的环节）；
-    # "default"=不传 thinking 参数、走模型默认（整页识别用这个；2026-12-04
-    # 20:22 Tristan 纠正：他直接用 DeepSeek 时也是不开深度思考的，思考开关
-    # 和系统一样、不是差异，别再把思考当原因——差异只剩提示词和模型参数，
-    # 图本身不动、原图直传）。
+    # thinking 参数见 _thinking_extra_body：None=走设置（默认不带思考），
+    # "default"=走模型默认（带思考），"disabled"=强制关思考。
     provider = ((config or {}).get("provider") or PROVIDER).lower()
-    if thinking == "default":
-        extra_body = None
-    else:
-        extra_body = ({"thinking": {"type": "disabled"}} if provider == "deepseek" else None)
+    extra_body = _thinking_extra_body(config, thinking)
     deadline = time.monotonic() + total_timeout
     last_err = None
     for model in chain:
@@ -517,6 +527,136 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
         if model != chain[0]:
             logger.info("视觉兜底成功，用到的模型：%s（主模型 %s 限流）", model, chain[0])
         return content, model
+    if last_err is not None:
+        raise LLMError(f"视觉模型全部限流（{len(chain)} 个都 429：{'、'.join(chain)}）：{last_err}")
+    raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
+
+
+async def _call_stream(model, messages, base_url, api_key, timeout=TIMEOUT,
+                       json_mode=True,
+                       rate_limit_max_retries=None, other_max_retries=None,
+                       rate_limit_backoff=None, rate_limit_max_delay=None,
+                       max_tokens=None, extra_body=None):
+    """流式 chat/completions（2026-12-05 20:06 Tristan 定：流式回显，卡一张
+    一张出、不用等全量）：发 stream:true，逐段 yield delta.content。
+    json_mode 只是兼容 _call 的签名，流式不发 response_format（视觉模型
+    常见不支持，整页输出本来就不是干净 JSON）。只认 content，
+    reasoning_content（带思考时）不 yield、不进卡片。
+    429 只在首个 chunk 前重试/换模型；流开始后出错直接抛（半截内容作废）。
+    timeout 是每次读块的上限（总预算由调用方按 PAPER_VISION_TIMEOUT 卡）。"""
+    if rate_limit_max_retries is None:
+        rate_limit_max_retries = RATE_LIMIT_MAX_RETRIES
+    if other_max_retries is None:
+        other_max_retries = MAX_RETRIES
+    if rate_limit_backoff is None:
+        rate_limit_backoff = RATE_LIMIT_BACKOFF
+    if not api_key:
+        raise LLMUnavailable("未配置 API Key（请在系统设置里填 Key）")
+    url = base_url.rstrip("/") + "/chat/completions"
+    payload = {"model": model, "messages": messages, "temperature": 0.2,
+               "stream": True,
+               **({"max_tokens": max_tokens} if max_tokens else {})}
+    if extra_body:
+        payload.update(extra_body)
+    rate_retries = 0
+    other_retries = 0
+    while True:
+        try:
+            async with httpx.AsyncClient(timeout=timeout) as client:
+                async with client.stream("POST", url,
+                                         headers={"Authorization": f"Bearer {api_key}"},
+                                         json=payload) as r:
+                    if r.status_code == 429:
+                        detail = ""
+                        try:
+                            detail = (await r.aread()).decode("utf-8", "ignore")[:200]
+                        except Exception:
+                            pass
+                        if rate_retries >= rate_limit_max_retries:
+                            raise LLMError(f"限流 429：{detail}。GLM 限流了，等一两分钟再点重试，不要连点")
+                        delay = _retry_after_seconds(r.headers)
+                        if delay is None:
+                            delay = rate_limit_backoff[min(rate_retries, len(rate_limit_backoff) - 1)]
+                        if rate_limit_max_delay is not None:
+                            delay = min(delay, rate_limit_max_delay)
+                        rate_retries += 1
+                        await asyncio.sleep(delay)
+                        continue
+                    if r.status_code != 200:
+                        detail = ""
+                        try:
+                            detail = (await r.aread()).decode("utf-8", "ignore")[:200]
+                        except Exception:
+                            pass
+                        raise LLMError(f"请求失败 {r.status_code}：{detail}，不重试")
+                    async for line in r.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if not data or data == "[DONE]":
+                            continue
+                        try:
+                            obj = json.loads(data)
+                        except Exception:
+                            continue
+                        choices = obj.get("choices") or []
+                        if not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        content = delta.get("content")
+                        if content:
+                            yield content
+                    return
+        except (httpx.TimeoutException, httpx.TransportError) as e:
+            if other_retries >= other_max_retries:
+                raise LLMError(f"LLM 调用失败：超时/网络错误：{e}") from e
+            other_retries += 1
+            continue
+
+
+async def _vision_with_fallback_stream(messages, config, total_timeout, max_models=None,
+                                       rate_limit_max_retries=0, rate_limit_backoff=None,
+                                       rate_limit_max_delay=None, max_tokens=None, thinking=None):
+    """流式视觉调用（_vision_with_fallback 的流式版）：先 yield ("model", 模型名)，
+    再逐段 yield ("text", 增量文本)。429 没出首个 chunk 就换下一个模型；
+    流开始后出错直接抛。thinking 走 _thinking_extra_body（默认不带思考）。"""
+    base_url, api_key = config["base_url"], config["api_key"]
+    chain = vision_fallback_chain(config)
+    if max_models is not None:
+        chain = chain[:max_models]
+    extra_body = _thinking_extra_body(config, thinking)
+    deadline = time.monotonic() + total_timeout
+    last_err = None
+    for model in chain:
+        remaining = deadline - time.monotonic()
+        if remaining <= 1:
+            break
+        try:
+            started = False
+            async for chunk in _call_stream(
+                    model, messages, base_url, api_key,
+                    timeout=remaining, json_mode=False,
+                    rate_limit_max_retries=rate_limit_max_retries,
+                    other_max_retries=0,
+                    rate_limit_backoff=rate_limit_backoff,
+                    rate_limit_max_delay=rate_limit_max_delay,
+                    max_tokens=max_tokens, extra_body=extra_body):
+                if not started:
+                    started = True
+                    yield ("model", model)
+                yield ("text", chunk)
+            if not started:
+                # 空流（没出任何内容）：当作该模型没返回，走下一个模型
+                continue
+            if model != chain[0]:
+                logger.info("视觉兜底成功，用到的模型：%s（主模型 %s 限流）", model, chain[0])
+            return
+        except LLMError as e:
+            if "429" not in str(e) or started:
+                raise
+            last_err = e
+            logger.warning("视觉模型 %s 限流 429，换下一个模型再试：%s", model, e)
+            continue
     if last_err is not None:
         raise LLMError(f"视觉模型全部限流（{len(chain)} 个都 429：{'、'.join(chain)}）：{last_err}")
     raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
@@ -687,8 +827,8 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     最多试 2 个模型、429 同一模型只重试 1 次等 5 秒，免得整轮拖到两三分钟、前端
     先等到 HTTP 504；默认 False（测试连接等其他路径）：总预算 60 秒、整条兜底链、
     429 不重试同一模型。输出上限 VISION_MAX_TOKENS=3000（先测 3000）。
-    DeepSeek 视觉默认关思考模式（extra_body thinking disabled，见
-    _vision_with_fallback），GLM 不受影响。"""
+    DeepSeek 视觉思考走设置（默认不带思考，见 _thinking_extra_body），
+    GLM 不受影响。"""
     provider = (provider or (config or {}).get("provider") or PROVIDER).lower()
     if config:
         base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
@@ -1315,7 +1455,10 @@ def _parse_hash_paper(raw):
         s = line.strip()
         if not s.startswith("#"):
             return None, None
-        rest = s[1:].lstrip()
+        # 容忍 markdown 二级标题写法（"## 卡号：1" / "## 题目"，2026-12-05
+        # 数学卷实报：AI 有时用 ## 开头，单 # 和 ## 都认；"## 一、…"这种
+        # 章节标题仍不认（下面 markdown 标题分支会跳过）。
+        rest = s.lstrip("#").lstrip()
         for name, key in _HASH_MARKERS:
             if rest == name or rest.startswith(name) and rest[len(name):len(name) + 1] in ("", " ", "：", ":", "，", ","):
                 content = rest[len(name):].lstrip(" ：:，,").strip()
@@ -1395,6 +1538,58 @@ def _parse_hash_paper(raw):
     return cards
 
 
+# 自由文本题号行：行首题号开一道题（2026-12-05 数学 11–15 题实报：AI
+# 先写了一段“图片文字与图示信息摘录”再列题，没用 #卡号、JSON 也坏了）。
+# 只认行首题号：可选 "- " / "## " 前缀、可选“第”、数字后必须跟 . 、 ． ：
+# 之一；"." 后必须有空格（"12.5" 是小数不是题号）；"第 11—15 题"（—
+# 不是分隔符）、"第 16 题图"（题后不是分隔符）、"(1) ..."（小题序号在
+# 括号里）、"⑩(4)②" 都不认，不误切。
+# 数学符号（△ ～ ∠ ° √ π ± × ÷ ² ³ / $ \ { } 等）都在内容里，原样保留。
+_FREE_TEXT_HEAD = re.compile(
+    r"^[#\-•·*\s]{0,4}(?:第\s*)?(\d{1,3})\s*(?:题\s*)?"
+    r"(?:[.]\s+|[、．：:]\s*)(.+)$")
+
+
+def _parse_free_text_paper(raw):
+    """自由文本兜底解析：AI 没按 #卡号 / JSON 回卡片、而是先写摘录再按题号
+    列题时，按行首题号切卡（每道只有题干，答案/判对留空，等家长核对补填；
+    卡号记题号，方便去重和核对）。只有题干、不要编答案——系统不替 AI 补。
+    切不出任何题返回 []（调用方再判整页失败）。"""
+    if not raw or not isinstance(raw, str):
+        return []
+    cards, cur = [], None
+
+    def _flush():
+        nonlocal cur
+        if cur is None:
+            return
+        text = "\n".join(cur["lines"]).strip()
+        if len(text) >= 2:
+            cards.append({"card_no": cur["no"], "question_text": text,
+                          "figure_text": "", "student_answer": "",
+                          "correct_answer": "", "is_wrong": None,
+                          "explanation": "", "topic_knowledge_points": [],
+                          "error_reason": "", "knowledge_points": []})
+        cur = None
+
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s in ("---", "***", "___") or set(s) <= {"-", "*"}:
+            continue
+        if s.startswith(("核对说明", "总结", "整体情况")):
+            break  # 末尾核对/总结段不是题，停止解析
+        m = _FREE_TEXT_HEAD.match(s)
+        if m:
+            _flush()
+            cur = {"no": m.group(1), "lines": [m.group(2).strip()]}
+        elif cur is not None:
+            cur["lines"].append(line.rstrip())
+    _flush()
+    return cards
+
+
 def _salvage_questions_array(raw):
     """从被截断的整页识别输出里抢救已完整的题目对象：输出写到一半被
     max_tokens 截断时，整段 JSON 解析失败；但数组里已经写完的 {...}
@@ -1454,40 +1649,13 @@ def _paper_user_text(subject="", grade=""):
     return PAPER_TASK_PROMPT
 
 
-async def _paper_recognize_once(data, mime, cfg, timeout, error_types=None):
-    """整页识别的一次视觉调用：只发一条 user 消息（Tristan 原文 + 原图，
-    2026-12-05 定：不发 system 消息，不拼错因清单、候选知识点、格式约束、
-    科目/年级后缀、示例——发给 AI 的只有他那版原文）。
-    原图直接传给 AI，不切、不缩、不转、不裁（2026-12-04 23:52 Tristan 定，
-    撤掉切条修法）；thinking 走模型默认（不传 thinking 参数；和 Tristan
-    直接用的开关一致）；detail 写死 original（DeepSeek：auto 目前等于
-    original，写死防以后默认变 low 糊了手写小字；只给 DeepSeek 加，GLM
-    不加免得不认这个字段）。
-    解析顺序（2026-12-05 定）：先按 # 切文本（_parse_hash_paper，AI 输出
-    不再保证是干净 JSON）；# 切不出题再试 JSON 解析；JSON 截断时抢救已
-    完整的题目对象（_salvage_questions_array），还救不出来才按解析失败抛。
-    返回 (items, warnings, raw, model_used)。"""
-    b64 = base64.b64encode(data).decode()
-    user_text = _paper_user_text()
-    provider = ((cfg or {}).get("provider") or PROVIDER).lower()
-    img_ref = {"url": f"data:{mime};base64,{b64}"}
-    if provider == "deepseek":
-        img_ref["detail"] = "original"
-    messages = [
-        {"role": "user", "content": [
-            {"type": "text", "text": user_text},
-            {"type": "image_url", "image_url": img_ref},
-        ]},
-    ]
-    raw, model_used = await _vision_with_fallback(
-        messages, cfg, timeout, max_models=UPLOAD_VISION_MAX_MODELS,
-        rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
-        rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
-        rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
-        max_tokens=PAPER_MAX_TOKENS, thinking="default")
-    # 主路：# 文本解析（AI 输出是带 # 标记的自由文本，不再保证干净 JSON）；
-    # 变体：加粗标题解析（第三版语文输出：### 第一题 + **题目，配图**，
-    # 没有 # 号）；备选：JSON 解析（旧格式兼容）+ 截断抢救。
+def _paper_items_from_raw(raw, error_types=None):
+    """整页输出 → 规范化卡片（非流式和流式收尾共用）：
+    解析顺序（2026-12-05 20:10 Tristan 定：# 关键词是主路，JSON 只作
+    fallback，JSON 失败绝不直接判整页失败）：
+    # 切字段 → 加粗标题 → JSON → 截断抢救 → 自由文本按题号切；
+    全部切不出才抛 LLMError（调用方按识别失败处理）。
+    返回 (items, warnings)。去重/卡数核对/截断提示在这里做。"""
     hash_items = _parse_hash_paper(raw)
     if not hash_items:
         hash_items = _parse_bold_paper(raw)
@@ -1496,24 +1664,42 @@ async def _paper_recognize_once(data, mime, cfg, timeout, error_types=None):
     total = len(hash_items)
     truncated = False
     if not items:
+        data_json = None
         try:
             data_json = _parse_json(raw)
         except LLMError:
             salvaged = _salvage_questions_array(raw)
-            if not salvaged:
-                raise
-            data_json = {"questions": salvaged}
-            truncated = True
-        top_warnings = data_json.get("recognition_warnings")
-        top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
-        raw_items = data_json.get("questions")
-        if isinstance(raw_items, list):
-            total = len(raw_items)
-        elif data_json.get("question_text"):
-            raw_items, total = [data_json], 1
-        else:
-            raw_items, total = [], 0
-        items = [it for it in (_normalize_recognize_item(x, error_types) for x in raw_items) if it]
+            if salvaged:
+                data_json = {"questions": salvaged}
+                truncated = True
+            else:
+                # JSON 也坏了：自由文本兜底（2026-12-05 数学卷实报：AI 先写
+                # 摘录再列题号），按题号切卡；切不出才判整页失败。
+                free_items = _parse_free_text_paper(raw)
+                if not free_items:
+                    raise
+                items = [it for it in (_normalize_recognize_item(x, error_types) for x in free_items) if it]
+                top_warnings = [f"AI 未按 #卡号 格式回卡片，已按题号切出 {len(items)} 道，"
+                                "仅含题干，答案/判对请家长核对补填"]
+        if data_json is not None:
+            top_warnings = data_json.get("recognition_warnings")
+            top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
+            raw_items = data_json.get("questions")
+            if isinstance(raw_items, list):
+                total = len(raw_items)
+            elif data_json.get("question_text"):
+                raw_items, total = [data_json], 1
+            else:
+                raw_items, total = [], 0
+            items = [it for it in (_normalize_recognize_item(x, error_types) for x in raw_items) if it]
+            if not items:
+                # JSON 解析成功但没出题：再试自由文本兜底
+                free_items = _parse_free_text_paper(raw)
+                if free_items:
+                    items = [it for it in (_normalize_recognize_item(x, error_types) for x in free_items) if it]
+                    top_warnings = top_warnings + [
+                        f"AI 未按 #卡号 格式回卡片，已按题号切出 {len(items)} 道，"
+                        "仅含题干，答案/判对请家长核对补填"]
     # 按 #题目 开卡：AI 回几张建几张，不合卡、不改写（2026-12-05 Tristan 定）；
     # 再按卡号去重纠正卡。
     total = len(items)
@@ -1532,6 +1718,44 @@ async def _paper_recognize_once(data, mime, cfg, timeout, error_types=None):
     if total > PAPER_MAX_QUESTIONS:
         top_warnings = top_warnings + [
             f"整页共认出 {total} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
+    return items[:PAPER_MAX_QUESTIONS], top_warnings
+
+
+async def _paper_recognize_once(data, mime, cfg, timeout, error_types=None):
+    """整页识别的一次视觉调用：只发一条 user 消息（Tristan 原文 + 原图，
+    2026-12-05 定：不发 system 消息，不拼错因清单、候选知识点、格式约束、
+    科目/年级后缀、示例——发给 AI 的只有他那版原文）。
+    原图直接传给 AI，不切、不缩、不转、不裁（2026-12-04 23:52 Tristan 定，
+    撤掉切条修法）；thinking 走设置（默认不带思考；2026-12-05 20:05
+    Tristan 定，设置里可选手写带思考/不带思考）；
+    detail 写死 original（DeepSeek：auto 目前等于
+    original，写死防以后默认变 low 糊了手写小字；只给 DeepSeek 加，GLM
+    不加免得不认这个字段）。
+    解析顺序（2026-12-05 20:10 Tristan 定：# 是主路，JSON 只作 fallback）：
+    先按 # 切文本（_parse_hash_paper，AI 输出不再保证是干净 JSON）；# 切不
+    出题再试 JSON 解析；JSON 截断时抢救已完整的题目对象
+    （_salvage_questions_array）；JSON 也坏了再按题号切自由文本
+    （_parse_free_text_paper）；全部切不出才按解析失败抛。
+    返回 (items, warnings, raw, model_used)。"""
+    b64 = base64.b64encode(data).decode()
+    user_text = _paper_user_text()
+    provider = ((cfg or {}).get("provider") or PROVIDER).lower()
+    img_ref = {"url": f"data:{mime};base64,{b64}"}
+    if provider == "deepseek":
+        img_ref["detail"] = "original"
+    messages = [
+        {"role": "user", "content": [
+            {"type": "text", "text": user_text},
+            {"type": "image_url", "image_url": img_ref},
+        ]},
+    ]
+    raw, model_used = await _vision_with_fallback(
+        messages, cfg, timeout, max_models=UPLOAD_VISION_MAX_MODELS,
+        rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
+        rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
+        rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
+        max_tokens=PAPER_MAX_TOKENS)
+    items, top_warnings = _paper_items_from_raw(raw, error_types)
     return items[:PAPER_MAX_QUESTIONS], top_warnings, raw, model_used
 
 
@@ -1554,14 +1778,17 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     返回 {"questions": [...], "recognition_warnings": [...], "ai_raw_json": raw,
     "vision_model_used": model}。一道可用题都没有、JSON 解析失败、超时/
     限流都抛 LLMError，调用方按识别失败处理（只留一张失败卡，不建空题）。
-    解析顺序：先按 # 标记切自由文本（_parse_hash_paper，AI 输出不再保证是
-    干净 JSON）；# 切不出题再试 JSON 解析；JSON 输出被截断（写一半）时抢救
-    已完整的题目对象（见 _salvage_questions_array），能救几道回几道 + 警告，
-    不整页报废。同一卡号出现纠正卡时以后一张为准、计数只算一张（无卡号的
+    解析顺序（2026-12-05 20:10 Tristan 定：# 是主路，JSON 只作 fallback）：
+    先按 # 标记切自由文本（_parse_hash_paper，AI 输出不再保证是干净 JSON）；
+    # 切不出题再试 JSON 解析；JSON 输出被截断（写一半）时抢救已完整的题目
+    对象（见 _salvage_questions_array），能救几道回几道 + 警告，不整页报废；
+    JSON 也坏了再按题号切自由文本（_parse_free_text_paper），全部切不出才
+    判整页失败。同一卡号出现纠正卡时以后一张为准、计数只算一张（无卡号的
     卡不参与去重）；建卡后拿 AI 自己报的卡数对一遍，对不上记 warning 告警。
     预算走整页那套：PAPER_VISION_TIMEOUT=150 秒、最多 2 个模型、429 只重试
-    1 次等 5 秒；输出上限 PAPER_MAX_TOKENS=12000；思考走模型默认
-    （不动，和 Tristan 直接用的开关一致，不是差异），detail=original。
+    1 次等 5 秒；输出上限 PAPER_MAX_TOKENS=12000；思考走设置（默认不带思考；
+    2026-12-05 20:05 Tristan 定），detail=original。
+    流式版见 vision_recognize_paper_stream（同一套提示词和解析，卡一张一张出）。
     candidate_kps / error_types 参数保留兼容调用方：candidate_kps 不进提示词；
     error_types 只用于解析侧的 error_type 校验（错因分类归待判断），不进提示词。
     系统只把 AI 认出来的信息归类进卡，不加工、不判断、不补充、不改写
@@ -1591,6 +1818,122 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
         raise LLMError("整页识别没有返回可用内容（没有识别出题目）")
     return {"questions": items, "recognition_warnings": all_warnings,
             "ai_raw_json": raw, "vision_model_used": model_used}
+
+
+# 流式增量切卡：行首的卡开头（#卡号 / #题目，容忍 ##；裸写“卡号 1”也算）。
+# #题目知识点 / #题目解析 不是开卡（后面跟 知识/解析 时排除）。
+_HASH_CARD_START_RE = re.compile(
+    r"^#{1,3}\s*(?:卡号|题目)(?![知识解析])|^卡号\s*[:：]?\s*\S", re.M)
+
+
+async def vision_recognize_paper_stream(image_path, subject="", grade="", config=None,
+                                        task_instruction=None, candidate_kps=None, error_types=None):
+    """整页识别流式版（2026-12-05 20:06 Tristan 定：流式回显，卡一张一张出、
+    不用等全量）：和 vision_recognize_paper 同一套提示词原文 + 原图直传，
+    只改成 stream:true 逐段收；# 卡一完整就 yield ("card", item)，最后
+    yield ("done", {"questions": [...全部...], "recognition_warnings": [...],
+    "ai_raw_json": raw, "vision_model_used": model})。
+    # 之外的格式（加粗标题/JSON/自由文本）流里切不出，收尾时按
+    _paper_items_from_raw 全量解析后一次性 yield（不断流、不失败）。
+    同一卡号的纠正卡：后一张为准，done 里只计一张（调用方更新已插的行，
+    不新建）。一道可用题都没有、超时/限流都抛 LLMError。"""
+    provider = ((config or {}).get("provider") or PROVIDER).lower()
+    if config:
+        base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
+    else:
+        base_url, api_key, vision_model, _ = _provider_cfg(provider)
+    with open(image_path, "rb") as f:
+        data = f.read()
+    mime = _image_mime(data)
+    cfg = config or {"provider": provider, "base_url": base_url, "api_key": api_key,
+                     "vision_model": vision_model}
+    b64 = base64.b64encode(data).decode()
+    img_ref = {"url": f"data:{mime};base64,{b64}"}
+    if provider == "deepseek":
+        img_ref["detail"] = "original"
+    messages = [
+        {"role": "user", "content": [
+            {"type": "text", "text": _paper_user_text()},
+            {"type": "image_url", "image_url": img_ref},
+        ]},
+    ]
+    started = time.monotonic()
+    text = ""
+    model_used = None
+    yielded_raw = 0       # 已按 # 切出的原始卡数（_parse_hash_paper 计数）
+    yielded_items = []    # 已 yield 的规范化卡片（纠正卡就地更新，不多占一位）
+    seen_no = {}          # card_no -> 在 yielded_items 里的下标（纠正卡更新用）
+    try:
+        async for kind, payload in _vision_with_fallback_stream(
+                messages, cfg, PAPER_VISION_TIMEOUT, max_models=UPLOAD_VISION_MAX_MODELS,
+                rate_limit_max_retries=UPLOAD_RATE_LIMIT_MAX_RETRIES,
+                rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
+                rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
+                max_tokens=PAPER_MAX_TOKENS):
+            if kind == "model":
+                model_used = payload
+                continue
+            text += payload
+            starts = [m.start() for m in _HASH_CARD_START_RE.finditer(text)]
+            if len(starts) < 2:
+                continue
+            settled = text[:starts[-1]]
+            parsed = _parse_hash_paper(settled)
+            for raw_item in parsed[yielded_raw:]:
+                yielded_raw += 1
+                item = _normalize_recognize_item(raw_item, error_types)
+                if item is None:
+                    continue
+                no = (item.get("card_no") or "").strip()
+                if no and no in seen_no:
+                    yielded_items[seen_no[no]] = item
+                else:
+                    if no:
+                        seen_no[no] = len(yielded_items)
+                    yielded_items.append(item)
+                yield ("card", item)
+    except Exception:
+        _log_prompt_call("paper", cfg.get("vision_model", ""), False)
+        raise
+    # 收尾：补最后一张 # 卡；流里一张 # 卡都没切出来时整段走全量解析
+    # （加粗标题/JSON/自由文本兜底），和非流式同一套解析。
+    if yielded_raw == 0:
+        items, warnings = _paper_items_from_raw(text, error_types)
+        new_items = items
+    else:
+        full_parsed = _parse_hash_paper(text)
+        new_items = []
+        for raw_item in full_parsed[yielded_raw:]:
+            yielded_raw += 1
+            item = _normalize_recognize_item(raw_item, error_types)
+            if item is not None:
+                new_items.append(item)
+        warnings = []
+    for item in new_items:
+        no = (item.get("card_no") or "").strip()
+        if no and no in seen_no:
+            yielded_items[seen_no[no]] = item
+        else:
+            if no:
+                seen_no[no] = len(yielded_items)
+            yielded_items.append(item)
+        yield ("card", item)
+    total = len(yielded_items)
+    if yielded_raw:
+        _count_warning = _check_card_count(text, yielded_items)
+        if _count_warning:
+            warnings = warnings + [_count_warning]
+        if total > PAPER_MAX_QUESTIONS:
+            warnings = warnings + [
+                f"整页共认出 {total} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
+    yielded_items = yielded_items[:PAPER_MAX_QUESTIONS]
+    _log_prompt_call("paper", model_used or cfg.get("vision_model", ""), bool(yielded_items))
+    logger.info("整页识别（流式）耗时 %.1fs（模型 %s，原图直传，出 %d 张）",
+                time.monotonic() - started, model_used, len(yielded_items))
+    if not yielded_items:
+        raise LLMError("整页识别没有返回可用内容（没有识别出题目）")
+    yield ("done", {"questions": yielded_items, "recognition_warnings": warnings,
+                    "ai_raw_json": text, "vision_model_used": model_used})
 
 
 async def analyze_question(question_text, student_answer="", subject="",
