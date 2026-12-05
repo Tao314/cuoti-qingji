@@ -205,31 +205,37 @@ error_type 只能从错因分类清单里选一个最贴合的，选不出来写
 
 RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 
-# 整页识别提示词（2026-12-03 Tristan 定，第二个录入接口：上传整张试卷图，
-# AI 直接读整页、一次认出里面所有题目，不切图）：这一步只做轻识别——题干/
-# 选项只认印的字、孩子答案原样录、简洁正确答案、判对错，再加题目自己的
-# 配图区域（figure_bbox）；错因分析/知识点/步骤不由视觉给，由后台 Worker
-# 用文本模型逐题另补（见 app.py paper-entry 建分析任务），和上传第一阶段
-# 同一套两段式分工。一页最多 50 道题（2026-12-03 Tristan 定，10 道→50 道）。
-# 第一段任务说明家长可在设置页改；第二段输出格式固定只读。prompt_key="paper"，
-# 和单题识别（recognize）/切题（slice）/整图识别（vision）各用各的 key，不混用。
-PAPER_TASK_PROMPT = """识别这张整页试卷图里的所有题目，一道都不要漏，也不要把一道题拆成两道、不要把两道题并成一道；一页最多 50 道题。
-每道题：题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
-给出简洁正确答案（不写步骤），不确定留空、不编造；请判断孩子答案是否正确，没判断出来就写 null。
-题目本身有配图（几何图、实验图、统计图等）时，给出配图区域 figure_bbox；没有配图的题不给配图区域。
-每道题再从错因分类清单里选一个最贴合的错因预填 error_type，选不出来写待判断，不猜；次错因是清单里和主错因不同的另一类，推不出来留空。
-这一步只认题目、答案和对错、错因预选，不关联知识点、不给解题步骤（后台另补）。"""
+# 整页识别提示词（Tristan 2026-12-05 11:43 给的最终版原文，一字不改存这里，
+# 取代 2026-12-05 00:41 那版）：摘录后再次对照图片核查、遗漏补全；卡片加了
+# #卡号 字段（放第一个）；建完卡后再次核图片（数题数、对卡数、查遗漏；误判
+# 用相同卡号再建一张纠正卡）；最后统计卡片数量，同一卡号更新过的只算一张。
+# 分工（2026-12-04 23:53 Tristan 定，2026-12-05 00:46 重申）：系统只负责把
+# AI 认出来的信息归类放进错题卡，不再自己加工、判断、补充、改写——AI 给什么
+# 就原样归类进卡，缺的留空，不编造、不补步骤。
+# 00:46 硬要求：发给 AI 的就是这一版原文，不许再加任何额外提示词——没有
+# system 拼接、没有格式约束、没有错因清单、没有候选知识点、没有科目/年级
+# 后缀、没有示例。PAPER_FORMAT_PROMPT 已删，vision_recognize_paper 只发
+# 一条 user 消息（原文 + 原图），解析走 _parse_hash_paper（# 标记切字段），
+# JSON 只作备选。
+PAPER_TASK_PROMPT = """你是资深的中小学教师，获取图片上的所有文字图片信息并摘录，获取后，再次对照图片核查，如果有遗漏，将信息补全。然后识别孩子的答案，并给出每道题的正确答案，判断孩子的作业是否正确，并按照下方格式给每道题建立题卡，无论孩子的答案对错，都需要建卡
 
-PAPER_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
-只输出合法 JSON，不输出其他内容：{"questions": [...]}。
-每道题字段：question_text、student_answer、correct_answer、is_wrong、options、answer_status、figure_bbox、error_type、error_type_secondary。
-options 是印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []；answer_status：confident / uncertain / not_applicable。
-figure_bbox：题目自己的配图区域 [x,y,w,h]，0-1000 整数（x、y 是配图左上角，w、h 是宽高）；没有配图写 null；只要题目自己的配图，不要整页图。
-error_type 从错因分类清单里选一个最贴合的预填，选不出来写“待判断”；error_type_secondary 是清单里除“待判断”外的另一类、且不能和主错因相同，推不出来写空字符串。
-不要输出 error_reason、knowledge_points、solution_steps（后台文本分析另补）。
-questions 最多 50 道。"""
+#卡号
+#题目，务必包含题目编号前的描述性文字，以及本身的题目和所有候选项，此外，如果几道题目有关联性，那么它们算作一道题目
+#配图
+#孩子的手写答案
+#这道题的正确答案
+#批复，给出“正确”或者“做错了”，或者“没做”
+#题目解析
+#题目知识点
+#错因，如果孩子答案错误，指出错误原因，如果正确，此处留空
+#知识点，如果孩子答案错误，指出本题的相关知识点
 
-PAPER_SYSTEM_PROMPT = PAPER_TASK_PROMPT + "\n" + PAPER_FORMAT_PROMPT
+建完卡后，再次核图片，统计题目数量，对比卡片数量，是否有遗漏，再次核对孩子的答案与正确答案，如有误判，按错题卡格式，用相同卡号再次创建卡片
+
+最后，统计卡片数量，相同的题卡有更新的只算一张卡"""
+
+# 整页识别没有输出格式段：OUTPUT_FORMATS["paper"] = ""（见下）。设置页
+# /api/prompts 里 paper 环节的 format_prompt 为空串，表示“不发格式约束”。
 
 # 整页识别上限（2026-12-03 Tristan 定：上限 10 道→50 道，网页版 DeepSeek
 # 一张试卷几十道都能认）：一页最多 50 道题，超过只取前 50 道并在
@@ -510,8 +516,8 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     # thinking 参数：None=沿用上面这条老规则（单题识别等求快的环节）；
     # "default"=不传 thinking 参数、走模型默认（整页识别用这个；2026-12-04
     # 20:22 Tristan 纠正：他直接用 DeepSeek 时也是不开深度思考的，思考开关
-    # 和系统一样、不是差异，别再把思考当原因——差异只剩整页一次看 vs 切条、
-    # 提示词对齐程度、模型版本/参数）。
+    # 和系统一样、不是差异，别再把思考当原因——差异只剩提示词和模型参数，
+    # 图本身不动、原图直传）。
     provider = ((config or {}).get("provider") or PROVIDER).lower()
     if thinking == "default":
         extra_body = None
@@ -880,14 +886,50 @@ RECOGNIZE_ERROR_TYPES = DEFAULT_ERROR_TYPES
 RECOGNIZE_ERROR_TYPES_SECONDARY = RECOGNIZE_ERROR_TYPES[:-1]
 
 
+def _is_placeholder(value):
+    """占位写法（不是内容）：整段只有“留空”/“不适用”这类括号短语时算空。
+    如“（留空）”“（正确，留空）”“（没做，不适用）”——AI 用它表示该字段
+    没有内容，进卡要为空，不能把“留空”二字存进去（2026-12-05 第三版
+    语文 AI 输出就是这么写的）。正文里顺带提到“留空”不算。"""
+    s = str(value or "").strip()
+    if not s:
+        return True
+    m = re.fullmatch(r"[（(]?[^（）()]{0,12}[）)]?", s)
+    return bool(m and ("留空" in s or "不适用" in s or s in ("无", "空")))
+
+
+def _split_kp_text(value, limit=3):
+    """知识点文本拆列表：顿号/逗号/换行拆，去空、去重，最多 limit 个。
+    #题目知识点 与 #知识点 共用；字符串或列表都认。占位写法（“（留空）”）
+    整段丢掉，不进列表。"""
+    if isinstance(value, (list, tuple)):
+        parts = [str(x).strip() for x in value]
+    else:
+        parts = re.split(r"[、，,；;\n]+", str(value or ""))
+        parts = [p.strip() for p in parts]
+    out = []
+    for p in parts:
+        if p and not _is_placeholder(p) and p not in out:
+            out.append(p)
+        if len(out) >= limit:
+            break
+    return out
+
+
 def _normalize_recognize_item(data, error_types=None):
     """单题识别返回规范化：接受裸对象或 {"questions": [一道]}；
     题干和孩子答案双空返回 None（调用方按识别失败处理，不拿空字段覆盖原题）。
     错因不在当前清单里一律归待判断（不猜）；次错因不在真错因清单里、
     或和主错因相同的一律留空；解题步骤最多 3 步；知识点最多 3 个（1 主最多 2 辅）；
     is_wrong 没给就是 None（待判断），程序不猜；只认模型给的判。
+    批复字符串也认三档（2026-12-05 整页 # 文本用）：正确→False、做错了→True、
+    没做→None；其他字符串（true/false/1/0/yes/no）照旧认，认不出的写 None。
     figure_bbox：题目自己的配图区域 [x,y,w,h]，不合法/没有就是 None
-    （调用方按无配图处理，不拿整页图冒充）。
+    （调用方按无配图处理，不拿整页图冒充）；figure_bboxes 是多张配图区域
+    列表（#配图 里多个 [x,y,w,h] 时），合法的才留，最多 5 个。
+    新字段（2026-12-05 整页 # 格式）：explanation（题目解析，每道都有）、
+    topic_knowledge_points（题目知识点，每道都有，最多 3 个，不走知识库匹配）、
+    figure_text（配图文字，原样存）。
     没写答案（student_answer 为空）时 answer_status 一律记 not_applicable。"""
     if isinstance(data, dict) and isinstance(data.get("questions"), list):
         items = [x for x in data["questions"] if isinstance(x, dict)]
@@ -904,18 +946,32 @@ def _normalize_recognize_item(data, error_types=None):
         return str(v).strip() if v is not None else ""
 
     raw_wrong = data.get("is_wrong")
+    _expl = _s("explanation")
     if isinstance(raw_wrong, bool):
         is_wrong = raw_wrong
     elif isinstance(raw_wrong, (int, float)):
         is_wrong = bool(raw_wrong)
     elif isinstance(raw_wrong, str):
-        is_wrong = raw_wrong.strip().lower() in ("true", "1", "yes", "是", "对")
+        w = raw_wrong.strip()
+        wl = w.lower()
+        if len(_verdict_kinds(w)) >= 2 or _is_partial_wrong_verdict(w):
+            # 混合/部分做错批复：记 None（待判断），原文写进题目解析开头保真。
+            is_wrong = None
+            _expl = "批复：" + w + "。" + ("\n" + _expl if _expl else "")
+        elif "没做" in w:
+            is_wrong = None
+        elif any(k in w for k in ("做错", "错误", "不正确")) \
+                or wl in ("true", "1", "yes", "是", "对"):
+            is_wrong = True
+        elif "正确" in w or wl in ("false", "0", "no", "否"):
+            is_wrong = False
+        else:
+            is_wrong = None  # 字符串判读不懂就是待判断，程序不猜
     else:
         is_wrong = None  # 没回就是待判断，程序不猜
     options = _normalize_options(data.get("options"))
     kps = data.get("knowledge_points")
-    kps = [str(x).strip() for x in kps if str(x).strip()][:3] \
-        if isinstance(kps, list) else []
+    kps = _split_kp_text(kps) if isinstance(kps, (list, tuple, str)) else []
     _real, allowed = _error_type_list(error_types)
     _allowed_secondary = [n for n in allowed if n != "待判断"]
     et = _s("error_type")
@@ -924,19 +980,33 @@ def _normalize_recognize_item(data, error_types=None):
     et2 = _s("error_type_secondary")
     if et2 not in _allowed_secondary or et2 == et:
         et2 = ""
+    _err_reason = _s("error_reason")
+    if _is_placeholder(_err_reason):
+        _err_reason = ""  # “（留空）”是占位写法，不是错因内容
     steps = data.get("solution_steps")
     steps = [str(s).strip() for s in steps if str(s).strip()][:3] \
         if isinstance(steps, list) else []
     ca = _s("correct_answer")
     ans_status = "not_applicable" if not sa else _parse_answer_status(data.get("answer_status"), ca)
+    fig_boxes = data.get("figure_bboxes")
+    fig_boxes = [_parse_bbox(b) for b in fig_boxes] \
+        if isinstance(fig_boxes, (list, tuple)) else []
+    fig_boxes = [b for b in fig_boxes if b][:5]
     return {
         "question_text": qtext, "student_answer": sa, "correct_answer": ca,
         "is_wrong": is_wrong, "options": options, "error_type": et,
         "error_type_secondary": et2,
-        "error_reason": _s("error_reason"), "knowledge_points": kps,
+        "error_reason": _err_reason, "knowledge_points": kps,
         "solution_steps": steps,
         "answer_status": ans_status,
         "figure_bbox": _parse_bbox(data.get("figure_bbox")),
+        "figure_bboxes": fig_boxes,
+        "explanation": _expl,
+        "topic_knowledge_points": _split_kp_text(data.get("topic_knowledge_points")),
+        "figure_text": _s("figure_text"),
+        # 卡号（2026-12-05 11:43 新提示词：#卡号 是每张卡第一个字段；JSON
+        # 备选路径也认 card_no/card_number，原样透传，不加工）。
+        "card_no": _s("card_no") or _s("card_number"),
     }
 
 
@@ -1003,6 +1073,362 @@ async def vision_recognize_card(image_path, subject="", grade="", config=None,
     return item
 
 
+def _verdict_kinds(v):
+    """批复里出现的 verdict 种类（去重保序）：没做 / 做错了 / 正确。
+    “不正确”算做错了，不算正确。一张卡里出现两种以上就是混合批复
+    （如 #9“(1) 正确；(2) 没做”），单档 is_wrong 装不下，要保真。"""
+    v = str(v or "")
+    kinds = []
+    if "没做" in v:
+        kinds.append("没做")
+    if "做错" in v or "错误" in v or "不正确" in v:
+        kinds.append("做错了")
+    elif "正确" in v:
+        kinds.append("正确")
+    return kinds
+
+
+# # 标记表（2026-12-05 Tristan 定：提示词和 AI 输出里每个关键词前面都有
+# # 号，就是为了方便提取内容；建卡解析按带 # 的标记切字段，别按纯文本猜，
+# 字段名以 # 后面的文字为准）。按长度降序排：#题目知识点 必须先于 #题目 认，
+# #这道题的正确答案 先于 #题目，不然前缀会抢错。
+_HASH_MARKERS = (
+    ("卡号", "card_no"),  # 2026-12-05 11:43 新提示词：每张卡第一个字段
+    ("这道题的正确答案", "correct_answer"),
+    ("孩子的手写答案", "student_answer"),
+    ("孩子手写答案", "student_answer"),  # AI 有时会省掉“的”，两版都认
+    ("题目知识点", "topic_knowledge_points"),
+    ("题目解析", "explanation"),
+    ("题目", "question_text"),
+    ("配图", "figure_text"),
+    ("批复", "verdict"),
+    ("错因", "error_reason"),
+    ("知识点", "knowledge_points"),
+)
+
+
+def _parse_figure_boxes(text):
+    """从 #配图 文字里抠 [x,y,w,h] 坐标（AI 有时会把配图区域写成数字）：
+    全部合法框都留，最多 5 个；没有/不合法返回 []。"""
+    boxes = []
+    for m in re.finditer(
+            r"\[\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,"
+            r"\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\]", text or ""):
+        b = _parse_bbox([float(g) for g in m.groups()])
+        if b and b not in boxes:
+            boxes.append(b)
+        if len(boxes) >= 5:
+            break
+    return boxes
+
+
+def _is_partial_wrong_verdict(v):
+    """部分做错的批复：以“第(1)题…做错了；第(4)题做错了”开头，只列了错
+    的那几道小题，其余小题对错没写进批复——单档 is_wrong 装不下，按混合
+    批复保真（待判断 + 原文写进题目解析开头）。整卡一句话判的
+    “做错了（第2小题漏圈了芹菜）”不算，它是整卡做错。"""
+    s = str(v or "").strip()
+    if "做错" not in s and "错误" not in s:
+        return False
+    return bool(re.match(r"^第", s))
+
+
+def _hash_item_to_card(item):
+    """# 切字段解析出来的原始字段 dict → 规范化卡片 dict。
+    # 文本解析和加粗标题解析共用：批复三档映射、混合批复保真、占位写法
+    清空、配图文字转框。"""
+    verdict = item.pop("verdict", "")
+    kinds = _verdict_kinds(verdict)
+    if len(kinds) >= 2 or _is_partial_wrong_verdict(verdict):
+        # 混合批复（如 #9“(1) 正确；(2) 没做”）：单档 is_wrong 装不下，
+        # 记 None（待判断，等家长核对），原始批复原样写进题目解析开头，
+        # 不丢信息；不是系统重判，是 AI 原文。
+        is_wrong = None
+        _prefix = "批复：" + verdict.strip() + "。"
+        _expl = item.get("explanation", "")
+        item["explanation"] = _prefix + ("\n" + _expl if _expl else "")
+    elif "没做" in verdict:
+        is_wrong = None
+    elif "做错" in verdict:
+        is_wrong = True
+    elif "正确" in verdict:
+        is_wrong = False
+    else:
+        is_wrong = None
+    fig_text = item.get("figure_text", "")
+    boxes = [] if fig_text.strip() in ("", "无", "没有", "无配图", "没有配图") \
+        else _parse_figure_boxes(fig_text)
+    clean = {}
+    for k, v in item.items():
+        # 整段只有占位写法（“（留空）”“（正确，留空）”）的字段算空
+        clean[k] = "" if _is_placeholder(v) else v
+    return {
+        # 卡号原样透传（去重在 _paper_recognize_once 做，这里不丢、不改）。
+        "card_no": (clean.get("card_no", "") or "").strip(),
+        "question_text": clean.get("question_text", ""),
+        "figure_text": "" if fig_text.strip() in ("无", "没有", "无配图", "没有配图") else fig_text,
+        "figure_bbox": boxes[0] if boxes else None,
+        "figure_bboxes": boxes,
+        "student_answer": clean.get("student_answer", ""),
+        "correct_answer": clean.get("correct_answer", ""),
+        "is_wrong": is_wrong,
+        "explanation": clean.get("explanation", ""),
+        "topic_knowledge_points": _split_kp_text(clean.get("topic_knowledge_points", "")),
+        "error_reason": clean.get("error_reason", ""),
+        "knowledge_points": _split_kp_text(clean.get("knowledge_points", "")),
+    }
+
+
+# 加粗标题字段名 → 内部字段（2026-12-05 第三版语文 AI 输出变体：没有 # 号，
+# 字段是 **题目，配图** / **写上孩子的手写答案** / **给出这道题的正确答案** /
+# **批复** / **错因** / **知识点** 这种加粗标题；卡以 ### 第一题 开头）。
+_BOLD_MARKERS = (
+    ("卡号", "card_no"),  # 2026-12-05 11:43 新提示词：加粗变体也认 **卡号**
+    ("给出这道题的正确答案", "correct_answer"),
+    ("写上孩子的手写答案", "student_answer"),
+    ("孩子的手写答案", "student_answer"),
+    ("孩子手写答案", "student_answer"),
+    ("题目知识点", "topic_knowledge_points"),
+    ("题目解析", "explanation"),
+    ("题目，配图", "question_text"),
+    ("题目", "question_text"),
+    ("配图", "figure_text"),
+    ("正确答案", "correct_answer"),
+    ("批复", "verdict"),
+    ("错因", "error_reason"),
+    ("知识点", "knowledge_points"),
+)
+_BOLD_CARD_HEAD = re.compile(r"^#{1,3}\s*第[一二三四五六七八九十\d]+题")
+
+
+def _parse_bold_paper(raw):
+    """加粗标题变体解析（第三版语文 AI 输出）：卡以 ### 第一题/第二题…
+    开头，字段是行首 **标题**；内容可跨行，直到下一个 **标题** 或下一张卡。
+    题目里的 [配图：…] 行内标注抽出来进 figure_text，不留在题干里。
+    没有加粗标题/卡头的文本返回 []（不和 # 主路抢）。"""
+    if not raw or not isinstance(raw, str):
+        return []
+    cards, cur, cur_field = [], None, None
+
+    def _flush():
+        nonlocal cur, cur_field
+        if cur is None:
+            return
+        item = {}
+        for k, lines in cur.items():
+            item[k] = "\n".join(lines).strip()
+        cards.append(_hash_item_to_card(item))
+        cur, cur_field = None, None
+
+    def _bold_marker_of(line):
+        s = line.strip()
+        m = re.match(r"^\*\*(.+?)\*\*\s*[:：]?\s*(.*)$", s)
+        if not m:
+            return None, None
+        name, content = m.group(1).strip(), m.group(2).strip()
+        for key_name, key in _BOLD_MARKERS:
+            if name == key_name or name.startswith(key_name):
+                return key, content
+        return None, None
+
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s in ("---", "***", "___") or set(s) <= {"-", "*"}:
+            continue
+        if _BOLD_CARD_HEAD.match(s):
+            _flush()
+            cur, cur_field = {}, None
+            continue
+        key, content = _bold_marker_of(line)
+        if key is not None:
+            if cur is None:
+                cur = {}
+            if key == "question_text":
+                # “题目，配图”标题下的 [配图：…] 行内标注抽进配图字段
+                for fm in re.finditer(r"\[配图[：:]([^\]]+)\]", content):
+                    cur.setdefault("figure_text", []).append(fm.group(1).strip())
+                content = re.sub(r"\[配图[：:][^\]]+\]", "", content).strip()
+            cur.setdefault(key, [])
+            if content:
+                cur[key].append(content)
+            cur_field = key
+        elif cur is not None and cur_field is not None:
+            if cur_field == "question_text":
+                for fm in re.finditer(r"\[配图[：:]([^\]]+)\]", line):
+                    cur.setdefault("figure_text", []).append(fm.group(1).strip())
+                line = re.sub(r"\[配图[：:][^\]]+\]", "", line).rstrip()
+                if not line.strip():
+                    continue
+            cur[cur_field].append(line.rstrip())
+    _flush()
+    return cards
+
+
+def _dedupe_cards_by_no(items):
+    """同一卡号的纠正卡去重（2026-12-05 11:45 Tristan 定）：AI 按新提示词
+    建完卡后核对，发现误判会用相同卡号再建一张纠正卡；同一卡号以后一张
+    为准、计数只算一张。无卡号的卡不参与去重（原样保留，不合并、不去重）。
+    保留首次出现的位置、内容以后一张为准。返回 (去重后列表, 去掉的张数)。"""
+    seen, out, dropped = {}, [], 0
+    for it in items:
+        no = (it.get("card_no") or "").strip() if isinstance(it, dict) else ""
+        if not no:
+            out.append(it)
+            continue
+        if no in seen:
+            out[seen[no]] = it
+            dropped += 1
+        else:
+            seen[no] = len(out)
+            out.append(it)
+    return out, dropped
+
+
+# AI 输出末尾的计数文字（新提示词让 AI 最后统计卡片数量）：只认短行里的
+# 计数表述，取最后一处；题干/解析里的数字不算——整行锚定，数字 + 张/道
+# 后面只能跟“卡”或句末标点，行里要有 统计/核对/共/总计/卡片数量 这类计数词。
+_STATED_COUNT_RES = (
+    re.compile(r"^[^0-9\n]{0,20}?卡片数量\s*[：:]\s*(\d+)\s*[张]?\s*[。；、，,）)]?\s*$"),
+    re.compile(r"^[^0-9\n]{0,20}?(?:统计|核对|共|一共|总计)[^0-9\n]{0,10}?(\d+)\s*张(卡)?\s*[。；、，,）)]?\s*$"),
+    re.compile(r"^[^0-9\n]{0,20}?(?:统计|核对)[^0-9\n]{0,10}?(\d+)\s*道(题)?\s*[。；、，,）)]?\s*$"),
+)
+
+
+def _parse_stated_card_count(raw):
+    """从 AI 输出里抠它自己报的卡片数（如“核对说明：共 6 张”“卡片数量：6”）：
+    找不到返回 None。系统看不到图、数不出题数，题数以解析出的卡为准；
+    这里只拿 AI 报的数和解析出的卡数对，见 _check_card_count。"""
+    if not raw or not isinstance(raw, str):
+        return None
+    found = None
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s or len(s) > 40 or s.startswith("#"):
+            continue
+        for rx in _STATED_COUNT_RES:
+            m = rx.search(s)
+            if m:
+                found = int(m.group(1))
+                break
+    return found
+
+
+def _check_card_count(raw, items):
+    """建卡后系统数一遍（2026-12-05 11:45 Tristan 定）：题数以解析出的
+    #卡号 去重后的卡片数量为准（不是拿原图数，系统看不到图就别猜题数）；
+    AI 输出里有计数文字（“核对说明：共 6 张”）且和解析出的卡数对不上时
+    记一条 warning 告警，不静默吞掉；对得上 / 没报数时不告警。
+    返回 warning 字符串或 None。"""
+    stated = _parse_stated_card_count(raw)
+    if stated is None:
+        return None
+    got = len(items)
+    if stated == got:
+        return None
+    return (f"AI 核对说共 {stated} 张卡，实际解析出 {got} 张"
+            f"（按卡号去重后），可能有遗漏，请核对")
+
+
+def _parse_hash_paper(raw):
+    """按 # 标记切整页识别的自由文本（2026-12-05 Tristan 定，解析主路；
+    JSON 只作备选）：每张卡以 #题目 开头，多卡之间可有 --- 分隔线；
+    字段按行首 # 标记切，内容可跨行，直到下一个 # 标记。
+    #题目知识点 与 #知识点 是两个不同字段，别混；#配图 内容原样存
+    figure_text（写“无”/空 = 没有配图，不建图；含 [x,y,w,h] 数字也解析成
+    figure_bbox/figure_bboxes）。批复只认三档：正确→False、做错了→True、
+    没做→None。空字段留空、不猜；非 # 文本（没有 #题目）返回 []。
+    #卡号（2026-12-05 11:43 新提示词：每张卡第一个字段）：#卡号 在 #题目
+    之前出现时先暂存，等下一张 #题目 开卡再归属；容忍“#卡号 1”“#卡号：1”
+    “卡号 1”（不带 #）三种写法。"""
+    if not raw or not isinstance(raw, str):
+        return []
+
+    def _marker_of(line):
+        s = line.strip()
+        if not s.startswith("#"):
+            return None, None
+        rest = s[1:].lstrip()
+        for name, key in _HASH_MARKERS:
+            if rest == name or rest.startswith(name) and rest[len(name):len(name) + 1] in ("", " ", "：", ":", "，", ","):
+                content = rest[len(name):].lstrip(" ：:，,").strip()
+                return key, content
+        return None, None
+
+    # 裸写卡号（不带 #，如 AI 回的“卡号 1”）：值必须是编号样（1、1-2、
+    # 第3题），否则当成上一字段的续写内容，不抢。
+    _BARE_CARD_NO = re.compile(r"^卡号\s*[:：]?\s*(.+)$")
+    _CARD_NO_VALUE = re.compile(r"^(第)?[一二三四五六七八九十\d]+([-–—][一二三四五六七八九十\d]+)?(题)?$")
+
+    cards, cur, cur_field = [], None, None
+    pending_no = None  # #卡号 先于 #题目 出现时暂存，等开卡再归属
+
+    def _flush():
+        nonlocal cur, cur_field
+        if cur is None:
+            return
+        item = {}
+        for k, lines in cur.items():
+            item[k] = "\n".join(lines).strip()
+        cards.append(_hash_item_to_card(item))
+        cur, cur_field = None, None
+
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s in ("---", "***", "___") or set(s) <= {"-", "*"}:
+            continue  # 卡间分隔线
+        if s.startswith("**#"):
+            continue  # 卡号标题行，如 **#题目2**，不是字段内容
+        if s.startswith("核对说明") or any(rx.match(s) for rx in _STATED_COUNT_RES):
+            break  # AI 末尾的核对/统计行：不是卡内容，停止解析，不污染最后一张卡
+        key, content = _marker_of(line)
+        if key is None and not s.startswith("#"):
+            # 裸写卡号：短值、无句内标点才认，避免题干里的“卡号…”被抢
+            _m = _BARE_CARD_NO.match(s)
+            if _m:
+                _v = _m.group(1).strip()
+                if _v and _CARD_NO_VALUE.match(_v):
+                    key, content = "card_no", _v
+        if key is None and s.startswith("#"):
+            # markdown 章节标题行（如 ### 第一大题 / ### 第二部分），不是字段
+            # 内容，不续写上一字段；“总结/整体情况”段在所有卡之后，停止解析。
+            if "总结" in s or "整体情况" in s:
+                break
+            continue
+        if key == "question_text":
+            _flush()
+            cur, cur_field = {"question_text": [content] if content else []}, "question_text"
+            if pending_no:
+                cur["card_no"] = [pending_no]
+                pending_no = None
+        elif key == "card_no":
+            # 卡号不是内容字段：后续行不续写进来（cur_field 置空）。#卡号 是
+            # 每张卡第一个字段，正常在 #题目 之前出现：当前卡已有卡号时，
+            # 新来的卡号属于下一张卡，先暂存；当前卡还没卡号时归属本卡
+            # （容忍 AI 把 #卡号 写在 #题目 之后）。
+            if cur is None or "card_no" in cur:
+                pending_no = content
+            else:
+                cur.setdefault("card_no", [])
+                if content:
+                    cur["card_no"].append(content)
+            cur_field = None
+        elif key is not None:
+            if cur is None:
+                continue  # #题目 之前出现的字段没有归属，丢掉
+            cur.setdefault(key, [])
+            if content:
+                cur[key].append(content)
+            cur_field = key
+        elif cur is not None and cur_field is not None:
+            cur[cur_field].append(line.rstrip())
+    _flush()
+    return cards
+
+
 def _salvage_questions_array(raw):
     """从被截断的整页识别输出里抢救已完整的题目对象：输出写到一半被
     max_tokens 截断时，整段 JSON 解析失败；但数组里已经写完的 {...}
@@ -1055,146 +1481,33 @@ def _salvage_questions_array(raw):
     return items
 
 
-# 整页切条（2026-12-04：整页录入一塌糊涂的根因修法）：
-# DeepSeek 官方文档：每张图推理前自动缩放到总像素约 1300x1300；1170x2080 的
-# 整页密题缩完小字只剩约 25px 高，模型根本看不清；再加一次输出 20 多道题的
-# 严格 JSON，错漏、截断、判错一起上。Tristan 直接问 DeepSeek App 能认出来，
-# 因为 App 里一次只看一屏、提示词就是他那段原文；思考开关两边一样，不是差异
-# （2026-12-04 20:22 纠正，别再把思考当原因）。修法：竖长页横切成重叠条
-# （条高约 1150px、重叠 150px），每条单独调一次视觉，再按顺序合并、去重、
-# 把 figure_bbox 的 y 换算回整页坐标；用户无感，不改流程、不改提示词文本。
-# 短页（高 <= 1400px）仍一次调完。
-PAPER_STRIP_HEIGHT = 1150
-PAPER_STRIP_OVERLAP = 150
-PAPER_STRIP_MIN_HEIGHT = 1400
+# 整页识别发给模型的 user 消息（2026-12-05 Tristan 定）：就是他那版原文，
+# 一字不改，不加科目/年级后缀、不加任何补充说明。subject/grade 参数保留
+# 兼容旧调用，但不再拼进消息——发给 AI 的只有原文 + 原图。
+def _paper_user_text(subject="", grade=""):
+    return PAPER_TASK_PROMPT
 
 
-def _paper_strip_tops(height):
-    """竖长页切条：返回每条的 (top, strip_h)，覆盖整页、相邻条重叠。
-    高 <= PAPER_STRIP_MIN_HEIGHT 的短页只返回一条（一次调完）。"""
-    if height <= PAPER_STRIP_MIN_HEIGHT:
-        return [(0, height)]
-    step = PAPER_STRIP_HEIGHT - PAPER_STRIP_OVERLAP
-    tops = []
-    top = 0
-    while top + PAPER_STRIP_HEIGHT < height:
-        tops.append((top, PAPER_STRIP_HEIGHT))
-        top += step
-    tops.append((height - PAPER_STRIP_HEIGHT, PAPER_STRIP_HEIGHT))
-    out = []
-    for t in tops:
-        if not out or t[0] != out[-1][0]:
-            out.append(t)
-    return out
-
-
-def _paper_strip_bytes(data, top, strip_h):
-    """从整页图字节里横切一条（JPEG quality=95，只裁不压尺寸）；失败返回 None
-    （调用方退回整页一次调，不丢题）。"""
-    try:
-        from PIL import Image
-        import io
-        im = Image.open(io.BytesIO(data))
-        if im.mode in ("RGBA", "P"):
-            im = im.convert("RGB")
-        crop = im.crop((0, top, im.size[0], min(im.size[1], top + strip_h)))
-        buf = io.BytesIO()
-        crop.save(buf, "JPEG", quality=95)
-        return buf.getvalue()
-    except Exception:
-        return None
-
-
-def _remap_bbox_to_page(bbox, top, strip_h, page_h):
-    """条内 figure_bbox（0-1000 相对条）换算回整页坐标；越界夹到页内。"""
-    if not bbox:
-        return None
-    try:
-        x, y, w, h = (float(t) for t in bbox)
-    except (TypeError, ValueError):
-        return None
-    y2 = (top + y / 1000 * strip_h) / page_h * 1000
-    h2 = h / 1000 * strip_h / page_h * 1000
-    return [max(0, min(1000, round(x))), max(0, min(1000, round(y2))),
-            max(0, min(1000, round(w))), max(0, min(1000, round(h2)))]
-
-
-def _paper_norm_text(t):
-    return re.sub(r"\s+", "", str(t or ""))
-
-
-def _merge_paper_items(items):
-    """按顺序合并多条结果：同一道题被切条边界劈开时，两条可能各回一道
-    （一条只有题干上半截、一条是完整的），只留题干更长的那道；重叠区同一道
-    题回两次的去重。只按“一个是另一个的前缀”认重复——同题干下的 (1)(2) 小问
-    题干分叉处不同，不会被误并。"""
-    out = []
-    for it in items:
-        key = _paper_norm_text(it.get("question_text"))
-        if not key:
-            out.append(it)
-            continue
-        dup = None
-        for j, old in enumerate(out):
-            okey = _paper_norm_text(old.get("question_text"))
-            if not okey:
-                continue
-            if key == okey or key.startswith(okey) or okey.startswith(key):
-                dup = j
-                break
-        if dup is None:
-            out.append(it)
-        elif len(key) > len(_paper_norm_text(out[dup].get("question_text"))):
-            out[dup] = it
-    return out
-
-
-# 整页识别发给模型的 user 消息（2026-12-04 Tristan 定，对齐他直接用
-# DeepSeek 时的提示词原文）：他那段话在 DeepSeek App 里就是 user 消息，
-# 系统里不能只把它放 system 角色、user 只留一句缩写——user 消息也要用
-# 他的原文，一字不改；切条时只把开头一句的作用域缩到这一段（“第 X/Y 段”，
-# “这一段最多 50 道题”），其余五句原文不动，并先说明这张图是整页的第几段，
-# 不让 system 的“整页所有题一道别漏”和 user 的“只认这一段”互相打架。
-# 错因清单不写进 user 消息：清单在 system 里由 build_system_prompt 动态
-# 拼（error_types_task_line），user 消息里“错因分类清单”指的就是那份清单。
-def _paper_user_text(strip_no=0, strip_total=1, subject="", grade=""):
-    if strip_total > 1:
-        head = (f"下面这张图是整页试卷图的第 {strip_no + 1}/{strip_total} 段，"
-                "只认这一段里出现的题目，不要把其他段的题也算进来。\n")
-        lines = PAPER_TASK_PROMPT.split("\n")
-        lines[0] = (f"识别这张整页试卷图的第 {strip_no + 1}/{strip_total} 段里的所有题目，"
-                    "一道都不要漏，也不要把一道题拆成两道、不要把两道题并成一道；"
-                    "这一段最多 50 道题。")
-        text = head + "\n".join(lines)
-    else:
-        text = PAPER_TASK_PROMPT
-    if subject:
-        text += f"\n科目：{subject}。"
-    if grade:
-        text += f"年级：{grade}。"
-    return text
-
-
-async def _paper_recognize_once(data, mime, subject, grade, system_prompt, cfg,
-                               timeout, error_types=None, strip_no=0, strip_total=1):
-    """整页识别的一次视觉调用（一段条，或整页）：只认这一段里的题。
-    候选知识点不进 user 消息：paper 任务说明写的是“不关联知识点”，之前却把
-    全科候选表（语文 146 个名）塞进 user 消息、还让模型“只从下面选”，和任务
-    说明自相矛盾、白白占提示词、还引模型分心；知识点由后台分析任务另补。
-    user 消息用 Tristan 的提示词原文（见 _paper_user_text），不另写缩写版。
-    thinking 走模型默认（不传 thinking 参数；和 Tristan 直接用的开关一致，
-    不是差异，2026-12-04 20:22 纠正）；detail
-    写死 original（DeepSeek：auto 目前等于 original，写死防以后默认变 low
-    糊了手写小字；只给 DeepSeek 加，GLM 不加免得不认这个字段）。
+async def _paper_recognize_once(data, mime, cfg, timeout, error_types=None):
+    """整页识别的一次视觉调用：只发一条 user 消息（Tristan 原文 + 原图，
+    2026-12-05 定：不发 system 消息，不拼错因清单、候选知识点、格式约束、
+    科目/年级后缀、示例——发给 AI 的只有他那版原文）。
+    原图直接传给 AI，不切、不缩、不转、不裁（2026-12-04 23:52 Tristan 定，
+    撤掉切条修法）；thinking 走模型默认（不传 thinking 参数；和 Tristan
+    直接用的开关一致）；detail 写死 original（DeepSeek：auto 目前等于
+    original，写死防以后默认变 low 糊了手写小字；只给 DeepSeek 加，GLM
+    不加免得不认这个字段）。
+    解析顺序（2026-12-05 定）：先按 # 切文本（_parse_hash_paper，AI 输出
+    不再保证是干净 JSON）；# 切不出题再试 JSON 解析；JSON 截断时抢救已
+    完整的题目对象（_salvage_questions_array），还救不出来才按解析失败抛。
     返回 (items, warnings, raw, model_used)。"""
     b64 = base64.b64encode(data).decode()
-    user_text = _paper_user_text(strip_no, strip_total, subject, grade)
+    user_text = _paper_user_text()
     provider = ((cfg or {}).get("provider") or PROVIDER).lower()
     img_ref = {"url": f"data:{mime};base64,{b64}"}
     if provider == "deepseek":
         img_ref["detail"] = "original"
     messages = [
-        {"role": "system", "content": system_prompt},
         {"role": "user", "content": [
             {"type": "text", "text": user_text},
             {"type": "image_url", "image_url": img_ref},
@@ -1206,49 +1519,65 @@ async def _paper_recognize_once(data, mime, subject, grade, system_prompt, cfg,
         rate_limit_backoff=UPLOAD_RATE_LIMIT_BACKOFF,
         rate_limit_max_delay=UPLOAD_RATE_LIMIT_MAX_DELAY,
         max_tokens=PAPER_MAX_TOKENS, thinking="default")
-    # 输出被截断（JSON 写一半）时抢救已完整的题目对象，能救几道回几道；
-    # 一个都救不出来才按解析失败抛。
+    # 主路：# 文本解析（AI 输出是带 # 标记的自由文本，不再保证干净 JSON）；
+    # 变体：加粗标题解析（第三版语文输出：### 第一题 + **题目，配图**，
+    # 没有 # 号）；备选：JSON 解析（旧格式兼容）+ 截断抢救。
+    hash_items = _parse_hash_paper(raw)
+    if not hash_items:
+        hash_items = _parse_bold_paper(raw)
+    items = [it for it in (_normalize_recognize_item(x, error_types) for x in hash_items) if it]
+    top_warnings = []
+    total = len(hash_items)
     truncated = False
-    try:
-        data_json = _parse_json(raw)
-    except LLMError:
-        salvaged = _salvage_questions_array(raw)
-        if not salvaged:
-            raise
-        data_json = {"questions": salvaged}
-        truncated = True
-    top_warnings = data_json.get("recognition_warnings")
-    top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
-    raw_items = data_json.get("questions")
-    if isinstance(raw_items, list):
-        total = len(raw_items)
-    elif data_json.get("question_text"):
-        raw_items, total = [data_json], 1
-    else:
-        raw_items, total = [], 0
-    items = [it for it in (_normalize_recognize_item(x, error_types) for x in raw_items) if it]
+    if not items:
+        try:
+            data_json = _parse_json(raw)
+        except LLMError:
+            salvaged = _salvage_questions_array(raw)
+            if not salvaged:
+                raise
+            data_json = {"questions": salvaged}
+            truncated = True
+        top_warnings = data_json.get("recognition_warnings")
+        top_warnings = [str(w) for w in top_warnings] if isinstance(top_warnings, list) else []
+        raw_items = data_json.get("questions")
+        if isinstance(raw_items, list):
+            total = len(raw_items)
+        elif data_json.get("question_text"):
+            raw_items, total = [data_json], 1
+        else:
+            raw_items, total = [], 0
+        items = [it for it in (_normalize_recognize_item(x, error_types) for x in raw_items) if it]
+    # 同一卡号的纠正卡去重（2026-12-05 11:45 Tristan 定）：以后一张为准、
+    # 计数只算一张；无卡号的卡不参与去重。去重后拿 AI 自己报的卡数对一遍，
+    # 对不上记 warning 告警（见 _check_card_count），不静默吞掉。
+    items, _dropped = _dedupe_cards_by_no(items)
+    if _dropped:
+        total -= _dropped
+    _count_warning = _check_card_count(raw, items)
+    if _count_warning:
+        top_warnings = top_warnings + [_count_warning]
     if truncated:
         top_warnings = top_warnings + [
-            f"这段输出被截断，只认出前 {len(items)} 道，剩下的请分批传或手动补"]
+            f"整页输出被截断，只认出前 {len(items)} 道，剩下的请分批传或手动补"]
     if total > PAPER_MAX_QUESTIONS:
         top_warnings = top_warnings + [
-            f"这段共认出 {total} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
+            f"整页共认出 {total} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
     return items[:PAPER_MAX_QUESTIONS], top_warnings, raw, model_used
 
 
 async def vision_recognize_paper(image_path, subject="", grade="", config=None,
                                  task_instruction=None, candidate_kps=None, error_types=None):
-    """第二个录入接口：整页识别。拿一张整页试卷图再让视觉模型处理一次，
-    一次认出里面所有题目，不切图、不框题目区域：这一步只做轻识别——题干/
-    选项只认印的字、孩子答案原样录、简洁正确答案、判对错，再加题目自己的
-    配图区域（figure_bbox，[x,y,w,h]），再按错因分类清单给每道题预选一个
-    错因（error_type，选不出来写待判断）；错因文字、知识点、正确步骤
-    不由视觉给，由调用方（app.py paper-entry）给每道建分析任务、Worker 用
-    文本模型逐题另补。
-    走 prompt_key="paper"（build_system_prompt("paper")），不走单题识别
-    （recognize）/切题（slice）/整图识别（vision）的 key；候选知识点名
-    只进 user 消息，不动 system 提示词；error_types 是当前错因清单
-    （数据库 error_types 表读出，带解释/案例），进 system 提示词的任务说明段。
+    """第二个录入接口：整页识别。拿一张整页试卷图，原图直接传给 AI
+    （2026-12-04 23:52 Tristan 定：不要处理任何图片，不切、不缩、不转、
+    不裁），一次认出里面所有题目，不框题目区域：题目、配图、孩子答案、
+    正确答案、批复（正确/做错了/没做）、错因和知识点（只在答错时给）都由
+    视觉一次给；不补步骤。同一大题内多个有关联的小题放在一起算一道题；
+    无论对错都要建卡。
+    发给 AI 的只有 Tristan 的提示词原文（PAPER_TASK_PROMPT，一字不改）+
+    原图（2026-12-05 00:46 定）：不发 system 消息，不拼错因清单、候选知识
+    点、格式约束、科目/年级后缀、示例；设置页里改过的 paper 任务说明也不
+    生效（task_instruction 参数保留兼容调用方，但不进消息）。
     逐题规范化复用
     _normalize_recognize_item（和单题同一套校验）；题干答案双空的题丢掉，
     识别出几道就返回几道，最多 PAPER_MAX_QUESTIONS=50 道，超过在
@@ -1256,17 +1585,18 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     返回 {"questions": [...], "recognition_warnings": [...], "ai_raw_json": raw,
     "vision_model_used": model}。一道可用题都没有、JSON 解析失败、超时/
     限流都抛 LLMError，调用方按识别失败处理（只留一张失败卡，不建空题）。
-    输出被截断（JSON 写一半）时抢救已完整的题目对象（见 _salvage_questions_array），
-    能救几道回几道 + 警告，不整页报废。
+    解析顺序：先按 # 标记切自由文本（_parse_hash_paper，AI 输出不再保证是
+    干净 JSON）；# 切不出题再试 JSON 解析；JSON 输出被截断（写一半）时抢救
+    已完整的题目对象（见 _salvage_questions_array），能救几道回几道 + 警告，
+    不整页报废。同一卡号出现纠正卡时以后一张为准、计数只算一张（无卡号的
+    卡不参与去重）；建卡后拿 AI 自己报的卡数对一遍，对不上记 warning 告警。
     预算走整页那套：PAPER_VISION_TIMEOUT=150 秒、最多 2 个模型、429 只重试
-    1 次等 5 秒；输出上限 PAPER_MAX_TOKENS=12000（每条一次）。
-    竖长页先横切成重叠条再调（见 _paper_strip_tops）：DeepSeek 会把图缩到约
-    1300x1300 等效像素，整页密题一次看不清；每条单独调、思考走模型默认
-    （不动，和 Tristan 直接用的开关一致，不是差异），detail=original，认完合并去重、figure_bbox 换算回整页坐标。
-    candidate_kps 参数保留兼容调用方，但不再进提示词（paper 任务说明写的是
-    “不关联知识点”，之前把全科候选表塞进来是自相矛盾的噪音；知识点由后台
-    分析任务另补）。某一条失败只记警告、其他条照常保留；整页一条都没认出来
-    才抛 LLMError。"""
+    1 次等 5 秒；输出上限 PAPER_MAX_TOKENS=12000；思考走模型默认
+    （不动，和 Tristan 直接用的开关一致，不是差异），detail=original。
+    candidate_kps / error_types 参数保留兼容调用方：candidate_kps 不进提示词；
+    error_types 只用于解析侧的 error_type 校验（错因分类归待判断），不进提示词。
+    系统只把 AI 认出来的信息归类进卡，不加工、不判断、不补充、不改写
+    （2026-12-04 23:53 Tristan 定分工），缺的留空。"""
     provider = ((config or {}).get("provider") or PROVIDER).lower()
     if config:
         base_url, api_key, vision_model = config["base_url"], config["api_key"], config["vision_model"]
@@ -1275,77 +1605,23 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     with open(image_path, "rb") as f:
         data = f.read()
     mime = _image_mime(data)
-    system_prompt = build_system_prompt("paper", task_instruction, error_types)
     cfg = config or {"provider": provider, "base_url": base_url, "api_key": api_key,
                      "vision_model": vision_model}
-    # 切条：读出页高，竖长页切成重叠条；PIL 不可用或切条失败退回整页一次调。
-    page_h = None
-    try:
-        from PIL import Image
-        import io
-        with Image.open(io.BytesIO(data)) as im:
-            page_h = im.size[1]
-    except Exception:
-        page_h = None
-    strips = [(0, page_h, data)]  # (top, strip_h, bytes)；strip_h=None=整页
-    if page_h:
-        tops = _paper_strip_tops(page_h)
-        if len(tops) > 1:
-            built = []
-            for top, sh in tops:
-                b = _paper_strip_bytes(data, top, sh)
-                if b is None:
-                    built = None
-                    break
-                built.append((top, sh, b))
-            if built:
-                strips = built
     started = time.monotonic()
-    deadline = started + PAPER_VISION_TIMEOUT
-    all_items, all_warnings, raws, model_used = [], [], [], None
     try:
-        for i, (top, sh, bdata) in enumerate(strips):
-            left = len(strips) - i
-            remaining = deadline - time.monotonic()
-            if remaining <= 5:
-                all_warnings.append("整页识别超时，只认出前面几段，剩下的请分批传或手动补")
-                break
-            # 单条=整页一次调：超时就是整页预算 150 秒整；多条时平分剩余预算。
-            strip_timeout = PAPER_VISION_TIMEOUT if len(strips) == 1 \
-                else remaining / left
-            try:
-                items, warns, raw, model = await _paper_recognize_once(
-                    bdata, mime, subject, grade, system_prompt, cfg,
-                    timeout=strip_timeout, error_types=error_types,
-                    strip_no=i, strip_total=len(strips))
-            except LLMError as e:
-                # 某一条失败：其他条的结果照常保留，只记警告
-                seg = f"第 {i + 1}/{len(strips)} 段" if len(strips) > 1 else "整页"
-                all_warnings.append(f"{seg}识别失败：{e}")
-                continue
-            if sh is not None and page_h:
-                for it in items:
-                    it["figure_bbox"] = _remap_bbox_to_page(
-                        it.get("figure_bbox"), top, sh, page_h)
-            all_items.extend(items)
-            all_warnings.extend(warns)
-            raws.append(raw)
-            model_used = model
+        items, all_warnings, raw, model_used = await _paper_recognize_once(
+            data, mime, cfg,
+            timeout=PAPER_VISION_TIMEOUT, error_types=error_types)
     except Exception:
         _log_prompt_call("paper", cfg.get("vision_model", ""), False)
         raise
-    _log_prompt_call("paper", model_used or cfg.get("vision_model", ""), bool(all_items))
-    logger.info("整页识别耗时 %.1fs（模型 %s，%d 段）",
-                time.monotonic() - started, model_used, len(strips))
-    items = _merge_paper_items(all_items)
-    if len(items) > PAPER_MAX_QUESTIONS:
-        all_warnings = all_warnings + [
-            f"图上共认出 {len(items)} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
-    items = items[:PAPER_MAX_QUESTIONS]
+    _log_prompt_call("paper", model_used or cfg.get("vision_model", ""), bool(items))
+    logger.info("整页识别耗时 %.1fs（模型 %s，原图直传）",
+                time.monotonic() - started, model_used)
     if not items:
         raise LLMError("整页识别没有返回可用内容（没有识别出题目）")
     return {"questions": items, "recognition_warnings": all_warnings,
-            "ai_raw_json": "\n".join(raws), "vision_model_used": model_used}
+            "ai_raw_json": raw, "vision_model_used": model_used}
 
 
 STEP_TASK_PROMPT = """你是一名中小学作业辅导助手，只给一道已经识别出的错题补解题步骤。
@@ -1521,7 +1797,11 @@ OUTPUT_FORMATS = {
     "vision": VISION_FORMAT_PROMPT,
     "slice": SLICE_FORMAT_PROMPT,
     "recognize": RECOGNIZE_FORMAT_PROMPT,
-    "paper": PAPER_FORMAT_PROMPT,
+    # paper 没有输出格式段（2026-12-05 Tristan 定：整页识别只发他的原文，
+    # 不发任何格式约束/示例；空串表示“不发”，build_system_prompt("paper")
+    # 会因缺格式段报错——整页识别不再走 build_system_prompt，见
+    # vision_recognize_paper；设置页只读展示空格式）。
+    "paper": "",
     "analyze": ANALYZE_FORMAT_PROMPT,
     "variant": VARIANT_FORMAT_PROMPT,
     "variant_verify": VARIANT_VERIFY_FORMAT_PROMPT,
@@ -1565,7 +1845,7 @@ def build_system_prompt(prompt_key, task_instruction=None, error_types=None):
     （家长保存的），最后用代码默认；输出格式永远是 OUTPUT_FORMATS 里的
     这一份，前端传来的格式覆盖一律不认。任一段缺失就报错。
     error_types：当前错因清单（数据库 error_types 表读出的行，带解释/案例）；
-    recognize / analyze / paper 三个环节的清单属于任务说明段，拼在任务说明
+    recognize / analyze 两个环节的清单属于任务说明段，拼在任务说明
     后面、格式段前面，不写死进格式段；不传用默认清单（只有名字）。
     其他环节忽略。"""
     if task_instruction is not None and task_instruction.strip():
@@ -1573,9 +1853,11 @@ def build_system_prompt(prompt_key, task_instruction=None, error_types=None):
     else:
         cached, _v = _cached_task(prompt_key)
         task = cached or TASK_PROMPTS.get(prompt_key)
-    if prompt_key in ("recognize", "analyze", "paper"):
+    if prompt_key in ("recognize", "analyze"):
         # 清单属于任务说明段：动态拼在任务说明后面、格式段前面，不写死进
         # 格式段、不存进提示词配置表；分类改了下次调用就跟着变。
+        # paper 不在这里：整页识别不发错因清单（2026-12-05 Tristan 定，
+        # 只发他的原文，见 vision_recognize_paper）。
         task = task + "\n" + error_types_task_line(error_types)
     fmt = OUTPUT_FORMATS.get(prompt_key)
     if not task or not fmt:

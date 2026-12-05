@@ -291,7 +291,7 @@ def test_image_url_only_in_vision_extract_and_test_ping():
     rc = src[src.index("async def vision_recognize_card"):src.index("async def generate_solution_steps")]
     assert "image_url" in rc
     pp = src[src.index("async def _paper_recognize_once"):src.index("async def generate_solution_steps")]
-    assert "image_url" in pp  # 整页识别：发图在 _paper_recognize_once（切条后每条调一次）
+    assert "image_url" in pp  # 整页识别：原图直传，发图在 _paper_recognize_once
 
 
 # ---------- 4. 识别完成后页面不再显示原图 ----------

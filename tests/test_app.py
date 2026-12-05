@@ -129,3 +129,23 @@ def test_today_no_quantity_or_time_cap_and_weak_points():
     assert len(t["questions"]) == 3 and t["total_due"] == 3
     w = client.get("/api/weak-points?profile=2").json()
     assert any(x["knowledge_point"] == "去括号" for x in w)
+
+
+def test_card_no_column_put_and_get():
+    """卡号进库（2026-12-05 11:43 新版）：questions 表有 card_no 列（老库
+    启动迁移补列）；PUT 可改卡号，GET 原样返回；不传卡号时不清空已有值。"""
+    import sqlite3
+    with sqlite3.connect("/tmp/wq_test.db") as c:
+        cols = {r[1] for r in c.execute("PRAGMA table_info(questions)")}
+    assert "card_no" in cols
+    q = _mk(profile=1)
+    r = client.put(f"/api/questions/{q['id']}?profile=1", json={"card_no": "3"})
+    assert r.status_code == 200, r.text
+    assert r.json()["card_no"] == "3"
+    got = client.get(f"/api/questions/{q['id']}?profile=1").json()
+    assert got["card_no"] == "3"
+    # 只改别的字段时卡号不动
+    r = client.put(f"/api/questions/{q['id']}?profile=1",
+                   json={"question_text": "2(x+3)=14，x=?"})
+    assert r.status_code == 200, r.text
+    assert r.json()["card_no"] == "3"

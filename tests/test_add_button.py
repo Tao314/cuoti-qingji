@@ -1,6 +1,6 @@
 """“＋ 添加错题”绿按钮已删（2026-12-04 Tristan 定）。
 
-只留四个录入入口：直接录入、试卷录入、文本录入、拍照录入（拍照只移动端）。
+只留两个录入入口（2026-12-05 Tristan 定）：上传图片、拍照录入（拍照只移动端）。
 按钮本身删掉，上传/切题流程保留（upload()、切题卡片、人工框选不动）。
 录入入口仍只在学科页出现：showSubject() 显示，show()（首页/工具区/家长区）隐藏。
 """
@@ -27,13 +27,14 @@ def _fn(name):
     raise AssertionError(f"函数 {name} 大括号不配对")
 
 
-def test_add_button_removed_four_entries_remain():
+def test_add_button_removed_two_entries_remain():
     assert "＋ 添加错题" not in HTML, "绿大按钮已删"
     assert 'id="btn-add"' not in HTML
     assert 'id="btn-add-hint"' not in HTML
-    for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry", "btn-camera",
-                 "直接录入", "试卷录入", "文本录入", "拍照录入"):
+    for frag in ("btn-upload", "btn-camera", "上传图片", "拍照录入"):
         assert frag in HTML, f"missing entry: {frag}"
+    for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry"):
+        assert frag not in HTML, f"removed entry still present: {frag}"
 
 
 def test_show_subject_shows_entries():
@@ -51,7 +52,7 @@ def test_show_hides_entries_for_home_tools_and_settings():
 
 def test_set_add_btn_toggles_entries_display():
     body = _fn("setAddBtn")
-    for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry", "btn-camera"):
+    for frag in ("btn-upload", "btn-camera"):
         assert frag in body, f"setAddBtn 必须管 {frag}"
     assert "style.display" in body, "setAddBtn 必须按开关改按钮的 display"
     assert "btn-add" not in body, "绿按钮已删，setAddBtn 不应再管它"

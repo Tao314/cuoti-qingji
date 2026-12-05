@@ -152,12 +152,8 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   <div class="topbar">
     <h2 id="page-title">首页总览</h2>
     <div class="topbar-actions">
-      <input type="file" id="photo" accept="image/*,.pdf,.docx" multiple style="display:none" onchange="upload()">
-      <input type="file" id="direct-photo" accept="image/*" style="display:none" onchange="directEntry()">
-      <button class="ghost sm" id="btn-direct-entry" style="display:none" onclick="document.getElementById('direct-photo').click()" title="一张图就是一道题：AI 直接读图、判对错、给错因和步骤，不切图；录入后待家长确认">直接录入</button>
-      <input type="file" id="paper-photo" accept="image/*" style="display:none" onchange="paperEntry()">
-      <button class="ghost sm" id="btn-paper-entry" style="display:none" onclick="document.getElementById('paper-photo').click()" title="一张整页试卷图：先传图、后台识别、识别完自动出现，一次最多认出 50 道题，不切图、不存整页图；先预览确认，确认无误再开始识别；每道待家长确认；有配图的题只留题目自己的配图">试卷录入</button>
-      <button class="ghost sm" id="btn-text-entry" style="display:none" onclick="showTextEntry()" title="粘贴 DeepSeek 按格式回的文本全文，后端按“题号：”拆成草稿卡；拆完待家长逐张核对确认，不直接入库">文本录入</button>
+      <input type="file" id="photo" accept="image/*,.pdf,.docx" multiple style="display:none" onchange="photoEntry()">
+      <button class="ghost sm" id="btn-upload" style="display:none" onclick="document.getElementById('photo').click()" title="从手机/电脑选一张或多张图：先预览确认，确认后才识别，可取消；单张图可再选单题还是整页，多张图走切题上传">上传图片</button>
       <input type="file" id="camera-photo" accept="image/*" capture="environment" style="display:none" onchange="cameraPhoto()">
       <button class="ghost sm" id="btn-camera" style="display:none" onclick="document.getElementById('camera-photo').click()" title="手机拍照录入：点开直接调相机，拍完先预览确认，选这是单题还是整页试卷，确认无误再开始识别">拍照录入</button>
     </div>
@@ -202,6 +198,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div id="subject-feedback"></div>
     <div id="subject-list"></div></div>
     <div class="card" id="edit-card" style="display:none"><h3>编辑错题</h3>
+      <label>卡号（整页识别的 #卡号，可空）</label><input id="e-no">
       <label>题目</label><textarea id="e-q" rows="2"></textarea>
       <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><textarea id="e-s" rows="2"></textarea></div><div class="ans-box right"><label>正确答案</label><textarea id="e-a" rows="2"></textarea></div></div>
       <label>看到的错</label><input id="e-o">
@@ -531,7 +528,7 @@ function updateProfileBtn(){ const _cur=profiles.find(x=>x.id===pid);
   const _pb=$('profile-btn'); if(_pb) _pb.textContent=_label;
   document.querySelectorAll('#profile-nav a').forEach(a=>a.classList.toggle('on',+a.dataset.pid===pid)); }
 function selectProfile(id){ pid=+id; savePid(); closeProfileDrop(); updateProfileBtn(); loadAll(); }
-function setAddBtn(v){ const d=$('btn-direct-entry'); if(d) d.style.display=v?'':'none'; const p=$('btn-paper-entry'); if(p) p.style.display=v?'':'none'; const t=$('btn-text-entry'); if(t) t.style.display=v?'':'none'; const cm=$('btn-camera'); if(cm) cm.style.display=(v&&isMobile())?'':'none'; }
+function setAddBtn(v){ const u=$('btn-upload'); if(u) u.style.display=v?'':'none'; const cm=$('btn-camera'); if(cm) cm.style.display=(v&&isMobile())?'':'none'; }
 // 拍照录入只在移动端出现：粗指针（触屏手机/平板）才显示，桌面端没有这个按钮，上传入口不变。
 function isMobile(){ return !!(window.matchMedia&&window.matchMedia('(pointer: coarse)').matches); }
 // 录入入口只在学科页出现：首页、工具区（重练/分析/变式/计划）、
@@ -747,6 +744,15 @@ function errLine(q){ const r=(q.error_reason||'').trim(), t=(q.error_type||'').t
   if(!r&&!t) return '';
   if(!r) return `<p class="err-line">错因类型：${esc(t)}${t2?`（次：${esc(t2)}）`:''}</p>`;
   return `<p class="err-line">错因：${esc(r)}${t?`（${esc(t)}${t2?`，次：${esc(t2)}`:''}）`:''}</p>`; }
+// 题目解析行（2026-12-05 整页 # 格式新增字段）：题目解析、题目知识点、
+// 配图文字，有才显示、空的整行不显示；插进 qCard、showSteps（两处）、
+// 管理页卡片、testQCard。
+function explLine(q){ const e=(q.explanation||'').trim(), t=normStrList(q.topic_knowledge_points), f=(q.figure_text||'').trim();
+  let s='';
+  if(e) s+=`<p>题目解析：${esc(e)}</p>`;
+  if(t.length) s+=`<p class="muted">题目知识点：${t.map(esc).join('、')}</p>`;
+  if(f) s+=`<p class="muted">配图：${esc(f)}</p>`;
+  return s; }
 function metaLine(q,o){ o=o||{}; const p=[];
   if(q.subject) p.push(esc(q.subject));
   if(q.question_type) p.push(esc(q.question_type));
@@ -793,11 +799,12 @@ function isUnconfirmed(q){ return q.collection_status!=='collected'||(q.recognit
 // 知识点 + 元信息；错解/正确答案/步骤默认不展开，点“看解析”才进
 // #steps-{id} 折叠区（showSteps 填）。未确认的题卡上多一个“确认录入”按钮，
 // 点了直接按卡上现有内容确认入库（确认接口不变）；不想要就点“删除”进回收站。
-function qCard(q,home,batch){ return `<div class="card">${batch?`<label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" class="batch-cb" style="width:auto" ${batchSel.has(q.id)?'checked':''} onchange="toggleBatch(${q.id},this.checked)"> <span class="muted">选这道题（${esc(qStatusLabel(q))}）</span></label>`:''}${qStatusLabel(q)==='正式'?'':`<span class="tag warn">${esc(qStatusLabel(q))}</span> `}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
-  ${cleanHtml(q)}
+function qCard(q,home,batch){ return `<div class="card">${batch?`<label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" class="batch-cb" style="width:auto" ${batchSel.has(q.id)?'checked':''} onchange="toggleBatch(${q.id},this.checked)"> <span class="muted">选这道题（${esc(qStatusLabel(q))}）</span></label>`:''}${qStatusLabel(q)==='正式'?'':`<span class="tag warn">${esc(qStatusLabel(q))}</span> `}${q.card_no?`<span class="tag">卡号 ${esc(q.card_no)}</span> `:''}<div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>
+  ${cleanHtml(q,true)}
   ${sliceImgHtml(q)}
   ${errLine(q)}
   ${kpHtml(q)}
+  ${explLine(q)}
   ${metaLine(q,{stage:true,created:true})}
   <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
   ${isUnconfirmed(q)?`<button onclick="confirmFromCard(${q.id},this)">确认录入</button>`:''}
@@ -807,8 +814,8 @@ function qCard(q,home,batch){ return `<div class="card">${batch?`<label style="d
   <button class="ghost danger" onclick="delQ(${q.id},this)">删除</button>
   </div><div id="qa-${q.id}"></div><div id="steps-${q.id}"></div></div>`; }
 async function showSteps(id){ const q=await api(`/api/questions/${id}?profile=${pid}`);
-  const el=$('steps-card'); if(el) el.innerHTML=`<div class="qtext">${mathHtml(q.question_text)}</div>${ansPair(q)}${errLine(q)}${kpHtml(q)}<ol class="steps">${(q.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${metaLine(q,{stage:true,created:true})}`;
-  const inline=$('steps-'+id); if(inline) inline.innerHTML=`${ansPair(q)}${errLine(q)}${kpHtml(q)}<ol class="steps">${(q.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`;
+  const el=$('steps-card'); if(el) el.innerHTML=`<div class="qtext">${mathHtml(q.question_text)}</div>${ansPair(q)}${errLine(q)}${kpHtml(q)}${explLine(q)}<ol class="steps">${(q.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${metaLine(q,{stage:true,created:true})}`;
+  const inline=$('steps-'+id); if(inline) inline.innerHTML=`${ansPair(q)}${errLine(q)}${kpHtml(q)}${explLine(q)}<ol class="steps">${(q.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`;
   tex(document.body); showSubject(q.subject||curSubject); }
 async function markMastered(id,btn){ await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mastery_status:'mastered'})}); loadHome(); loadSubject(curSubject); }); }
 async function delQ(id,btn){ if(!confirm('确定删除这道错题？'))return;
@@ -912,14 +919,14 @@ async function loadSubject(sub){ curSubject=sub; const [s,qs]=await Promise.all(
   tex($('sec-subject')); }
 async function loadMath(){ return loadSubject(curSubject); }
 function openEdit(id){ api(`/api/questions/${id}?profile=${pid}`).then(q=>{ editId=id;
-  $('e-q').value=q.question_text||''; $('e-s').value=q.student_answer||''; $('e-a').value=q.correct_answer||'';
+  $('e-no').value=q.card_no||''; $('e-q').value=q.question_text||''; $('e-s').value=q.student_answer||''; $('e-a').value=q.correct_answer||'';
   $('e-o').value=q.observed_error||''; $('e-e').value=q.error_reason||''; $('e-kp').innerHTML=kpPickerHtml(q,'e');
   $('e-opt').value=(q.options||[]).join('\n'); $('e-wrong').value=(q.is_wrong==null?'':(q.is_wrong?'1':'0'));
   $('e-et').innerHTML=errOpts(q.error_type||'',true); $('e-et2').innerHTML=errOpts(q.error_type_secondary||'',false);
   $('e-steps').value=(q.solution_steps||[]).join('\n'); $('e-next').value=q.next_review_date||'';
   const ec=$('edit-card'); if(ec){ ec.style.display='block'; ec.scrollIntoView({behavior:'smooth'}); } showSubject(q.subject||curSubject); }); }
 async function saveEdit(){ const _ekp=kpPickerValue('e')||{ids:[],names:[]};
-  const b={question_text:$('e-q').value,student_answer:$('e-s').value,correct_answer:$('e-a').value,
+  const b={card_no:$('e-no').value.trim(),question_text:$('e-q').value,student_answer:$('e-s').value,correct_answer:$('e-a').value,
   observed_error:$('e-o').value,error_reason:$('e-e').value,
   error_type:$('e-et').value,error_type_secondary:$('e-et2').value,
   knowledge_points:_ekp.names,
@@ -1019,7 +1026,7 @@ async function loadManageList(){
     mgKpLib=await api('/api/knowledge-points/library'+(sub?`?subject=${encodeURIComponent(sub)}`:''));
     $('mg-b-kp').innerHTML='<option value="">知识点不变</option>'+mgKpLib.map(k=>`<option value="${esc(k.id)}">${esc(k.subject)} · ${esc(k.name)}</option>`).join('');
     $('mg-list').innerHTML=mgQs.map(q=>{ const un=isUnconfirmed(q);
-      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>${kpHtml(q)}${errLine(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${un?`<button onclick="mgConfirmQ(${q.id},this)">确认录入</button>`:''}<button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id})">编辑</button>${un?'':`<button class="ghost" onclick="mgGoReview(${q.id})">去重练</button>`}<button class="ghost danger" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||`<p class="muted">${MG_CARD_EMPTY[mgCardFilter]||'没有符合条件的已确认错题。'}</p>`;
+      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(q.question_text||'(无题干)')}</div>${kpHtml(q)}${errLine(q)}${explLine(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">${un?`<button onclick="mgConfirmQ(${q.id},this)">确认录入</button>`:''}<button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id})">编辑</button>${un?'':`<button class="ghost" onclick="mgGoReview(${q.id})">去重练</button>`}<button class="ghost danger" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||`<p class="muted">${MG_CARD_EMPTY[mgCardFilter]||'没有符合条件的已确认错题。'}</p>`;
     mgUpdateBatchBar(); tex($('sec-manage'));
   }catch(e){ $('mg-list').innerHTML='<p class="muted">列表加载失败：'+esc(e.message||e)+'</p>'; }
 }
@@ -1434,11 +1441,14 @@ async function testSettings(){ const btn=$('btn-test-settings'); const orig=btn?
 let testPreview=[], testPreviewProfile=0, testPreviewSubject='数学';
 const MISS_LABELS={question_text:'题目内容',student_answer:'孩子答案',correct_answer:'正确答案',knowledge_points:'知识点'};
 function testQCard(q,i,miss){ return `<div style="border-top:1px solid #EAECF0;padding:8px 0">
-  <div><b>第 ${i+1} 道${q.question_no?' · 题号 '+esc(q.question_no):''} · ${wrongText(q)}</b>${miss&&miss.length?` <span class="muted">缺失：${miss.map(m=>MISS_LABELS[m]||m).join('、')}</span>`:''}</div>
+  <div><b>第 ${i+1} 道${q.card_no?' · 卡号 '+esc(q.card_no):''}${q.question_no?' · 题号 '+esc(q.question_no):''} · ${wrongText(q)}</b>${miss&&miss.length?` <span class="muted">缺失：${miss.map(m=>MISS_LABELS[m]||m).join('、')}</span>`:''}</div>
   <div>题干：${esc(q.question_text||'（空）')}</div>
   <div class="muted">孩子答案：${esc(q.student_answer||'（空）')}　|　正确答案：${esc(q.correct_answer||'（空）')}</div>
   ${q.error_type?`<div class="muted">错因：${esc(q.error_type)}${q.error_reason?' · '+esc(q.error_reason):''}</div>`:''}
-  ${normStrList(q.knowledge_points).length?`<div class="muted">知识点：${normStrList(q.knowledge_points).map(esc).join('、')}</div>`:''}</div>`; }
+  ${normStrList(q.knowledge_points).length?`<div class="muted">知识点：${normStrList(q.knowledge_points).map(esc).join('、')}</div>`:''}
+  ${q.explanation?`<div>题目解析：${esc(q.explanation)}</div>`:''}
+  ${normStrList(q.topic_knowledge_points).length?`<div class="muted">题目知识点：${normStrList(q.topic_knowledge_points).map(esc).join('、')}</div>`:''}
+  ${q.figure_text?`<div class="muted">配图：${esc(q.figure_text)}</div>`:''}</div>`; }
 async function testLLMPanel(btn){ const box=$('llm-test-result'); if(box) box.innerHTML='<p class="muted">正在测试…（文本 + 视觉，最多约 30 秒）</p>';
   await withBtn(btn,async()=>{ const b={llm_provider:$('s-provider').value};
     if($('s-glm-key').value) b['glm_'+'api_key']=$('s-glm-key').value;
@@ -1542,7 +1552,8 @@ async function directEntryUpload(url,inputId,btnId,progress){
   }catch(e){ const m=e.message||''; const net=/Load failed|Failed to fetch|NetworkError|network|timed out/i.test(m);
     if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 上传失败：'+esc(m||'请重试')+(net?'（手机浏览器单次请求等不了那么久：可能是网络断了，也可能是识别超过 60 秒）':'')+'，请重新选图再传。</p></div>'; }
   finally{ if(btn) btn.disabled=false; if(inp) inp.value=''; } }
-async function directEntry(){ await directEntryUpload('/api/questions/direct-entry','direct-photo','btn-direct-entry','正在直接录入这道题…'); }
+// 直接录入 / 试卷录入是上传图片入口在预览确认后走的两条识别路线
+// （startDirectEntry / startPaperEntry），不再是独立的录入入口按钮。
 // 整页录入走异步（2026-12-04：修 iPhone 上传 Load failed）：
 // 整页识别最长 150 秒，同步等结果时手机浏览器 60 秒没收到数据就断连
 // （Safari 报 Load failed）、反代默认 60 秒也断。改成先传图（只收图、
@@ -1571,61 +1582,49 @@ async function paperEntryUploadAsync(inputId,btnId,progress){
   }catch(e){ const m=e.message||'';
     if(fbEl) fbEl.innerHTML='<div class="card"><p class="warn">'+esc(files[0].name||'图片')+' 上传失败：'+esc(m||'请重试')+'，请重新选图再传。</p></div>'; }
   finally{ if(btn) btn.disabled=false; if(inp) inp.value=''; } }
-// 试卷/拍照录入：先预览确认再识别（2026-12-04 Tristan 定）：上传/拍完只存临时预览
-// （File 对象 + 临时 URL），不调识别接口、不写库；预览区有“开始识别”和“取消”；
-// 取消清空文件、释放临时 URL、恢复上传入口，可重新传。两入口共用同一套流程。
-let entryPreview=null; // {file, url, kind}
-function showEntryPreview(file,kind){ if(!file) return;
-  if(entryPreview&&entryPreview.url) URL.revokeObjectURL(entryPreview.url);
-  const url=URL.createObjectURL(file); entryPreview={file,url,kind};
+// 录入入口只留两个（2026-12-05 Tristan 定）：①上传图片 ②拍照；都是先预览、
+// 确认后才识别，都能取消。选图/拍完只存临时预览（File 对象 + 临时 URL），
+// 不调识别接口、不写库；预览区有确认按钮和“取消”；取消清空文件、释放临时
+// URL、恢复上传入口，可重新传。单张图在预览里选单题还是整页；多张图、
+// PDF/Word 在预览里点“开始识别”走切题上传。两入口共用同一套流程。
+let entryPreview=null; // {files, urls, url, kind} kind: 'upload' | 'camera'
+function _revokeEntryPreview(){ if(!entryPreview) return; for(const u of (entryPreview.urls||[])){ try{ URL.revokeObjectURL(u); }catch(_){} } }
+function _takeEntryPreview(){ const p=entryPreview; _revokeEntryPreview(); entryPreview=null; return p; }
+function showEntryPreview(files,kind){ if(!files||!files.length) return;
+  _revokeEntryPreview();
+  const list=[...files];
+  const urls=list.map(f=>URL.createObjectURL(f));
+  entryPreview={files:list,urls,url:urls[0],kind};
   const fbEl=$('subject-feedback'); if(!fbEl) return;
-  const go = kind==='camera'
-    ? `<button onclick="cameraUpload('/api/questions/direct-entry','正在直接录入这道题…',this)">单题直接录入</button> <button class="ghost" onclick="cameraPaperEntry(this)">整页试卷录入</button>`
-    : `<button onclick="startPaperEntry(this)">开始识别</button>`;
-  fbEl.innerHTML=`<div class="card"><h3>确认图片</h3><p class="muted">看清这是要识别的图再开始：图错了点“取消”，不建卡、不调 AI，可重新传。</p><div class="figs"><img src="${url}" alt="待识别图片预览" style="max-height:60vh;object-fit:contain"></div><p class="muted">${esc(file.name||'图片')} · ${(file.size/1024).toFixed(0)} KB</p><div style="display:flex;gap:8px;flex-wrap:wrap">${go} <button class="ghost" onclick="cancelEntryPreview()">取消</button></div></div>`;
+  const isImg=f=>(f.type||'').startsWith('image/')||/\.(jpe?g|png|webp)$/i.test(f.name||'');
+  const imgs=list.map((f,i)=>isImg(f)?`<img src="${urls[i]}" alt="待识别图片预览" style="max-height:60vh;object-fit:contain">`:`<p class="muted">${esc(f.name||'文件')} · ${(f.size/1024).toFixed(0)} KB（传上去直接识别）</p>`).join('');
+  let go='';
+  if(kind==='camera'){
+    go=`<button onclick="cameraUpload('/api/questions/direct-entry','正在直接录入这道题…',this)">单题直接录入</button> <button class="ghost" onclick="cameraPaperEntry(this)">整页试卷录入</button>`;
+  }else if(list.length===1&&isImg(list[0])){
+    go=`<button onclick="startDirectEntry(this)">单题直接录入</button> <button class="ghost" onclick="startPaperEntry(this)">整页试卷录入</button>`;
+  }else{
+    go=`<button onclick="startUploadEntry(this)">开始识别</button>`;
+  }
+  fbEl.innerHTML=`<div class="card"><h3>确认图片</h3><p class="muted">看清这是要识别的图再开始：图错了点“取消”，不建卡、不调 AI，可重新传。</p><div class="figs">${imgs}</div><p class="muted">${list.map(f=>esc(f.name||'图片')+' · '+(f.size/1024).toFixed(0)+' KB').join('<br>')}</p><div style="display:flex;gap:8px;flex-wrap:wrap">${go} <button class="ghost" onclick="cancelEntryPreview()">取消</button></div></div>`;
   showSubject(curSubject); }
-function cancelEntryPreview(){ if(entryPreview&&entryPreview.url) URL.revokeObjectURL(entryPreview.url);
+function cancelEntryPreview(){ _revokeEntryPreview();
   entryPreview=null;
-  for(const id of ['paper-photo','camera-photo']){ const inp=$(id); if(inp) inp.value=''; }
+  for(const id of ['photo','camera-photo']){ const inp=$(id); if(inp) inp.value=''; }
   const fbEl=$('subject-feedback'); if(fbEl) fbEl.innerHTML=''; }
-async function startPaperEntry(btn){ if(!entryPreview||!entryPreview.file) return;
-  const url=entryPreview.url; entryPreview=null; if(url) URL.revokeObjectURL(url);
-  await paperEntryUploadAsync('paper-photo','btn-paper-entry','正在识别整页试卷…（已上传，后台识别中）'); }
-function paperEntry(){ const inp=$('paper-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return; showEntryPreview(files[0],'paper'); }
-// 文本录入（2026-12-04 Tristan 定）：把 DeepSeek 按固定格式回的全文贴进来，
-// 后端按“题号：”拆卡，不调 LLM、不猜字段；拆完进待确认草稿，复用学科页
-// 原有确认流程（逐张核对 / 确认勾选 / 一键全部录入 / 清空未确认）。
-function showTextEntry(){ const fbEl=$('subject-feedback'); if(!fbEl) return;
-  fbEl.innerHTML=`<div class="card" id="text-entry-card"><h3>文本录入：粘贴 DeepSeek 返回的全文</h3>
-  <p class="muted">每道题以“题号：”开头，后面按行写题目内容 / 配图 / 孩子答案 / 正确答案 / 教学反馈 / 错因 / 知识点；中文冒号、英文冒号都认，每段用 --- 分隔也可以。解析不到的字段留空、不猜，缺了必填的卡上标“待补充”，补好才能确认入库。</p>
-  <label>孩子档案</label><select id="te-profile" onchange="refreshTextEntrySubjects(this.value)">${(profiles||[]).map(p=>`<option value="${p.id}" ${p.id===pid?'selected':''}>${esc(p.name)}（${esc(p.grade)}）</option>`).join('')}</select>
-  <label>学科</label><select id="te-subject">${(curSubjects||[]).map(s=>`<option value="${esc(s)}" ${s===curSubject?'selected':''}>${esc(s)}</option>`).join('')}</select>
-  <label>DeepSeek 答复全文</label><textarea id="te-text" rows="12" placeholder="题号：19&#10;题目内容：……&#10;孩子答案：……&#10;正确答案：……&#10;教学反馈：……&#10;错因：……&#10;知识点：……"></textarea>
-  <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button onclick="submitTextEntry(this)">拆卡</button> <button class="ghost" onclick="cancelTextEntry()">取消</button> <span class="muted">拆完进待确认草稿，家长逐张核对后确认入库，不直接进题库。</span></div></div>`;
-  showSubject(curSubject); }
-function cancelTextEntry(){ const fbEl=$('subject-feedback'); if(fbEl) fbEl.innerHTML=''; }
-// 文本录入表单切档案：学科选项跟着新档案走（当前学科不在新档案里时不预选，
-// 下拉默认第一项；后端还会再校验科目归属，不合规的 400，不会串档案）。
-async function refreshTextEntrySubjects(pidV){ const s=await api(`/api/subjects?profile=${pidV}`);
-  const subs=s.subjects||['数学']; const sel=$('te-subject');
-  if(sel) sel.innerHTML=subs.map(x=>`<option value="${esc(x)}" ${x===curSubject?'selected':''}>${esc(x)}</option>`).join(''); }
-async function submitTextEntry(btn){ const ta=$('te-text'); const text=ta?ta.value:'';
-  if(!text.trim()){ alert('先把 DeepSeek 返回的全文粘贴进来'); return; }
-  const profile=+($('te-profile').value||pid), subject=$('te-subject').value||curSubject;
-  await withBtn(btn,async()=>{
-    const q=await api('/api/questions/text-entry',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile,subject,text})});
-    const items=normalizeDrafts(q); const inc=q.incomplete_count||0;
-    const fbEl=$('subject-feedback');
-    if(fbEl) fbEl.innerHTML=`<div class="card"><p>${esc(q.message||('已拆出 '+items.length+' 道题'))}</p>${inc?`<p class="warn">${inc} 道有字段待补充（题目内容 / 孩子答案 / 正确答案 / 知识点缺了），已标在卡上，补好再确认入库。</p>`:''}</div>`;
-    if(profile!==pid){ pid=profile; savePid(); await refreshSubjects(); renderProfileNav(); }
-    showSubject(subject); });
-  updateConfirmBtn(); }
+async function startDirectEntry(btn){ if(!entryPreview||!entryPreview.files) return; _takeEntryPreview();
+  await directEntryUpload('/api/questions/direct-entry','photo','btn-upload','正在直接录入这道题…'); }
+async function startPaperEntry(btn){ if(!entryPreview||!entryPreview.files) return; _takeEntryPreview();
+  await paperEntryUploadAsync('photo','btn-upload','正在识别整页试卷…（已上传，后台识别中）'); }
+async function startUploadEntry(btn){ if(!entryPreview||!entryPreview.files) return; _takeEntryPreview();
+  await upload(); }
+function photoEntry(){ const inp=$('photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return; showEntryPreview(files,'upload'); }
 // 拍照录入（只移动端）：点开直接调手机相机（capture="environment" 后置摄像头），
 // 拍完先选这是单题还是整页试卷，再走对应接口；桌面端没有这个按钮，上传入口不变。
-function cameraPhoto(){ const inp=$('camera-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return; showEntryPreview(files[0],'camera'); }
-async function cameraUpload(url,progress,btn){ if(btn) btn.disabled=true; try{ if(entryPreview&&entryPreview.url) URL.revokeObjectURL(entryPreview.url); entryPreview=null; await directEntryUpload(url,'camera-photo','btn-camera',progress); } finally{ if(btn) btn.disabled=false; } }
+function cameraPhoto(){ const inp=$('camera-photo'); const files=inp&&inp.files?[...inp.files]:[]; if(!files.length) return; showEntryPreview(files,'camera'); }
+async function cameraUpload(url,progress,btn){ if(btn) btn.disabled=true; try{ _takeEntryPreview(); await directEntryUpload(url,'camera-photo','btn-camera',progress); } finally{ if(btn) btn.disabled=false; } }
 // 拍照的整页录入走异步（和上面试卷录入同一条路：先传图、后台认、轮询拿结果）。
-async function cameraPaperEntry(btn){ if(btn) btn.disabled=true; try{ if(entryPreview&&entryPreview.url) URL.revokeObjectURL(entryPreview.url); entryPreview=null; await paperEntryUploadAsync('camera-photo','btn-camera','正在识别整页试卷…（已上传，后台识别中）'); } finally{ if(btn) btn.disabled=false; } }
+async function cameraPaperEntry(btn){ if(btn) btn.disabled=true; try{ _takeEntryPreview(); await paperEntryUploadAsync('camera-photo','btn-camera','正在识别整页试卷…（已上传，后台识别中）'); } finally{ if(btn) btn.disabled=false; } }
 // 切题/人工切题入口（2026-12-03 恢复切图）：上传先 AI 切题，一题一卡；
 // 切不出来的整张图留在 manual_crop_sources 里，前端渲染人工切题卡，家长在图上
 // 拖出区域再切（cropNewSave 走 /crop-new 出卡）；待人工切题的草稿卡（已有行，
@@ -1643,10 +1642,14 @@ function gateHtml(q){ const p=q.parent_reviewed?1:0; let s='';
   s+=`<span class="tag ${p?'':'warn'}">家长审核：${p?'已通过':'待确认'}</span>`;
   if(q.collection_status==='collected') s+='<span class="tag">已收录</span>';
   return s; }
-function cleanHtml(q){ let s=''; const _opts=normStrList(q.options), _figs=normStrList(q.figure_images);
+function cleanHtml(q,delFig){ let s=''; const _opts=normStrList(q.options), _figs=normStrList(q.figure_images);
   if(_opts.length) s+=`<div class="opts">${_opts.map(o=>`<div>${esc(o)}</div>`).join('')}</div>`;
-  if(_figs.length) s+=`<div class="figs">${_figs.map(f=>`<img src="/uploads/${esc(f)}" alt="题目配图">`).join('')}</div>`;
+  if(_figs.length) s+=`<div class="figs">${_figs.map(f=>`<span style="display:inline-block;position:relative"><img src="/uploads/${esc(f)}" alt="题目配图">${delFig?` <button class="ghost sm" style="position:absolute;top:2px;right:2px" onclick="delFigure(${q.id},'${esc(f)}',this)">删除</button>`:''}</span>`).join('')}</div>`;
   return s; }
+// 逐张删配图（2026-12-05 Tristan 定）：只删点的这一张，不影响其他配图和题目。
+async function delFigure(id,file,btn){ if(!confirm('确定删除这张配图吗？只删这一张，其他配图和题目不受影响。'))return;
+  await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/figure?profile=${pid}&file=${encodeURIComponent(file)}`,{method:'DELETE'});
+    const card=$('draft-'+id); if(card){ const tmp=document.createElement('div'); tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); } else loadSubject(curSubject); }); }
 async function rotateOrig(id,dir,btn){ await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/rotate`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,direction:dir})});
   // 只换图不重渲染整张卡：卡上的题干、答案等人工改了一半不能丢；
   // 图地址加 ?v=时间戳，免得浏览器拿缓存里的旧方向图。
@@ -1747,11 +1750,11 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   <label class="req">题目</label><textarea id="d-q-${id}" rows="2">${esc(q.question_text||'')}</textarea>
   <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><textarea id="d-s-${id}" rows="2">${esc(q.student_answer||'')}</textarea></div><div class="ans-box right"><label class="req">正确答案</label><textarea id="d-a-${id}" rows="2">${esc(q.correct_answer||'')}</textarea></div></div>
   ${answerHintHtml(q)}
-  ${cleanHtml(q)}
+  ${cleanHtml(q,true)}
   ${textEntryExtraHtml(q)}
   <input type="file" id="fig-${id}" accept="image/*" style="display:none" onchange="uploadFigure(${id},this)">
-  <button class="ghost" onclick="document.getElementById('fig-${id}').click()">${(q.figure_images||[]).length?'替换配图':'补充配图'}</button> <span class="muted">AI 没截出配图、或截得不对时，自己传一张该题的配图（截图）；传了就替换原来的配图。</span>
-  ${(q.source_image||q.original_image)?`<button class="ghost" onclick="toggleFigureCrop(${id},this,'${esc(q.source_image||q.original_image)}')">框选配图</button> <span class="muted">在整页图/原图上拖出配图区域，点保存配图；已有配图的会替换。</span><div id="figcrop-${id}"></div>`:''}
+  <button class="ghost" onclick="document.getElementById('fig-${id}').click()">添加配图</button> <span class="muted">AI 没截出配图、或想多配一张时，自己传一张该题的配图（截图）；传了就追加到已有配图后面，不会覆盖。</span>
+  ${(q.source_image||q.original_image)?`<button class="ghost" onclick="toggleFigureCrop(${id},this,'${esc(q.source_image||q.original_image)}')">框选配图</button> <span class="muted">在整页图/原图上拖出配图区域，点保存配图；会追加到已有配图后面。没配图的卡上点它就能手动切一张。</span><div id="figcrop-${id}"></div>`:''}
   <label>选项（印刷选项，每行一个，带 A. B. C. D. 编号）</label><textarea id="d-opt-${id}" rows="2">${esc((q.options||[]).join('\n'))}</textarea>
   <label>判题</label><select id="d-wrong-${id}"><option value="1" ${wrong?'selected':''}>做错了</option><option value="0" ${q.is_wrong===false||q.is_wrong===0?'selected':''}>全对/没做</option><option value="" ${q.is_wrong==null?'selected':''}>待判断</option></select>
   <label>看到的错</label><input id="d-o-${id}" value="${esc(q.observed_error||'')}">
@@ -1828,11 +1831,11 @@ async function retryRecognize(id,btn){ await withBtn(btn,async()=>{ const q=awai
 // 还没确认的卡片上出现（draftCard 里按 original_sliced/确认状态控制显示），
 // 识别完卡片就地重渲染，家长在卡上核对/改完再点确认勾选。
 async function recognizeCard(id,btn){ await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/recognize?profile=${pid}`,{method:'POST'}); const card=$('draft-'+id); if(card){ const tmp=document.createElement('div'); tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); } updateConfirmBtn(); }); }
-// 补充/替换配图：AI 没截出配图、或截得不对时，家长自己传一张该题的配图（截图）；
-// 传了就替换原来的配图（只留一张）。走 /api/questions/{id}/figure，不改文本和审核状态。
+// 添加配图：AI 没截出配图、或想多配一张时，家长自己传一张该题的配图（截图）；
+// 传了就追加到已有配图后面，不覆盖。走 /api/questions/{id}/figure，不改文本和审核状态。
 async function uploadFigure(id,input){ const files=input&&input.files?[...input.files]:[]; if(!files.length) return; const btn=input.nextElementSibling; await withBtn(btn,async()=>{ const fd=new FormData(); fd.append('profile',pid); fd.append('file',files[0]); const q=await api(`/api/questions/${id}/figure?profile=${pid}`,{method:'POST',body:fd}); const card=$('draft-'+id); if(card){ const tmp=document.createElement('div'); tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); } updateConfirmBtn(); }); input.value=''; }
 // 人工框选配图：点“框选配图”展开整页图/原图，在图上拖出配图区域，点“保存配图”
-// 后端按框裁剪、保存为这道题的配图（/figure-crop）；已有配图的替换成新的。
+// 后端按框裁剪、追加为这道题的配图（/figure-crop）；一道题可配多张，不覆盖旧图。
 // 复用 cropHtml/cropBbox 框选；再点一次收起。
 function toggleFigureCrop(id,btn,src){ const box=$('figcrop-'+id); if(!box) return;
   if(box.innerHTML){ box.innerHTML=''; btn.textContent='框选配图'; return; }

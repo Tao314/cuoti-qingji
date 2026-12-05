@@ -265,7 +265,8 @@ def test_apply_analysis_prefers_ai_error_type():
 def test_prompt_list_dynamic_in_task_segment():
     rows = [{"name": "自定义A", "description": "自定义含义。", "example": "自定义案例。"},
             {"name": "待判断", "description": "", "example": ""}]
-    for key in ("recognize", "analyze", "paper"):
+    # paper 不走 build_system_prompt（2026-12-05：整页只发原文）
+    for key in ("recognize", "analyze"):
         s = llm_mod.build_system_prompt(key, error_types=rows)
         task, _, fmt = s.partition("以下输出格式")
         assert "错因分类清单" in task, key
@@ -276,11 +277,9 @@ def test_prompt_list_dynamic_in_task_segment():
     s = llm_mod.build_system_prompt("recognize")
     assert all(n in s for n in NEW_10)
     assert "知识遗忘" not in s and "粗心失误" not in s
-    # paper 格式段含错因预选字段，不禁 error_type，只禁错因文字/知识点/步骤
-    assert "error_type" in llm_mod.PAPER_FORMAT_PROMPT
-    assert "不要输出 error_reason" in llm_mod.PAPER_FORMAT_PROMPT
-    assert "不要输出 error_type" not in llm_mod.PAPER_FORMAT_PROMPT
-    assert "预填" in llm_mod.PAPER_TASK_PROMPT
+    # paper 不发格式约束：整页只发 Tristan 原文（见回归测试）；
+    # 任务说明里“关联小题算一道题”仍在
+    assert "如果几道题目有关联性，那么它们算作一道题目" in llm_mod.PAPER_TASK_PROMPT
     # 单题规范化认自定义分类，不在清单里的归待判断
     item = llm_mod._normalize_recognize_item(
         {"question_text": "t", "error_type": "自定义A", "error_type_secondary": "待判断"}, rows)
@@ -318,18 +317,20 @@ def test_frontend_error_types_menu_and_preview_and_buttons():
     assert "api('/api/error-types')" in html
     assert "知识遗忘" not in html
     assert "计算操作错误" in html and "注意检查不足" in html
-    # 试卷/拍照录入：先预览确认再识别，共用同一套流程
+    # 上传/拍照录入：先预览确认再识别，共用同一套流程
     for frag in ("function showEntryPreview", "function cancelEntryPreview",
-                 "function startPaperEntry", "function paperEntry",
+                 "function startPaperEntry", "function photoEntry",
                  "function cameraPhoto", "确认图片", "开始识别", "取消"):
         assert frag in html, frag
-    assert "showEntryPreview(files[0],'paper')" in html
-    assert "showEntryPreview(files[0],'camera')" in html
-    # 绿大按钮已删，四个入口都在
+    assert "showEntryPreview(files,'upload')" in html
+    assert "showEntryPreview(files,'camera')" in html
+    # 绿大按钮已删，只留两个入口（2026-12-05：上传图片、拍照）
     assert "＋ 添加错题" not in html
     assert 'id="btn-add"' not in html
-    for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry", "btn-camera"):
+    for frag in ("btn-upload", "btn-camera"):
         assert frag in html, frag
+    for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry"):
+        assert frag not in html, frag
     # 按钮三档归一：CSS 里只有一套主/次/危险 + 小按钮 + 图标按钮，不再有内联尺寸
     assert "button.sm{min-height:32px;padding:4px 10px}" in html
     assert "button.danger{background:#fff;color:#B42318;border:1px solid #FECDC2}" in html

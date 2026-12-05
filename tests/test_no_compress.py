@@ -128,3 +128,19 @@ def test_upload_5mb_limit_kept():
                     files={"file": ("t.jpg", data, "image/jpeg")})
     assert r.status_code == 400
     assert "文件超过 5MB" in r.text
+
+
+def test_frontend_sends_original_file_untouched():
+    """前端原图链路（2026-12-05 审计作证）：上传入口不经过 canvas/toBlob/
+    drawImage，没有任何压缩/裁剪代码；File 对象原样进 FormData 发给后端；
+    预览只用原文件的 object URL，不生成缩略图。"""
+    html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                             "static/index.html"), encoding="utf-8").read()
+    for banned in ("canvas", "toBlob", "drawImage", "createImageBitmap",
+                   "thumbnail", "thumb"):
+        assert banned not in html, f"frontend still touches image: {banned}"
+    # 预览与上传都直接用选中的 File 对象
+    assert "URL.createObjectURL" in html
+    assert ("fd.append('file',files[0])" in html
+            or "fd.append('file',f.files[0])" in html
+            or "fd.append('file',files[i])" in html)

@@ -48,10 +48,15 @@
 - 新增：科学 3.3 声音试卷做回归测试——真图存 tests/fixtures/science-sound-2.jpg（1170x2080，横拍 90°、EXIF 方向却是 1，EXIF 帮不上忙）；2026-12-04 Tristan 批进公开库的三张样本图（语文 yuwen-paper-sample.jpg 1170x1375、科学 science-sound-1.jpg / science-sound-2.jpg 各 1170x2080）逐张核过干净：姓名/学号栏是空的，没有填过的姓名、学号、分数，只有手写答案；旧的 tests/fixtures/yuwen-unit1-test.jpg（带孩子班级/学号/姓名/分数）和 yuwen-unit1-local.jpg 已删，硬依赖旧图的测试全改用新三张图
 - 改：题目录入分两步，第一步只切题建卡（2026-12-03 Tristan 定，第二步先不做）——上传先调切题视觉（prompt_key `slice`，只框区域、不识别文字，bbox 0～1000 `[x1,y1,x2,y2]`，失败不拿整张图兜底），按 bbox 裁剪、一题一张卡片，卡片里只有切片图、文本全空；卡片数 = 切出的题数，重叠 bbox 去重、同一张图重复上传不重复建卡（提示“已经切过卡片了”）；没切出来的不建空卡，只写“有 N 道没切出来”+ 待人工切题，人工框选切好后走 `POST /api/questions/crop-new` 出卡片；不自动摆正——上传前用户自己把图转正（入口、草稿卡、待切提示里都有这句），只留 EXIF 转正老逻辑 + 审核页手动旋转按钮；切题提示词也在设置页“提示词设置”里可改（任务说明可改、格式固定只读，走同一个 `ai_prompt_configs` / `build_system_prompt`）；切片图在卡片里直接显示（“看原图”折叠已删），手机端按卡宽自适应，加载失败显示“图加载失败，可重试”；老数据回填：整张图当单题图的老行标待人工切题、原图区不再显示整张图；分析任务改回顾录确认时建（上传/手动录入不再提前建）
 - 修复：重复上传全去重时上传接口 500——`_save_draft_rows` 返回空时 `**ds[0]` 越界，改成回“已经切过卡片了”+ duplicates 计数，不建卡
-- 测试图：tests/fixtures/ 三张公开样本（2026-12-04 Tristan 批进公开库）：语文 yuwen-paper-sample.jpg、科学 science-sound-1.jpg、science-sound-2.jpg；整页切条几何回归 tests/test_paper_strips.py（语文 1 条、科学各 2 条）
+- 测试图：tests/fixtures/ 三张公开样本（2026-12-04 Tristan 批进公开库）：语文 yuwen-paper-sample.jpg、科学 science-sound-1.jpg、science-sound-2.jpg；整页识别原图直传（2026-12-04 23:52 Tristan 定：不切条、不做任何图片处理），新版提示词回归 tests/test_paper_prompt_align.py
 - 测试：283 项全过（旧 279，方向测试删 5、切题新测 9）
 
 版本号同步：`APP_VERSION` + `RELEASE_DATE`（app.py，升版本时只改这两处）/ README 本节 / `/api/health` 的 `version` + `released_at` 字段；前端页脚和设置页从 `/api/health` 读，不写死在页面里。
+
+## 推前检查（每次改提示词相关代码、每次推之前都要重新核对一遍）
+- 整页识别发给 AI 的 prompt 只有 Tristan 原文：`tests/test_paper_prompt_align.py` 里的回归测试每次跑都会断言（system + user 消息拼起来 == `llm.py` 里的 `PAPER_TASK_PROMPT`，错因清单、候选知识点、格式约束、科目/年级后缀、示例，有任何附加文字测试就挂）。
+- 上传图片用原图：前端传、后端存、发给 AI 的都是原图字节（不压缩、不裁剪、不切条），见 `tests/test_no_compress.py` 和 `tests/test_paper_prompt_align.py` 里的原图直传断言。
+- 录入入口只留两个：上传图片、拍照，都是先预览、确认后才识别，都能取消（见 `tests/test_add_button.py`）。
 
 ## 启动
 

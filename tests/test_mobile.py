@@ -137,7 +137,7 @@ def test_title_goes_home_no_home_nav_link():
 def test_subject_entry_buttons_same_row_and_ghost_sm():
     """2026-12-04 Tristan 定：学科页四个录入按钮和学科名同一排（学科名左、
     按钮右、上下居中），手机端放不下自动换行不溢出；按钮按全站统一规范走
-    次按钮 ghost 样式，四个同尺寸（.sm 32px，密集行小按钮）、同圆角、
+    次按钮 ghost 样式，两个同尺寸（.sm 32px，密集行小按钮）、同圆角、
     同字号、同间距，不再是浅灰大块。"""
     html, css = _css()
     compact = css.replace(" ", "")
@@ -147,9 +147,9 @@ def test_subject_entry_buttons_same_row_and_ghost_sm():
     assert "justify-content:space-between" in compact
     assert ".topbar-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}" in compact
     assert 'class="topbar-actions"' in html
-    # 四个按钮都在顶栏按钮组里、统一 ghost sm
-    for bid in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry", "btn-camera"):
+    # 两个按钮都在顶栏按钮组里、统一 ghost sm（2026-12-05 只留上传图片、拍照）
+    for bid in ("btn-upload", "btn-camera"):
         assert f'class="ghost sm" id="{bid}"' in html
-    assert html.count('class="ghost sm" id="btn-') == 4
+    assert html.count('class="ghost sm" id="btn-') == 2
     # 手机端按钮组可换行，不横向溢出
     assert ".topbar>div{flex-wrap:wrap" in compact

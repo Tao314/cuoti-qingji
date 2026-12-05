@@ -44,12 +44,16 @@ def _viewer_client():
 
 def test_prompt_seed_defaults():
     """初始化：10 个环节都有记录，任务说明 = 代码默认，格式只读且带固定约束句，
-    格式版本 1；VISION 任务说明是 Tristan 原句。"""
+    格式版本 1；VISION 任务说明是 Tristan 原句。paper 例外（2026-12-05 Tristan 定：
+    整页识别不发格式约束，format_prompt 为空串）。"""
     stages = _get_prompts()
     assert set(stages) == STAGES
     for key, s in stages.items():
         assert s["task_instruction"] == s["default_instruction"]
-        assert s["format_prompt"].startswith(FIXED_HEAD), key
+        if key == "paper":
+            assert s["format_prompt"] == "", key
+        else:
+            assert s["format_prompt"].startswith(FIXED_HEAD), key
         assert s["output_format_version"] == 1
         assert s["is_custom"] is False
         assert s["version"] >= 1

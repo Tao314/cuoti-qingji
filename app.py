@@ -287,8 +287,8 @@ async def _process_ai_tasks_once():
 
 async def _process_paper_jobs_once():
     """Worker 处理一个待处理的整页识别任务：调 vision_recognize_paper
-    （整页预算 150 秒，请求里等不起、放后台跑），认出的题逐道插草稿、
-    每道建分析任务；失败只留一张 failed 卡（卡上可重试识别）。
+    （整页预算 150 秒，请求里等不起、放后台跑），认出的题逐道插草稿；
+    失败只留一张 failed 卡（卡上可重试识别）。
     返回 True=处理了一个，False=无待处理。"""
     with conn() as c:
         row = c.execute("SELECT * FROM paper_jobs WHERE status='pending' ORDER BY created_at LIMIT 1").fetchone()
@@ -348,8 +348,7 @@ _AI_WORKER_BUSY = False
 
 async def _ai_worker_kick():
     """确认后立刻触发一次处理（不干等轮询）；同一时间只跑一个处理循环。
-    整页识别任务和分析任务同一循环里处理：先认整页（认完建的分析任务
-    同一轮接着补），再补分析；都没有才停。"""
+    整页识别任务和分析任务同一循环里处理：先认整页，再补分析；都没有才停。"""
     global _AI_WORKER_BUSY
     if _AI_WORKER_BUSY:
         return
@@ -1104,6 +1103,9 @@ CREATE TABLE IF NOT EXISTS questions (
   correct_answer TEXT DEFAULT '', observed_error TEXT DEFAULT '',
   error_reason TEXT DEFAULT '', teaching_feedback TEXT DEFAULT '',
   knowledge_points TEXT DEFAULT '[]',
+  explanation TEXT DEFAULT '', topic_knowledge_points TEXT DEFAULT '[]',
+  figure_text TEXT DEFAULT '',
+  card_no TEXT DEFAULT '',
   solution_steps TEXT DEFAULT '[]', original_image TEXT DEFAULT '',
   options TEXT DEFAULT '[]', figure_images TEXT DEFAULT '[]',
   muse_reviewed INTEGER NOT NULL DEFAULT 0, parent_reviewed INTEGER NOT NULL DEFAULT 0,
@@ -1470,6 +1472,10 @@ def init_db():
                 ("error_type_manual", "ALTER TABLE questions ADD COLUMN error_type_manual INTEGER NOT NULL DEFAULT 0"),
                 ("ai_knowledge_points", "ALTER TABLE questions ADD COLUMN ai_knowledge_points TEXT DEFAULT '[]'"),
                 ("ai_error_type", "ALTER TABLE questions ADD COLUMN ai_error_type TEXT DEFAULT ''"),
+                ("explanation", "ALTER TABLE questions ADD COLUMN explanation TEXT DEFAULT ''"),
+                ("topic_knowledge_points", "ALTER TABLE questions ADD COLUMN topic_knowledge_points TEXT DEFAULT '[]'"),
+                ("figure_text", "ALTER TABLE questions ADD COLUMN figure_text TEXT DEFAULT ''"),
+                ("card_no", "ALTER TABLE questions ADD COLUMN card_no TEXT DEFAULT ''"),
                 ("options", "ALTER TABLE questions ADD COLUMN options TEXT DEFAULT '[]'"),
                 ("figure_images", "ALTER TABLE questions ADD COLUMN figure_images TEXT DEFAULT '[]'"),
                 ("muse_reviewed", "ALTER TABLE questions ADD COLUMN muse_reviewed INTEGER NOT NULL DEFAULT 0"),
@@ -1868,7 +1874,8 @@ async def auth_middleware(request: Request, call_next):
 
 def row2dict(r):
     d = dict(r)
-    for k in ("knowledge_points", "solution_steps", "options", "figure_images"):
+    for k in ("knowledge_points", "solution_steps", "options", "figure_images",
+              "topic_knowledge_points"):
         d[k] = _json_str_list(d.get(k))
     # is_wrong：库里存 1/0/NULL，接口回 True/False/None（None=待判断），
     # 前端按三态显示/决定默认勾选
@@ -1883,7 +1890,7 @@ def row2dict(r):
     if isinstance(_raw, dict) and _raw.get("source") == "text-entry":
         d["entry_source"] = "text-entry"
         d["text_entry_no"] = _raw.get("question_no") or ""
-        d["figure_text"] = _raw.get("figure_text") or ""
+        d["figure_text"] = (d.get("figure_text") or "") or _raw.get("figure_text") or ""
         _miss = []
         if not (d.get("question_text") or "").strip():
             _miss.append("question_text")
@@ -2264,6 +2271,9 @@ def _test_recog_preview(item, model_used=""):
             "error_reason": (item.get("error_reason") or "").strip(),
             "knowledge_points": list(item.get("knowledge_points") or [])[:3],
             "solution_steps": list(item.get("solution_steps") or [])[:3],
+            "explanation": (item.get("explanation") or "").strip(),
+            "topic_knowledge_points": list(item.get("topic_knowledge_points") or [])[:3],
+            "figure_text": (item.get("figure_text") or "").strip(),
             "answer_status": item.get("answer_status") or "",
             "vision_model_used": model_used or item.get("vision_model_used") or ""}
 
@@ -3109,7 +3119,9 @@ def _with_analysis_block(d):
     if d.get("recognition_status") == "failed":
         d["correctness"] = ""
         d["analysis"] = {"error_type": "", "error_type_secondary": "", "error_reason": "",
-                         "knowledge_points": [], "solution_steps": []}
+                         "knowledge_points": [], "solution_steps": [],
+                         "explanation": "", "topic_knowledge_points": [],
+                         "figure_text": ""}
     else:
         d["correctness"] = _correctness_of(d.get("student_answer") or "",
                                            d.get("is_wrong"))
@@ -3117,7 +3129,10 @@ def _with_analysis_block(d):
                          "error_type_secondary": d.get("error_type_secondary") or "",
                          "error_reason": d.get("error_reason") or "",
                          "knowledge_points": d.get("knowledge_points") or [],
-                         "solution_steps": d.get("solution_steps") or []}
+                         "solution_steps": d.get("solution_steps") or [],
+                         "explanation": d.get("explanation") or "",
+                         "topic_knowledge_points": d.get("topic_knowledge_points") or [],
+                         "figure_text": d.get("figure_text") or ""}
     return d
 
 
@@ -3219,6 +3234,14 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
         else "uncertain"
     if not sa.strip():
         ans_status = "not_applicable"  # 没写答案=没做，答案状态不谎称确定
+    # 新字段（2026-12-05 整页 # 格式）：题目解析、题目知识点、配图文字原样存；
+    # topic_knowledge_points 不走知识库匹配（和 knowledge_points 的库匹配不同）。
+    # 卡号（2026-12-05 11:43 新提示词：#卡号 是每张卡第一个字段）：AI 给的原样存，
+    # 没有就是空；同一卡号的纠正卡去重在 llm 层已做，这里只写最终那张。
+    explanation = str(res.get("explanation") or "").strip()
+    topic_kps = llm_mod._split_kp_text(res.get("topic_knowledge_points"))
+    figure_text = str(res.get("figure_text") or "").strip()
+    card_no = str(res.get("card_no") or "").strip()
     needs_review = 0 if (qtext.strip() and ca.strip()) else 1
     qid = q["id"]
     c.execute(
@@ -3226,12 +3249,16 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
              options=?, error_reason=?, error_type=?, error_type_secondary=?,
              knowledge_points=?, solution_steps=?,
              ai_error_type=?, ai_knowledge_points=?, is_wrong=?,
+             explanation=?, topic_knowledge_points=?, figure_text=?,
+             card_no=?,
              recognition_status='draft', needs_review=?, ai_raw_json=?,
              answer_status=?, updated_at=datetime('now','localtime') WHERE id=?""",
         (qtext, sa, ca, json.dumps(opts, ensure_ascii=False),
          err_reason, et, et2, json.dumps(kp_names, ensure_ascii=False),
          json.dumps(steps, ensure_ascii=False),
          et, json.dumps(kp_names, ensure_ascii=False), is_wrong,
+         explanation, json.dumps(topic_kps, ensure_ascii=False), figure_text,
+         card_no or (q["card_no"] if "card_no" in q.keys() else ""),  # 单题重识别没给卡号时不清空已有卡号
          needs_review, ai_raw, ans_status, qid))
     _sync_question_kps(c, qid)
     d = _attach_kp_links(c, row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()))
@@ -3239,7 +3266,9 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
     d["correctness"] = _correctness_of(sa, res.get("is_wrong"))
     d["analysis"] = {"error_type": et, "error_type_secondary": et2,
                      "error_reason": err_reason, "knowledge_points": kp_names,
-                     "solution_steps": steps}
+                     "solution_steps": steps, "explanation": explanation,
+                     "topic_knowledge_points": topic_kps,
+                     "figure_text": figure_text}
     return d
 
 
@@ -3515,7 +3544,10 @@ async def _paper_recognize_and_insert(prof, profile, subject, sub, name, rel,
                                       orient_status="ok", large_warning=None):
     """整页识别 + 插草稿（同步 paper-entry 和后台 paper_jobs 共用）：
     调 vision_recognize_paper 认整页（最多 50 道），认出的题逐道插草稿、
-    每道建分析任务，题目自己的配图按 figure_bbox 另裁另存。
+    题目自己的配图按 figure_bbox 另裁另存（只为卡片里显示配图，识别时
+    传的是原图、不动图）。分工（2026-12-04 23:53 Tristan 定）：系统只把
+    AI 认出来的信息归类进卡，不再每道建分析任务补字段、不补步骤——AI 给
+    什么就原样归类，缺的留空。
     成功返回 (rows, warnings, 'draft')；失败只留一张 failed 卡
     （整页图在，卡上可点“识别错题”重试或手动填），返回 ([failed], [warning], 'failed')。
     prof 是档案 dict；sub/name 是落盘后的整页图路径（sub/name），rel 是库内相对路径。"""
@@ -3547,22 +3579,30 @@ async def _paper_recognize_and_insert(prof, profile, subject, sub, name, rel,
         for item in res["questions"]:
             # 整页图不存作原图（original_image 留空）；题目自己的配图按
             # figure_bbox 另裁、存 figure_images，没有配图/截不出来就不建图；
-            # 视觉只给了轻识别，错因/知识点/步骤每道建分析任务、Worker 另补。
+            # AI 给的题目、答案、批复、错因、知识点原样归类进卡，缺的留空，
+            # 不建分析任务补字段、不补步骤（2026-12-04 23:53 Tristan 定分工）。
             q = _insert_single_draft(c, profile, subject, rel, orient_status,
                                      store_as_source=True)
             d = _apply_recognize_result(c, q, item, ai_raw, prof)
-            _create_analysis_task(c, q["id"])
-            fig = item.get("figure_bbox")
-            if fig:
+            # 题目自己的配图按 AI 给的区域从整页图截出来存 figure_images
+            # （一道题可多张配图：figure_bboxes 有多个框就逐个裁，都存进列表）。
+            _fig_boxes = list(item.get("figure_bboxes") or [])
+            if not _fig_boxes and item.get("figure_bbox"):
+                _fig_boxes = [item["figure_bbox"]]
+            _fig_rels = []
+            for _fig in _fig_boxes[:5]:
                 fig_dst = sub / f"{uuid.uuid4().hex}-fig.jpg"
-                fig_path = _crop_region(sub / name, fig, fig_dst)
-                if fig_path is not None:
-                    frel = f"{profile}/{fig_path.name}"
-                    c.execute("UPDATE questions SET figure_images=? WHERE id=?",
-                              (json.dumps([frel], ensure_ascii=False), q["id"]))
-                    c.execute("INSERT INTO attachments (question_id, file_path, file_type) "
-                              "VALUES (?,?,'figure')", (q["id"], frel))
-                    d["figure_images"] = [frel]
+                fig_path = _crop_region(sub / name, _fig, fig_dst)
+                if fig_path is None:
+                    continue
+                frel = f"{profile}/{fig_path.name}"
+                _fig_rels.append(frel)
+                c.execute("INSERT INTO attachments (question_id, file_path, file_type) "
+                          "VALUES (?,?,'figure')", (q["id"], frel))
+            if _fig_rels:
+                c.execute("UPDATE questions SET figure_images=? WHERE id=?",
+                          (json.dumps(_fig_rels, ensure_ascii=False), q["id"]))
+                d["figure_images"] = _fig_rels
             rows.append(d)
     asyncio.create_task(_ai_worker_kick())
     if large_warning:
@@ -3579,9 +3619,8 @@ async def paper_entry_question(profile: int = Form(...), subject: str = Form("�
     同步接口：前端手机端已改走 /api/questions/paper-entry-async（先传图、
     后台认、轮询拿结果），这个同步口子留给桌面端/测试/兼容——整页识别
     最长 150 秒，手机浏览器 60 秒没数据就断连，不要在手机上直接调它。
-    视觉只做轻识别：题目文本、孩子答案、判对错、正确答案、题目自己的配图区域；
-    错因分析、知识点、正确步骤不随识别入库，每道建分析任务、Worker 用文本模型
-    逐题另补。不切图、不预处理图片、不人工框选；整页图不存作原图
+    视觉一次给全：题目文本、孩子答案、判对错、正确答案、题目自己的配图区域、
+    错因和知识点（只在答错时给）；不补步骤。AI 给什么就原样归类进卡，缺的留空。不切图、不预处理图片、不人工框选；整页图不存作原图
     （original_image 留空、卡片里不显示整页图，核对靠识别出的文本，不靠图），
     只记 source_image 作去重锚点；题目自己的配图按 AI 给的 figure_bbox 从整页图
     里截出来存 figure_images，没有配图/截不出来就不建图、不拿整页图冒充。
@@ -4185,10 +4224,11 @@ async def recognize_card(qid: int, profile: int = Query(...), _user=Depends(curr
 @app.post("/api/questions/{qid}/figure")
 async def upload_figure(qid: int, profile: int = Query(...),
                         file: UploadFile = File(...), _user=Depends(current_user)):
-    """补充/替换配图（2026-12-03 Tristan 定）：AI 没截出配图、或截得不对时，
-    家长自己传一张该题的配图（截图），补到这道题上；已有配图的替换成新传的
-    （只留一张）。不走 AI、不改文本和审核状态；旧配图文件删掉，不留孤儿图。
-    只支持 JPG/PNG/WebP、≤5MB，和其他图片入口同一口径。已掌握的题不改。"""
+    """补充配图（2026-12-03 Tristan 定，2026-12-05 改追加）：AI 没截出配图、
+    或截得不对时，家长自己传一张该题的配图（截图），补到这道题上；一道题可
+    配多张，新传的追加到已有配图后面，不覆盖、不删旧图（只留一张是旧口径，
+    已改）。不走 AI、不改文本和审核状态。只支持 JPG/PNG/WebP、≤5MB，
+    和其他图片入口同一口径。已掌握的题不改。"""
     with conn() as c:
         q = get_question(c, qid, profile)
     if q["recognition_status"] == "mastered":
@@ -4203,13 +4243,37 @@ async def upload_figure(qid: int, profile: int = Query(...),
         profile, raw, os.path.splitext(filename)[1])
     with conn() as c:
         old = json.loads(q["figure_images"] or "[]")
-        for frel in old:
-            (UPLOAD_DIR / frel).unlink(missing_ok=True)
-        c.execute("DELETE FROM attachments WHERE question_id=? AND file_type='figure'", (qid,))
+        new = old + [rel] if rel not in old else old
         c.execute("UPDATE questions SET figure_images=?, updated_at=datetime('now','localtime') WHERE id=?",
-                  (json.dumps([rel], ensure_ascii=False), qid))
+                  (json.dumps(new, ensure_ascii=False), qid))
         c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'figure')",
                   (qid, rel))
+        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    d["recognition_warnings"] = []
+    return _with_analysis_block(d)
+
+
+@app.delete("/api/questions/{qid}/figure")
+def delete_figure(qid: int, profile: int = Query(...), file: str = Query(...),
+                  _user=Depends(current_user)):
+    """逐张删配图（2026-12-05 Tristan 定）：多张配图里删掉不要的那一张，
+    只删这一张的记录和文件，不影响其他配图和题目文本。file 是配图相对路径
+    （figure_images 里那一项）；不在列表里 404。已掌握的题不改。"""
+    with conn() as c:
+        q = get_question(c, qid, profile)
+    if q["recognition_status"] == "mastered":
+        raise HTTPException(400, "已掌握的题不用再改配图")
+    figs = json.loads(q["figure_images"] or "[]")
+    if file not in figs:
+        raise HTTPException(404, "这张配图不在这道题上")
+    rest = [f for f in figs if f != file]
+    with conn() as c:
+        c.execute("UPDATE questions SET figure_images=?, updated_at=datetime('now','localtime') WHERE id=?",
+                  (json.dumps(rest, ensure_ascii=False), qid))
+        c.execute("DELETE FROM attachments WHERE question_id=? AND file_type='figure' AND file_path=?",
+                  (qid, file))
+    (UPLOAD_DIR / file).unlink(missing_ok=True)
+    with conn() as c:
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
     d["recognition_warnings"] = []
     return _with_analysis_block(d)
@@ -4259,11 +4323,11 @@ def manual_crop(qid: int, body: CropBody, _user=Depends(current_user)):
 
 @app.post("/api/questions/{qid}/figure-crop")
 def figure_crop(qid: int, body: CropBody, _user=Depends(current_user)):
-    """人工框选配图（2026-12-03 Tristan 定）：前端展示整页图（paper 行存在
-    source_image 里）或原图（其他行是 original_image），用户在图上拖出一个框，
-    点保存，后端按框裁剪、保存为该题的配图；已有配图的替换成新框出来的
-    （只留一张）。不走 AI、不改文本和审核状态；旧配图文件删掉，不留孤儿图。
-    源图只取该题自己存的 source_image/original_image，不接受前端传路径；
+    """人工框选配图（2026-12-03 Tristan 定，2026-12-05 改追加）：前端展示整页图
+    （paper 行存在 source_image 里）或原图（其他行是 original_image），用户在
+    图上拖出一个框，点保存，后端按框裁剪、保存为该题的配图；一道题可配多张，
+    新框出来的追加到已有配图后面，不覆盖、不删旧图。不走 AI、不改文本和审核
+    状态。源图只取该题自己存的 source_image/original_image，不接受前端传路径；
     框选不合法/裁剪失败 400。已掌握的题不改。"""
     with conn() as c:
         q = get_question(c, qid, body.profile)
@@ -4285,11 +4349,9 @@ def figure_crop(qid: int, body: CropBody, _user=Depends(current_user)):
     rel = f"{q['profile_id']}/{fig_path.name}"
     with conn() as c:
         old = json.loads(q["figure_images"] or "[]")
-        for frel in old:
-            (UPLOAD_DIR / frel).unlink(missing_ok=True)
-        c.execute("DELETE FROM attachments WHERE question_id=? AND file_type='figure'", (qid,))
+        new = old + [rel] if rel not in old else old
         c.execute("UPDATE questions SET figure_images=?, updated_at=datetime('now','localtime') WHERE id=?",
-                  (json.dumps([rel], ensure_ascii=False), qid))
+                  (json.dumps(new, ensure_ascii=False), qid))
         c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'figure')",
                   (qid, rel))
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
@@ -4877,6 +4939,10 @@ class QuestionUpdate(BaseModel):
     screen_reason: str | None = None
     options: list[str] | None = None
     is_wrong: bool | None = None
+    explanation: str | None = None
+    topic_knowledge_points: list[str] | None = None
+    figure_text: str | None = None
+    card_no: str | None = None  # 2026-12-05 11:43 新提示词：#卡号，可改
 
 
 @app.put("/api/questions/{qid}")
@@ -4903,11 +4969,13 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
         for f in ("subject", "question_text", "student_answer", "correct_answer",
                   "observed_error", "error_reason", "difficulty", "next_review_date",
                   "mastery_status", "error_type", "error_type_secondary",
-                  "screen_status", "screen_reason"):
+                  "screen_status", "screen_reason", "explanation", "figure_text",
+                  "card_no"):
             v = getattr(body, f)
             if v is not None:
                 sets.append(f"{f}=?"); args.append(v)
-        for f in ("knowledge_points", "solution_steps", "options"):
+        for f in ("knowledge_points", "solution_steps", "options",
+                  "topic_knowledge_points"):
             v = getattr(body, f)
             if v is not None:
                 sets.append(f"{f}=?"); args.append(json.dumps(v, ensure_ascii=False))
@@ -4937,11 +5005,13 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
         for f in ("subject", "question_text", "student_answer", "correct_answer",
                   "observed_error", "error_reason", "difficulty", "next_review_date",
                   "mastery_status", "error_type", "error_type_secondary",
-                  "screen_status", "screen_reason"):
+                  "screen_status", "screen_reason", "explanation", "figure_text",
+                  "card_no"):
             v = getattr(body, f)
             if v is not None:
                 _log_edit(c, qid, profile, f, _old.get(f) or "", v, _by)
-        for f in ("knowledge_points", "solution_steps", "options"):
+        for f in ("knowledge_points", "solution_steps", "options",
+                  "topic_knowledge_points"):
             v = getattr(body, f)
             if v is not None:
                 _log_edit(c, qid, profile, f, _old.get(f) or "[]",

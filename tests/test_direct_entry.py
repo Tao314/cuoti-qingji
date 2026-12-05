@@ -127,7 +127,9 @@ def test_direct_entry_success_full_analysis(monkeypatch):
     assert body["analysis"] == {"error_type": "计算操作错误", "error_type_secondary": "注意检查不足",
                                 "error_reason": "去括号漏乘 3，计算时进位算错了",
                                 "knowledge_points": ["去括号与分配律", "分数运算"],
-                                "solution_steps": ["2x+6=14", "2x=8", "x=4"]}
+                                "solution_steps": ["2x+6=14", "2x=8", "x=4"],
+                                "explanation": "", "topic_knowledge_points": [],
+                                "figure_text": ""}
     assert q["recognition_status"] == "draft"
     assert q["collection_status"] == "pending_collected"
     assert q["original_image"] and q["original_image"].endswith(".jpg")
@@ -154,7 +156,8 @@ def test_direct_entry_failed_keeps_card_retryable(monkeypatch):
     assert q["question_text"] == "" and q["correctness"] == ""
     assert body["analysis"] == {"error_type": "", "error_type_secondary": "",
                                 "error_reason": "", "knowledge_points": [],
-                                "solution_steps": []}
+                                "solution_steps": [], "explanation": "",
+                                "topic_knowledge_points": [], "figure_text": ""}
     assert q["original_image"] and (appmod.UPLOAD_DIR / q["original_image"]).exists()
     assert body["recognition_warnings"], body
     # 重试：卡上的 /recognize 用同一张原图再认一次，填上文本
@@ -279,7 +282,7 @@ def test_direct_entry_confirm_can_edit_analysis(monkeypatch):
 def test_paper_entry_success_multi(monkeypatch):
     """整页成功：一次认出 2 道，认出几道录几道；每道都有判对错+分析+步骤；
     都进待确认；整页图不存作原图（original_image 留空），只记 source_image
-    作去重锚点；每道已建分析任务（视觉只做轻识别，分析 Worker 文本另补）。"""
+    作去重锚点；不建分析任务（2026-12-04 23:53 分工：只原样归类，不补字段）。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper", _paper_ok())
     r = _post_paper(_img_bytes())
@@ -314,7 +317,7 @@ def test_paper_entry_success_multi(monkeypatch):
     with appmod.conn() as c:
         for q in qs:
             assert c.execute("SELECT COUNT(*) FROM ai_tasks WHERE question_id=? AND task_type='analysis'",
-                             (q["id"],)).fetchone()[0] == 1
+                             (q["id"],)).fetchone()[0] == 0  # 不建分析任务，只原样归类
     today = client.get("/api/today?profile=1").json()
     assert all(t["id"] not in (q1["id"], q2["id"]) for t in today["questions"])
 
@@ -381,33 +384,26 @@ def test_paper_entry_confirm_one_row_only(monkeypatch):
 
 # ---------- 整页提示词：同一套两段式 ----------
 def test_paper_prompt_two_part_mechanism(monkeypatch):
-    """paper 提示词走同一套两段式：任务说明在 ai_prompt_configs（设置页可改、
-    可恢复默认），输出格式在代码 OUTPUT_FORMATS（固定只读，前端覆盖不认）。"""
+    """paper 提示词（2026-12-05 Tristan 定）：整页识别只发他的原文，不发格式约束。
+    /api/prompts 里 paper 环节的 format_prompt 为空串；任务说明仍走两段式存储
+    （设置页可改、可恢复默认），但调用时不生效——vision_recognize_paper 只发原文。"""
     stages = {s["prompt_key"]: s for s in client.get("/api/prompts").json()["stages"]}
     assert "paper" in stages, stages.keys()
     s = stages["paper"]
-    assert "所有题目" in s["task_instruction"]
-    assert "不编造" in s["task_instruction"] and "错因预选" in s["task_instruction"]
-    assert "不关联知识点" in s["task_instruction"]
-    assert s["format_prompt"].startswith("以下输出格式为固定约束，优先级高于上面的任务说明")
-    for f in ("question_text", "student_answer", "correct_answer", "is_wrong",
-              "options", "error_type", "error_type_secondary", "error_reason",
-              "knowledge_points", "solution_steps", "answer_status"):
-        assert f in s["format_prompt"], f
-    assert "figure_bbox" in s["format_prompt"]  # 只要题目自己的配图区域
-    # 格式里只有 figure_bbox 这一个带 bbox 的字段，没有题目区域字段
-    assert s["format_prompt"].count("bbox") == s["format_prompt"].count("figure_bbox")
+    assert "获取图片上的所有文字图片信息" in s["task_instruction"]
+    assert "#题目解析" in s["task_instruction"] and "#题目知识点" in s["task_instruction"]
+    assert "每一道题目" not in s["task_instruction"]  # 旧版措辞不在了
+    assert s["format_prompt"] == ""  # 不发格式约束
     assert s["task_instruction"] == s["default_instruction"]
     assert s["task_instruction"] == llm_mod.PAPER_TASK_PROMPT
-    assert s["format_prompt"] == llm_mod.PAPER_FORMAT_PROMPT
-    # 家长改任务说明：改完只动任务段，格式段不动；恢复默认回得来
+    # 家长改任务说明：API 层面照常改/恢复，但调用时仍只发原文（见回归测试）
     new_task = "测试改的整页识别任务说明：认出所有题目，错因不猜。"
     r = client.put("/api/prompts/paper", json={"task_instruction": new_task})
     assert r.status_code == 200, r.text
     stages = {x["prompt_key"]: x for x in client.get("/api/prompts").json()["stages"]}
     assert stages["paper"]["task_instruction"] == new_task
     assert stages["paper"]["is_custom"] is True
-    assert stages["paper"]["format_prompt"] == llm_mod.PAPER_FORMAT_PROMPT
+    assert stages["paper"]["format_prompt"] == ""
     r = client.post("/api/prompts/paper/restore")
     assert r.status_code == 200, r.text
     stages = {x["prompt_key"]: x for x in client.get("/api/prompts").json()["stages"]}
@@ -416,8 +412,8 @@ def test_paper_prompt_two_part_mechanism(monkeypatch):
 
 
 def test_paper_llm_uses_paper_key(monkeypatch):
-    """vision_recognize_paper 走 build_system_prompt("paper")，不走单题/
-    切题/整图识别的 key；逐题规范化复用单题同一套校验。"""
+    """vision_recognize_paper 只发 Tristan 原文（一条 user 消息），不走
+    build_system_prompt、不拼错因清单/候选知识点；逐题规范化复用单题同一套校验。"""
     captured = []
 
     async def fake_fallback(messages, config, total_timeout, **kw):
@@ -446,27 +442,33 @@ def test_paper_llm_uses_paper_key(monkeypatch):
     assert item["error_type"] == "待判断"  # 不在固定值里，不猜
     assert item["error_type_secondary"] == "计算操作错误"  # 合法且与主错因不同，保留
     assert item["solution_steps"] == ["a", "b", "c"]
-    system = captured[0][0]["content"]
-    assert "所有题目" in system and "figure_bbox" in system
-    # paper 也预选错因：任务说明段带当前清单，格式段只禁错因文字/知识点/步骤
-    assert "不要输出 error_reason" in system
-    assert "错因分类清单" in system
-    assert system.count("bbox") == system.count("figure_bbox")  # 只有配图区域，没有题目区域
+    msgs = captured[0]
+    assert len(msgs) == 1 and msgs[0]["role"] == "user"  # 只发一条 user 消息
+    user_text = msgs[0]["content"][0]["text"]
+    assert user_text == llm_mod.PAPER_TASK_PROMPT  # 就是他的原文，没有附加内容
+    assert "错因分类清单" not in user_text and "去括号" not in user_text
+    assert "只输出合法 JSON" not in user_text and "科目：" not in user_text
 
 
 # ---------- 前端：两个入口在，切图流程不动 ----------
 def test_frontend_direct_and_paper_entries():
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
-    for frag in ("直接录入", "试卷录入", "btn-direct-entry", "btn-paper-entry",
-                 "direct-photo", "paper-photo", "function directEntry",
-                 "function paperEntry", "/api/questions/direct-entry",
-                 "/api/questions/paper-entry",
-                 "补充配图", "框选配图", "function uploadFigure",
+    for frag in ("上传图片", "btn-upload", "function photoEntry",
+                 "function startDirectEntry", "function startPaperEntry",
+                 "function startUploadEntry", "/api/questions/direct-entry",
+                 "/api/questions/paper-entry-async",
+                 "添加配图", "框选配图", "function uploadFigure",
                  "function toggleFigureCrop", "function figureCropSave",
+                 "function delFigure",
                  "拍照录入", "btn-camera", "camera-photo",
                  "function cameraPhoto", "function cameraUpload", "function isMobile"):
         assert frag in html, f"missing frontend fragment: {frag}"
+    # 其他入口已撤：直接/试卷/文本录入按钮不在了（2026-12-05 只留上传图片、拍照）
+    for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry",
+                 "direct-photo", "paper-photo", "function directEntry(",
+                 "function paperEntry(", "function showTextEntry"):
+        assert frag not in html, f"removed entry still present: {frag}"
     # 切图流程原样不动：框选/切题卡片/待切标签还在
     for frag in ("function cropHtml", "function cropSave", "function cropNewSave",
                  "待人工切题", "切题卡片", "框选"):
@@ -585,9 +587,10 @@ def _paper_draft_ids(monkeypatch):
     return _post_paper(_img_bytes()).json()["questions"]
 
 
-def test_paper_figure_upload_add_and_replace(monkeypatch):
-    """补充配图：没配图的题传一张截图补上；再传一张替换旧的（只留一张，旧文件删掉）；
-    文本和原图状态不动；非图片 400。"""
+def test_paper_figure_upload_appends(monkeypatch):
+    """补充配图改追加（2026-12-05 Tristan 定：一道题可配多张）：没配图的题传一张
+    补上；再传一张追加成两张，第一张还在、文件还在；文本和原图状态不动；
+    非图片 400。"""
     _clean(1)
     qs = _paper_draft_ids(monkeypatch)
     qid = qs[0]["id"]
@@ -602,17 +605,19 @@ def test_paper_figure_upload_add_and_replace(monkeypatch):
     assert body["original_image"] == ""
     r = _post_figure(qid, _img_bytes())
     assert r.status_code == 200, r.text
-    assert len(r.json()["figure_images"]) == 1
-    assert r.json()["figure_images"][0] != first
-    assert not (appmod.UPLOAD_DIR / first).exists()  # 旧配图删掉
+    figs = r.json()["figure_images"]
+    assert len(figs) == 2
+    assert figs[0] == first  # 第一张还在，不覆盖
+    assert (appmod.UPLOAD_DIR / first).exists()
+    assert (appmod.UPLOAD_DIR / figs[1]).exists()
     r = client.post(f"/api/questions/{qid}/figure?profile=1",
                     files={"file": ("t.txt", b"hello", "text/plain")})
     assert r.status_code == 400
 
 
 def test_paper_figure_crop_from_source(monkeypatch):
-    """人工框选配图：在整页图（source_image）上拖框，后端裁剪存配图；再框一次替换旧的；
-    框太小 400；没图的题 400。"""
+    """人工框选配图改追加（2026-12-05）：在整页图（source_image）上拖框，后端裁剪
+    存配图；再框一次追加成两张，第一张还在；框太小 400；没图的题 400。"""
     _clean(1)
     qs = _paper_draft_ids(monkeypatch)
     qid = qs[0]["id"]
@@ -630,9 +635,11 @@ def test_paper_figure_crop_from_source(monkeypatch):
     r = client.post(f"/api/questions/{qid}/figure-crop",
                     json={"profile": 1, "bbox": [400, 400, 100, 100]})
     assert r.status_code == 200, r.text
-    assert len(r.json()["figure_images"]) == 1
-    assert r.json()["figure_images"][0] != first
-    assert not (appmod.UPLOAD_DIR / first).exists()
+    figs = r.json()["figure_images"]
+    assert len(figs) == 2
+    assert figs[0] == first  # 第一张还在，不覆盖
+    assert (appmod.UPLOAD_DIR / first).exists()
+    assert (appmod.UPLOAD_DIR / figs[1]).exists()
     r = client.post(f"/api/questions/{qid}/figure-crop",
                     json={"profile": 1, "bbox": [0, 0, 5, 5]})
     assert r.status_code == 400
@@ -644,6 +651,90 @@ def test_paper_figure_crop_from_source(monkeypatch):
     assert r.status_code == 400
 
 
+
+
+def test_paper_figure_delete_one_by_one(monkeypatch):
+    """逐张删配图（2026-12-05 Tristan 定）：两张里删一张只删那一张，另一张和
+    题目都不受影响；删最后一张变空；删不在列表里的 404。"""
+    _clean(1)
+    qs = _paper_draft_ids(monkeypatch)
+    qid = qs[0]["id"]
+    f1 = _post_figure(qid, _img_bytes()).json()["figure_images"][0]
+    f2 = _post_figure(qid, _img_bytes()).json()["figure_images"][1]
+    assert (appmod.UPLOAD_DIR / f1).exists() and (appmod.UPLOAD_DIR / f2).exists()
+    r = client.delete(f"/api/questions/{qid}/figure?profile=1&file={f1}")
+    assert r.status_code == 200, r.text
+    assert r.json()["figure_images"] == [f2]
+    assert not (appmod.UPLOAD_DIR / f1).exists()
+    assert (appmod.UPLOAD_DIR / f2).exists()
+    assert r.json()["question_text"] == "第一题：2(x+3)=14，x=?"
+    r = client.delete(f"/api/questions/{qid}/figure?profile=1&file={f2}")
+    assert r.status_code == 200, r.text
+    assert r.json()["figure_images"] == []
+    r = client.delete(f"/api/questions/{qid}/figure?profile=1&file={f2}")
+    assert r.status_code == 404
+
+
+def test_no_figure_card_has_manual_crop_entry(monkeypatch):
+    """无 figure_bbox 的卡上有手动补配图入口（2026-12-05 00:44 Tristan 定）：
+    AI 没给配图区域的草稿卡有 source_image（可框选的原图），卡上有“框选配图”
+    按钮（点开在原图里框）和逐张删除函数；有配图的卡也能再框一张追加。"""
+    _clean(1)
+    qs = _paper_draft_ids(monkeypatch)
+    qid = qs[0]["id"]
+    assert qs[0]["figure_images"] == []  # mock 没给配图区域
+    assert qs[0]["source_image"]  # 整页图在，可框选
+    html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                             "static/index.html"), encoding="utf-8").read()
+    assert "toggleFigureCrop" in html and "框选配图" in html
+    assert "function figureCropSave" in html
+    assert "/api/questions/{qid}/figure-crop" not in html  # 模板字面量不写死 id
+    assert "figure-crop" in html
+    assert "function delFigure" in html
+    # 前端“框选配图”按钮的显示条件：只要有 source_image/original_image 就有
+    assert "(q.source_image||q.original_image)?`<button class=\"ghost\" onclick=\"toggleFigureCrop" in html
+    # 后端框选入口在无配图卡上能点出来用
+    r = client.post(f"/api/questions/{qid}/figure-crop",
+                    json={"profile": 1, "bbox": [100, 100, 200, 200]})
+    assert r.status_code == 200, r.text
+    assert len(r.json()["figure_images"]) == 1
+
+
+def test_paper_entry_stores_new_fields(monkeypatch):
+    """整页新字段落库：题目解析、题目知识点、配图文字原样存进卡；
+    topic_knowledge_points 不走知识库匹配；PUT 能改这三个字段。"""
+    _clean(1)
+
+    async def _f(*a, **k):
+        return {"questions": [{
+            "question_text": "第一题：2+3=?", "student_answer": "5", "correct_answer": "5",
+            "is_wrong": False, "options": [], "answer_status": "confident",
+            "error_type": "待判断", "error_type_secondary": "", "error_reason": "",
+            "knowledge_points": [], "solution_steps": [],
+            "explanation": "2 加 3 等于 5。",
+            "topic_knowledge_points": ["加法", "口算"],
+            "figure_text": "图中有 3 个苹果",
+        }], "recognition_warnings": [], "ai_raw_json": "{}", "vision_model_used": "x"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper", _f)
+    r = _post_paper(_img_bytes())
+    assert r.status_code == 200, r.text
+    q = r.json()["questions"][0]
+    assert q["explanation"] == "2 加 3 等于 5。"
+    assert q["topic_knowledge_points"] == ["加法", "口算"]
+    assert q["figure_text"] == "图中有 3 个苹果"
+    assert q["analysis"]["explanation"] == "2 加 3 等于 5。"
+    assert q["analysis"]["topic_knowledge_points"] == ["加法", "口算"]
+    assert q["analysis"]["figure_text"] == "图中有 3 个苹果"
+    r = client.put(f"/api/questions/{q['id']}?profile=1", json={
+        "explanation": "改过的解析", "topic_knowledge_points": ["加法"],
+        "figure_text": "改过的配图文字"})
+    assert r.status_code == 200, r.text
+    assert r.json()["explanation"] == "改过的解析"
+    assert r.json()["topic_knowledge_points"] == ["加法"]
+    assert r.json()["figure_text"] == "改过的配图文字"
+
+
 # ---------- 移动端拍照录入 ----------
 def test_camera_entry_mobile_only():
     """拍照录入只移动端：相机 input 带 capture="environment"（后置摄像头），
@@ -652,9 +743,10 @@ def test_camera_entry_mobile_only():
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
     assert 'id="camera-photo" accept="image/*" capture="environment"' in html
-    # 桌面端 direct/paper 两个上传 input 不带 capture，上传入口不变
-    assert 'id="direct-photo" accept="image/*" style="display:none"' in html
-    assert 'id="paper-photo" accept="image/*" style="display:none"' in html
+    # 直接/试卷两个上传 input 已撤：上传图片只留 #photo 一个入口
+    assert 'id="direct-photo"' not in html
+    assert 'id="paper-photo"' not in html
+    assert 'id="photo" accept="image/*,.pdf,.docx" multiple' in html
     assert "pointer: coarse" in html and "btn-camera" in html
     assert "cameraUpload('/api/questions/direct-entry'" in html
     # 拍照整页走异步（cameraPaperEntry → paper-entry-async + 轮询），

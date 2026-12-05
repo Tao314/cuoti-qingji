@@ -63,8 +63,10 @@ def test_subject_page_section_intact():
     html = _html()
     assert 'id="sec-subject"' in html
     assert 'id="subject-list"' in html
-    assert 'id="btn-direct-entry"' in html
-    assert 'id="btn-paper-entry"' in html
-    assert 'id="btn-text-entry"' in html
+    assert 'id="btn-upload"' in html
+    assert 'id="btn-camera"' in html
+    assert 'id="btn-direct-entry"' not in html
+    assert 'id="btn-paper-entry"' not in html
+    assert 'id="btn-text-entry"' not in html
     assert "function showSubject" in html
     assert "function loadSubject" in html

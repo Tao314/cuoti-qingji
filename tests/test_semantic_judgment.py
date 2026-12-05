@@ -85,17 +85,24 @@ BANNED_CRITERIA = ("按语义判", "按语义判断", "意思对就是答对", "
 
 
 def test_prompts_have_no_judgment_criteria():
-    """vision/recognize/paper 三处提示词只保留“请判断孩子答案是否正确”，
-    不写什么算对、什么算错；analyze 不再提判题。"""
+    """vision/recognize 两处提示词只让 AI 判对错，不写什么算对、什么算错；
+    analyze 不再提判题。paper 用 Tristan 2026-12-05 00:41 新版原文：
+    “判断孩子的作业是否正确”+ 批复三档（正确/做错了/没做），不走
+    build_system_prompt——直接查 PAPER_TASK_PROMPT。"""
     blob = Path(os.path.dirname(os.path.dirname(__file__)), "llm.py").read_text()
     for banned in BANNED_CRITERIA:
         assert banned not in blob, banned
-    for key in ("vision", "recognize", "paper"):
+    for key in ("vision", "recognize"):
         prompt = llm_mod.build_system_prompt(key)
         assert "请判断孩子答案是否正确" in prompt, key
         assert "写 null" in prompt, key
         for banned in BANNED_CRITERIA:
             assert banned not in prompt, (key, banned)
+    prompt = llm_mod.PAPER_TASK_PROMPT
+    assert "判断孩子的作业是否正确" in prompt
+    assert "没做" in prompt
+    for banned in BANNED_CRITERIA:
+        assert banned not in prompt, ("paper", banned)
     assert "判题" not in llm_mod.build_system_prompt("analyze")
 
 

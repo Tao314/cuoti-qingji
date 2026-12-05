@@ -265,23 +265,25 @@ def test_text_entry_confirm_reuses_flow():
 
 # ---------- 前端：入口 + 拆卡 + 待补充显示/拦截 ----------
 def test_frontend_text_entry():
+    """文本录入按钮已撤（2026-12-05 只留上传图片、拍照两个入口）；后端
+    /api/questions/text-entry 接口和旧行展示（textEntryExtraHtml、待补充）
+    保留不动，老数据还能看、还能确认。"""
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
-    for frag in ("文本录入", "btn-text-entry", "function showTextEntry",
+    # 入口已撤：按钮、弹窗函数都不在了
+    for frag in ("btn-text-entry", "function showTextEntry",
                  "function submitTextEntry", "function cancelTextEntry",
-                 "function refreshTextEntrySubjects",
-                 "/api/questions/text-entry", "te-text", "te-profile",
-                 "te-subject", "function textEntryExtraHtml",
+                 "function refreshTextEntrySubjects"):
+        assert frag not in html, f"removed text-entry fragment still present: {frag}"
+    # 旧行展示保留：字段、待补充拦确认都还在（前端不再调 text-entry 接口，
+    # 只有后端接口保留，老数据展示与确认走通用接口）
+    for frag in ("function textEntryExtraHtml",
                  "function missingFieldNames", "d-fb-", "待补充",
                  "entry_source", "missing_fields", "text_entry_no",
                  "figure_text", "teaching_feedback"):
         assert frag in html, f"missing frontend fragment: {frag}"
-    # 拆卡按钮进 setAddBtn，学科页才显示；直接/试卷录入入口不动
-    assert "btn-text-entry" in html
-    assert "const t=$('btn-text-entry')" in html
-    for frag in ("btn-direct-entry", "btn-paper-entry", "function directEntry",
-                 "function paperEntry"):
-        assert frag in html, f"existing entry fragment missing: {frag}"
+    # setAddBtn 只管两个入口
+    assert "const t=$('btn-text-entry')" not in html
     # 确认关口在：confirmOne 按表单现值拦、confirmAll 跳过待补充卡
     assert "还有待补充的字段" in html
     assert "待补充：" in html
