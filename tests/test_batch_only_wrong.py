@@ -110,6 +110,21 @@ def test_cancel_entry_deletes_batch_without_confirming():
     assert "show('home')" in fn
 
 
+def test_switches_on_top_of_batch_view():
+    """2026-12-05 20:43 Tristan 定：只看错题/全选放识别区最上方（识别概况
+    下方、题卡列表上方、录入/取消按钮上方），一眼就能看到；原先在题卡
+    列表最底部的操作卡里，要翻过全部题卡才看得到。说明文字移到列表下方。"""
+    bar = _fn("renderSubjectList")
+    assert 'id="batch-only-wrong"' in bar and 'id="batch-select-all"' in bar
+    assert bar.index('id="batch-only-wrong"') < bar.index('id="batch-select-all"')
+    assert bar.index('id="batch-select-all"') < bar.index('id="btn-confirm-selected"')
+    # 开关+按钮的操作条拼在题卡前面，说明文字拼在题卡后面（运行时拼接顺序：
+    # box.innerHTML = 操作条 + 题卡 + 说明；note 变量定义在前不影响拼接顺序）
+    assert bar.index('id="batch-controls"') < bar.index('draftCard(q,i)')
+    assert "做错的默认勾选" in bar
+    assert bar.index('box.innerHTML=bar+qs.map') < bar.index('+note;')
+
+
 def test_frontend_smoke_passes():
     r = subprocess.run(["node", "tests/frontend_smoke.js", "static/index.html"],
                        cwd=ROOT, capture_output=True, text=True, timeout=60)

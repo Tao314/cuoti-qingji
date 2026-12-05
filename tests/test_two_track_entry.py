@@ -261,17 +261,15 @@ def test_manual_crop_then_parent_confirm_admits(monkeypatch):
 
 
 def test_parent_confirm_admits_and_review_open(monkeypatch):
-    """家长确认即收录：不收录前不进复习、直接交卷被拦；确认后收录，
-    直接交卷放行，不等 Muse（分析跑完进今日复习由上一测试覆盖）。"""
+    """已确认概念去掉（2026-12-05 Tristan 定）：入库即进复习，确认不再是
+    复习的关口——上传直接识别后直接交卷就放行；再走 /confirm 仍是幂等
+    收录（parent_reviewed/collected），分析跑完进今日复习由上一测试覆盖。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     q = _upload_recognized(monkeypatch)
-    # 上传直接识别已填文本，进待审校队列等家长确认
-    queue = client.get("/api/admin/review-queue?profile=1").json()
-    assert [x for x in queue if x["id"] == q["id"]][0]["review_reason"] == "待家长确认"
     r = client.post("/api/reviews", json={"question_id": q["id"], "profile": 1,
                                           "result": "correct", "idempotency_key": "gate-0"})
-    assert r.status_code == 400  # 还没确认收录，不能复习
+    assert r.status_code == 200, r.text  # 不再等确认收录，直接交卷放行
     out = _confirm(q["id"], question_text="第一题：2+3=?", correct_answer="5")
     assert out["parent_reviewed"] == 1 and out["muse_reviewed"] == 0
     assert out["collection_status"] == "collected"
@@ -282,8 +280,8 @@ def test_parent_confirm_admits_and_review_open(monkeypatch):
     assert r.status_code == 200, r.text  # 确认收录后直接交卷放行，不等 Muse
     _drive_worker()
     _wait_for(q["id"], lambda g: g["analysis_status"] == "success")
-    # 注意：上面已交卷一次（答对进一档），今日复习里这道题已不在待复习之列；
-    # 这里只验“确认收录后直接交卷放行”，进今日复习由上一测试覆盖。
+    # 注意：上面已交卷两次（答对进档），今日复习里这道题已不在待复习之列；
+    # 这里只验“直接交卷放行”，进今日复习由上一测试覆盖。
 
 
 def test_muse_approve_first_then_parent(monkeypatch):

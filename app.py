@@ -75,10 +75,8 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
         dup = c.execute("SELECT * FROM reviews WHERE idempotency_key=?", (idempotency_key,)).fetchone()
         if dup:
             return True, dict(dup), dict(q)
-    if q["recognition_status"] != "confirmed":
-        raise HTTPException(400, "草稿题不能复习，先确认")
-    if q["collection_status"] != "collected":
-        raise HTTPException(400, "还没家长确认收录，先确认再复习")
+    # 已确认概念已去掉（2026-12-05 Tristan 定）：入库即进复习，不再按
+    # recognition_status / collection_status 拦。
     if (q["review_status"] or "pending") != "pending":
         raise HTTPException(400, "这道题已归档，不能再复习")
     if practice:
@@ -922,15 +920,14 @@ def _maybe_admit(c, qid):
 
 
 def _review_candidates(c, profile_id, today_s):
-    """每日复习候选池：已确认、学习中、待复习、未标记困难、未删除、已纳入巩固；
+    """每日复习候选池：学习中、待复习、未标记困难、未删除、已纳入巩固；
     按 P0/P1/P2/P3 动态优先级排（跨学科混排，默认不按学科分组）。
-    收录是硬门：collection_status 不是 collected 的不进复习（待家长确认）。
-    分析不卡复习（2026-12-03 Tristan 定）：确认收录即进候选，分析中/失败也照常
+    已确认概念已去掉（2026-12-05 Tristan 定）：入库即进候选，不再按确认/
+    收录状态过滤。分析不卡复习（2026-12-03 Tristan 定）：分析中/失败也照常
     练，步骤补上后自动显示；分析失败卡上有重试入口，不用等成功才开练。"""
     rows = c.execute("""SELECT * FROM questions WHERE profile_id=?
-                        AND recognition_status='confirmed' AND mastery_status='learning'
+                        AND mastery_status='learning'
                         AND review_status='pending'
-                        AND collection_status='collected'
                         AND difficult=0 AND deleted_at IS NULL AND screen_status='include'""",
                      (profile_id,)).fetchall()
     tomorrow_s = (date.today() + timedelta(days=1)).isoformat()
@@ -941,12 +938,11 @@ def _review_candidates(c, profile_id, today_s):
             prio, key2 = 0, f"{1000 - (q['consecutive_wrong'] or 0):04d}"
         elif q["next_review_date"] and q["next_review_date"] < today_s:
             prio, key2 = 1, q["next_review_date"]
-        elif (q["collection_status"] == "collected"
-              and q["interval_stage"] == 0 and (q["consecutive_wrong"] or 0) == 0
+        elif (q["interval_stage"] == 0 and (q["consecutive_wrong"] or 0) == 0
               and q["next_review_date"] and q["next_review_date"] >= today_s):
-            # 新收录：刚确认入库的题当天就能练（2026-12-04 修：以前按 created_at
-            # 算两天内，草稿放久了才确认的题当天进不了复习；现在按确认后定的
-            # next_review_date（确认当天+1 天）认，刚确认的 stage 0 题都算新收录）
+            # 新入库：刚入库的题当天就能练（2026-12-04 修：以前按 created_at
+            # 算两天内，草稿放久了才入库的题当天进不了复习；现在按入库后定的
+            # next_review_date（入库当天+1 天）认，刚入库的 stage 0 题都算新收录）
             prio, key2 = 2, q["next_review_date"]
         elif q["next_review_date"] and q["next_review_date"] <= tomorrow_s:
             prio, key2 = 3, q["next_review_date"]
@@ -969,10 +965,18 @@ def _session_public(row):
     return d
 
 
-def _reopen_session(c, sess_id):
+_UNSET = object()  # 哨兵：区分“没传这个参数”和“传了 None”
+
+
+def _reopen_session(c, sess_id, target_count=_UNSET):
     """重开已结束的场次：2026-12-04 Tristan 定——重练不要有“今日已结束就锁死”
-    的限制；点过“结束”之后再点开始，同一场次直接重开，不锁死、不另开新场次。"""
-    c.execute("UPDATE review_sessions SET status='active', ended_at='' WHERE id=?", (sess_id,))
+    的限制；点过“结束”之后再点开始，同一场次直接重开，不锁死、不另开新场次。
+    target_count 传了就顺带换成本次的题数（开始时选的数量），没传不动。"""
+    if target_count is _UNSET:
+        c.execute("UPDATE review_sessions SET status='active', ended_at='' WHERE id=?", (sess_id,))
+    else:
+        c.execute("UPDATE review_sessions SET status='active', ended_at='', target_count=? WHERE id=?",
+                  (target_count, sess_id))
 
 
 def _get_today_session(c, profile_id):
@@ -983,16 +987,16 @@ def _get_today_session(c, profile_id):
     return _session_public(row)
 
 
-def _start_session(profile_id):
+def _start_session(profile_id, target_count=None):
     now = datetime.now()
     started = now.isoformat(timespec="seconds")
     deadline = ""  # 不限时：不设 deadline
     try:
         with conn() as c:
             cur = c.execute("""INSERT INTO review_sessions
-                               (profile_id, review_date, started_at, deadline_at, status, question_count)
-                               VALUES (?,?,?,?,'active',0)""",
-                            (profile_id, _today_s(), started, deadline))
+                               (profile_id, review_date, started_at, deadline_at, status, question_count, target_count)
+                               VALUES (?,?,?,?,'active',0,?)""",
+                            (profile_id, _today_s(), started, deadline, target_count))
             sid = cur.lastrowid
     except sqlite3.IntegrityError:
         # 并发：两个标签页同时开始只产生一个场次（UNIQUE 约束兜底）
@@ -1248,6 +1252,7 @@ CREATE TABLE IF NOT EXISTS review_sessions (
   ended_at TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'active'
     CHECK (status IN ('active','completed','expired')),
   question_count INTEGER NOT NULL DEFAULT 0,
+  target_count INTEGER,  -- 本次重做题数（2026-12-05 Tristan 定：开始前可选 5/10/20/全部；NULL=全部到期题，只限本次、不作每日上限）
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   UNIQUE(profile_id, review_date)
 );
@@ -1562,6 +1567,27 @@ def init_db():
         c.execute("UPDATE questions SET confirmed_answer=correct_answer, answer_status='confident'"
                   " WHERE collection_status='collected' AND TRIM(correct_answer)<>''"
                   " AND TRIM(confirmed_answer)=''")
+        # 旧版待确认残留改已入库（2026-12-05 21:36/21:38 Tristan 定：已确认概念
+        # 彻底去掉）：有题干但 recognition_status 还是 draft/failed、或
+        # collection_status 还不是 collected 的老行，一次性置为已入库、可复习——
+        # recognition_status='confirmed'、collection_status='collected'、
+        # interval_stage=0、下次复习日默认明天（已有值不动）、parent_reviewed=1。
+        # 不删题。空题干的行不动（仍是草稿，走一键清理空题删）；已掌握的行不动。
+        # 启动时幂等：已入库的行条件不命中。
+        c.execute(
+            "UPDATE questions SET recognition_status='confirmed',"
+            " collection_status='collected', parent_reviewed=1, interval_stage=0,"
+            " next_review_date=CASE WHEN NULLIF(TRIM(COALESCE(next_review_date,'')), '') IS NULL"
+            " THEN date('now','localtime','+1 day') ELSE next_review_date END,"
+            " needs_review=0,"
+            " confirmed_answer=CASE WHEN TRIM(COALESCE(confirmed_answer,''))='' THEN correct_answer"
+            " ELSE confirmed_answer END,"
+            " answer_status=CASE WHEN TRIM(COALESCE(correct_answer,''))<>'' THEN 'confident'"
+            " ELSE answer_status END,"
+            " updated_at=datetime('now','localtime')"
+            " WHERE deleted_at IS NULL AND TRIM(COALESCE(question_text,''))<>''"
+            " AND mastery_status<>'mastered'"
+            " AND (recognition_status IN ('draft','failed') OR collection_status<>'collected')")
         # 之前版本里 deleted_at 默认值是 ''，统一改回 NULL（NULL=未删，幂等）
         c.execute("UPDATE questions SET deleted_at=NULL WHERE deleted_at=''")
         # reviews 表加列（场次/阶段/提示/独立答对/答案文本/复习时间）
@@ -1576,6 +1602,10 @@ def init_db():
                 ("reviewed_at", "ALTER TABLE reviews ADD COLUMN reviewed_at TEXT DEFAULT ''")):
             if col not in rcols:
                 c.execute(ddl)
+        # review_sessions 加本次题数列（2026-12-05：重做开始前可选本次做几道；NULL=全部）
+        secols = {r[1] for r in c.execute("PRAGMA table_info(review_sessions)")}
+        if "target_count" not in secols:
+            c.execute("ALTER TABLE review_sessions ADD COLUMN target_count INTEGER")
         # student_knowledge_stats 加权题数列（主知识点权重 1、次按 0.5）
         scols = {r[1] for r in c.execute("PRAGMA table_info(student_knowledge_stats)")}
         if "weighted_question_count" not in scols:
@@ -2166,11 +2196,11 @@ def stats(profile: int = Query(...)):
     """首页/重练/学科页共用的统计：总数/已掌握/掌握率/连续天数/本周复习。"""
     with conn() as c:
         prof = get_profile(c, profile)
-        total = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND recognition_status IN ('confirmed','mastered')",
+        total = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL",
                           (profile,)).fetchone()[0]
         mastered = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND mastery_status='mastered'",
                              (profile,)).fetchone()[0]
-        due = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND recognition_status='confirmed' AND mastery_status='learning' AND next_review_date<=?",
+        due = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND mastery_status='learning' AND next_review_date<=?",
                         (profile, date.today().isoformat())).fetchone()[0]
         # 本周复习：最近 7 天按天计数
         week = {}
@@ -2193,9 +2223,9 @@ def stats(profile: int = Query(...)):
                 "mastery_rate": round(mastered / total, 2) if total else 0,
                 "due": due, "streak": streak,
                 "by_subject": [{"subject": s,
-                                "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=? AND recognition_status IN ('confirmed','mastered')", (profile, s)).fetchone()[0],
+                                "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=?", (profile, s)).fetchone()[0],
                                 "mastered": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=? AND mastery_status='mastered'", (profile, s)).fetchone()[0],
-                                "due": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=? AND recognition_status='confirmed' AND mastery_status='learning' AND next_review_date<=?", (profile, s, date.today().isoformat())).fetchone()[0]}
+                                "due": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=? AND mastery_status='learning' AND next_review_date<=?", (profile, s, date.today().isoformat())).fetchone()[0]}
                                for s in profile_subjects(prof)],
                 "subjects": profile_subjects(prof),
                 "week": [{"date": k, "count": v} for k, v in week.items()],
@@ -2496,10 +2526,8 @@ def test_self_check(profile: int = Query(...), _user=Depends(current_user)):
             prof = get_profile(c, profile)
             n = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL",
                           (profile,)).fetchone()[0]
-            m = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL "
-                          "AND recognition_status='confirmed'", (profile,)).fetchone()[0]
         _item("questions", "题库 /api/questions", True,
-              f"{prof['name']}（{prof['grade']}）题库共 {n} 道，已确认 {m} 道")
+              f"{prof['name']}（{prof['grade']}）题库共 {n} 道")
     except HTTPException as e:
         _item("questions", "题库 /api/questions", False, "题库查询失败", e.detail)
     except Exception as e:
@@ -4893,7 +4921,8 @@ def list_questions(profile: int = Query(...), subject: str | None = None,
     drafts_asc（2026-12-05 Tristan 定：卡片展示按 AI 给的顺序）：草稿与已确认
     在同一列表里无法只用纯正序/倒序区分——草稿（未确认）段在前按 id ASC
     （建卡顺序 = AI 返回顺序），已确认段在后保持默认倒序（created_at DESC,
-    id DESC）；分界口径与 _PENDING_SQL 一致（前端 isUnconfirmed 同义）。
+    id DESC）；分界口径是 recognition_status 不在 ('confirmed','mastered')
+    或 collection_status 不是 'collected'（前端 isUnconfirmed 同义）。
     只有学科页 loadSubject 带这个参数，管理页/首页/重练等其他列表默认不动。"""
     with conn() as c:
         prof = get_profile(c, profile)
@@ -4936,7 +4965,8 @@ def list_questions(profile: int = Query(...), subject: str | None = None,
             sql += " ORDER BY created_at ASC, id ASC"
         elif sort == "drafts_asc":
             # 草稿段在前按 id ASC（建卡顺序），已确认段在后保持默认倒序。
-            # 未确认口径与 _PENDING_SQL 相同；段内第二/三键只在同段内起作用
+            # 未确认口径（recognition_status 不在 confirmed/mastered，或
+            # collection_status 不是 collected）；段内第二/三键只在同段内起作用
             # （草稿 id 唯一、已确认段第二键全 NULL 落到 created_at DESC, id DESC）。
             _pend = ("(recognition_status NOT IN ('confirmed','mastered')"
                      " OR collection_status<>'collected')")
@@ -5423,7 +5453,7 @@ def weekly(profile: int = Query(...), week: str | None = None):
                 agg[kp] = agg.get(kp, 0) + 1
         if not agg:
             for r in c.execute(
-                    "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND deleted_at IS NULL AND recognition_status IN ('confirmed','mastered')",
+                    "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND deleted_at IS NULL",
                     (profile,)):
                 for kp in json.loads(r["knowledge_points"] or "[]"):
                     agg[kp] = agg.get(kp, 0) + max(1, r["wrong_count"])
@@ -5490,7 +5520,7 @@ def weak_points(profile: int = Query(...)):
     with conn() as c:
         get_profile(c, profile)
         rows = c.execute(
-            "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND deleted_at IS NULL AND recognition_status IN ('confirmed','mastered')",
+            "SELECT knowledge_points, wrong_count FROM questions WHERE profile_id=? AND deleted_at IS NULL",
             (profile,)).fetchall()
         agg = {}
         for r in rows:
@@ -5503,23 +5533,30 @@ def weak_points(profile: int = Query(...)):
 # ---------- v1.0 每日复习引擎 ----------
 class ReviewStartBody(BaseModel):
     profile: int
+    target_count: int | None = None  # 本次做几道：5/10/20 或 None=全部到期题（只限本次，不作每日上限）
 
 
 @app.post("/api/review/start")
 def review_start(body: ReviewStartBody):
     """开始当天复习：按 profile_id+当天日期查场次，有则恢复原场次；
     无则新建（started_at=现在，不设 deadline，不限时；status=active）；
-    UNIQUE 约束处理并发，两个标签页同时开始只产生一个场次。"""
+    UNIQUE 约束处理并发，两个标签页同时开始只产生一个场次。
+    target_count 只定本次的数量：新场次记下来；已有场次（进行中或已结束重开）
+    都按这次选的换，不锁死、不限第二天——下次开始重新选。"""
+    if body.target_count is not None and body.target_count <= 0:
+        raise HTTPException(400, "target_count 必须是正整数，不选就是全部到期题")
     with conn() as c:
         get_profile(c, body.profile)
         existing = _get_today_session(c, body.profile)
         if existing:
             # 已结束的场次点开始就重开，不锁死（2026-12-04 Tristan 定：去掉限制）
             if existing["status"] == "completed":
-                _reopen_session(c, existing["id"])
+                _reopen_session(c, existing["id"], target_count=body.target_count)
                 return _get_today_session(c, body.profile)
-            return existing
-        return _start_session(body.profile)
+            c.execute("UPDATE review_sessions SET target_count=? WHERE id=?",
+                      (body.target_count, existing["id"]))
+            return _get_today_session(c, body.profile)
+        return _start_session(body.profile, body.target_count)
 
 
 @app.get("/api/review/session")
@@ -5600,8 +5637,8 @@ def review_next(profile: int = Query(...), session_id: int | None = None,
                 if qid in done_ids:
                     continue
                 q = c.execute("SELECT * FROM questions WHERE id=? AND profile_id=? AND deleted_at IS NULL"
-                              " AND recognition_status='confirmed' AND mastery_status='learning'"
-                              " AND review_status='pending' AND collection_status='collected'"
+                              " AND mastery_status='learning'"
+                              " AND review_status='pending'"
                               " AND difficult=0", (qid, profile)).fetchone()
                 if q and (not subject or q["subject"] == subject):
                     cands.append(dict(q))
@@ -5627,6 +5664,15 @@ def review_next(profile: int = Query(...), session_id: int | None = None,
                 correct_ids.add(r["question_id"])
             else:
                 wrong_n[r["question_id"]] = wrong_n.get(r["question_id"], 0) + r["n"]
+        # 已完成 = 本场次已做完的不同题（答对，或答错 2 次不再重出）；答错 1 次
+        # 还会重出，不算完成。本次题数只看这个数，不作每日上限。
+        finished = correct_ids | {qid for qid, n in wrong_n.items() if n >= 2}
+        target = sess.get("target_count")
+        remaining = len([q for q in cands if q["id"] not in finished])
+        if target is not None and len(finished) >= target:
+            return {"status": "done", "question": None, "session": sess,
+                    "target_reached": True, "target_count": target,
+                    "completed_count": len(finished), "remaining_count": remaining}
         for q in cands:
             if q["id"] in correct_ids:
                 continue
@@ -5634,7 +5680,9 @@ def review_next(profile: int = Query(...), session_id: int | None = None,
                 continue
             return {"status": "active", "question": _public_review_question(q),
                     "session": sess}
-        return {"status": "done", "question": None, "session": sess}
+        return {"status": "done", "question": None, "session": sess,
+                "target_reached": False, "target_count": target,
+                "completed_count": len(finished), "remaining_count": 0}
 
 
 class ReviewAnswerBody(BaseModel):
@@ -5708,7 +5756,8 @@ def review_hint(body: ReviewHintBody):
 @app.get("/api/review/overview")
 def review_overview(profile: int = Query(...)):
     """每日复习总览：date/completed_count/total_due/status/session。
-    不限量不限时：不返回剩余时间、不估算还能做几道、不设目标道数。"""
+    不限时：不返回剩余时间。题数只在本次场次里选（session.target_count，
+    NULL=全部到期题），不是每日上限——做完本次随时可以再开一场继续做。"""
     with conn() as c:
         prof = get_profile(c, profile)
         sess = _get_today_session(c, profile)
@@ -6446,7 +6495,7 @@ def kp_unclassified(profile: int = Query(...), _user=Depends(current_user)):
     with conn() as c:
         get_profile(c, profile)
         rows = c.execute("""SELECT * FROM questions WHERE profile_id=? AND deleted_at IS NULL
-                            AND recognition_status='confirmed' AND analysis_status='success'
+                            AND analysis_status='success'
                             AND NOT EXISTS (SELECT 1 FROM question_knowledge_points l
                                             WHERE l.question_id=questions.id)
                             ORDER BY created_at DESC""", (profile,)).fetchall()
@@ -6623,15 +6672,28 @@ def set_question_kps(qid: int, body: QuestionKpsBody, profile: int = Query(...),
 
 
 # ---------- P0 错题库管理：总览 / 管理列表与详情 / 批量改 / 管理统计 ----------
-# 管理库只含已确认题（recognition_status confirmed/mastered + 已收录 collected，
-# 未删除）：草稿不在管理库里，待确认的题在学科页处理，不进这里。
-_MANAGE_WHERE = ("profile_id=? AND deleted_at IS NULL"
-                 " AND recognition_status IN ('confirmed','mastered')"
-                 " AND collection_status='collected'")
-# 待确认口径（与 manage_overview 的 pending_confirm 同一条）：
-# 还没正式收录——没确认，或确认了但还没收录。
-_PENDING_SQL = (" AND (recognition_status NOT IN ('confirmed','mastered')"
-                " OR collection_status<>'collected')")
+# 管理库含全部未删除的题（2026-12-05 Tristan 定：已确认概念彻底去掉，
+# 不再按确认/收录状态过滤；旧版待确认残留由 init_db 迁移改已入库）。
+_MANAGE_WHERE = "profile_id=? AND deleted_at IS NULL"
+# 全部孩子口径：_MANAGE_WHERE 去掉 profile_id=?，其余口径不变。
+_MANAGE_WHERE_ALL = "deleted_at IS NULL"
+
+
+def _resolve_manage_profile(c, profile):
+    """管理页孩子参数：整数 id=单个孩子（不存在/已停用 → 404）；'all'=全部孩子。
+    返回 (profile_id 或 None, [档案行])；None 表示全部孩子、不按档案过滤。"""
+    if isinstance(profile, str) and profile.strip().lower() == "all":
+        return None, c.execute("SELECT * FROM profiles").fetchall()
+    try:
+        pid = int(profile)
+    except (TypeError, ValueError):
+        raise HTTPException(400, "profile 只能是孩子 id 或 all（全部）")
+    return pid, [get_profile(c, pid)]
+
+
+def _mw(profile):
+    """管理 WHERE + 参数：单个孩子沿用 _MANAGE_WHERE，全部用 _MANAGE_WHERE_ALL。"""
+    return (_MANAGE_WHERE, [profile]) if profile is not None else (_MANAGE_WHERE_ALL, [])
 
 
 def _manage_filters(c, profile, subject=None, grade=None, knowledge_point=None,
@@ -6639,20 +6701,20 @@ def _manage_filters(c, profile, subject=None, grade=None, knowledge_point=None,
                     scope="confirmed", due=False):
     """管理列表共用 WHERE：返回 (where_sql, args)；grade 与档案不符直接返回 None
     表示空集（档案已按孩子隔离，年级是档案的属性，不跨孩子查）。
-    scope：confirmed=只含已确认题（默认，老行为）/ pending=只含待确认的题 /
-    all=全部未删除的题；due=只含到期待复习的（已确认且在学且下次复习日<=今天）。"""
-    prof = get_profile(c, profile)
-    if grade is not None and grade != prof["grade"]:
+    profile=None 表示全部孩子：不按档案过滤，grade 改走档案表 EXISTS 校验。
+    scope 参数保留兼容（confirmed/pending/all 都一样，不再按确认状态过滤）；
+    due=只含到期待复习的（在学且下次复习日<=今天）。"""
+    prof = get_profile(c, profile) if profile is not None else None
+    if grade is not None and profile is not None and grade != prof["grade"]:
         return None, []
     if scope not in ("confirmed", "pending", "all"):
         raise HTTPException(400, "scope 只能是 confirmed/pending/all（已确认/待确认/全部）")
-    args = [profile]
-    if scope == "pending":
-        sql = "profile_id=? AND deleted_at IS NULL" + _PENDING_SQL
-    elif scope == "all":
-        sql = "profile_id=? AND deleted_at IS NULL"
-    else:
-        sql = _MANAGE_WHERE
+    args = [profile] if profile is not None else []
+    _pfx = "profile_id=? AND " if profile is not None else ""
+    sql = _pfx + "deleted_at IS NULL"
+    if grade is not None and profile is None:
+        sql += " AND EXISTS (SELECT 1 FROM profiles p WHERE p.id=questions.profile_id AND p.grade=?)"
+        args.append(grade)
     if due:
         sql += " AND mastery_status='learning' AND next_review_date<=?"
         args.append(date.today().isoformat())
@@ -6697,66 +6759,71 @@ def _manage_sort(sort):
 
 
 @app.get("/api/admin/manage/overview")
-def manage_overview(profile: int = Query(...), _user=Depends(current_user)):
-    """管理总览（按孩子隔离）：总量/各学科数/待确认/各复习状态数/最近新增/
-    最薄弱知识点。总量=全部未删除的题（已确认+待确认），待确认另算，
-    total = confirmed + pending_confirm；mastered/due/各复习状态/最近新增
-    仍是已确认题的口径。orphan_subjects 列出题在、但学科已不在该孩子学科
-    里的学科（改学科后留下的孤儿题，学科页导航里没有入口，只能从管理页找）。"""
+def manage_overview(profile: str = Query(...), _user=Depends(current_user)):
+    """管理总览（按孩子隔离，profile=all 时汇总全部孩子）：总量/各学科数/
+    各复习状态数/最近新增/最薄弱知识点。总量=全部未删除的题；mastered/due/
+    各复习状态/最近新增都是全部未删除题的口径，不再分确认没确认（2026-12-05
+    Tristan 定）。orphan_subjects 列出题在、但学科已不在该孩子学科里的学科
+    （改学科后留下的孤儿题，学科页导航里没有入口，只能从管理页找）；all 时指
+    不在任一孩子学科里的学科。"""
     with conn() as c:
-        prof = get_profile(c, profile)
+        pid, profs = _resolve_manage_profile(c, profile)
         today_s = date.today().isoformat()
-        total = c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL",
-                          (profile,)).fetchone()[0]
-        confirmed = c.execute(f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE}",
-                              (profile,)).fetchone()[0]
+        where, wargs = _mw(pid)
+        _pfx = "profile_id=? AND " if pid is not None else ""
+        _pargs = [pid] if pid is not None else []
+        _subjects = []
+        for _pr in profs:
+            for _s in profile_subjects(_pr):
+                if _s not in _subjects:
+                    _subjects.append(_s)
+        total = c.execute("SELECT COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL",
+                          _pargs).fetchone()[0]
         mastered = c.execute(
-            f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND "
-            "(mastery_status='mastered' OR review_status='archived')", (profile,)).fetchone()[0]
+            f"SELECT COUNT(*) FROM questions WHERE {where} AND "
+            "(mastery_status='mastered' OR review_status='archived')", wargs).fetchone()[0]
         due = c.execute(
-            f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND "
-            "mastery_status='learning' AND next_review_date<=?", (profile, today_s)).fetchone()[0]
-        pending_confirm = c.execute(
-            "SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL"
-            + _PENDING_SQL, (profile,)).fetchone()[0]
+            f"SELECT COUNT(*) FROM questions WHERE {where} AND "
+            "mastery_status='learning' AND next_review_date<=?", (*wargs, today_s)).fetchone()[0]
         by_status = {}
         for st in MANAGE_STATUSES:
             by_status[st] = c.execute(
-                f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND "
-                + _manage_status_sql(st), (profile,)).fetchone()[0]
+                f"SELECT COUNT(*) FROM questions WHERE {where} AND "
+                + _manage_status_sql(st), wargs).fetchone()[0]
         by_subject = []
-        for s in profile_subjects(prof):
+        for s in _subjects:
             by_subject.append({
                 "subject": s,
-                "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=?",
-                                   (profile, s)).fetchone()[0],
+                "total": c.execute("SELECT COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL AND subject=?",
+                                   (*_pargs, s)).fetchone()[0],
                 "mastered": c.execute(
-                    f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND subject=?"
+                    f"SELECT COUNT(*) FROM questions WHERE {where} AND subject=?"
                     " AND (mastery_status='mastered' OR review_status='archived')",
-                    (profile, s)).fetchone()[0],
+                    (*wargs, s)).fetchone()[0],
                 "due": c.execute(
-                    f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND subject=?"
+                    f"SELECT COUNT(*) FROM questions WHERE {where} AND subject=?"
                     " AND mastery_status='learning' AND next_review_date<=?",
-                    (profile, s, today_s)).fetchone()[0]})
+                    (*wargs, s, today_s)).fetchone()[0]})
         recent = [_manage_row(r) for r in c.execute(
-            f"SELECT * FROM questions WHERE {_MANAGE_WHERE} ORDER BY created_at DESC, id DESC LIMIT 5",
-            (profile,)).fetchall()]
+            f"SELECT * FROM questions WHERE {where} ORDER BY created_at DESC, id DESC LIMIT 5",
+            wargs).fetchall()]
         agg = {}
         for r in c.execute(
-                f"SELECT knowledge_points, wrong_count FROM questions WHERE {_MANAGE_WHERE}",
-                (profile,)).fetchall():
+                f"SELECT knowledge_points, wrong_count FROM questions WHERE {where}",
+                wargs).fetchall():
             for kp in json.loads(r["knowledge_points"] or "[]"):
                 agg[kp] = agg.get(kp, 0) + max(1, r["wrong_count"])
         weakest = (max(agg.items(), key=lambda x: x[1]) if agg else None)
         orphan_subjects = [
             {"subject": r[0], "total": r[1]}
             for r in c.execute(
-                "SELECT subject, COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL"
-                " GROUP BY subject ORDER BY COUNT(*) DESC", (profile,)).fetchall()
-            if r[0] not in profile_subjects(prof)]
-        return {"profile": profile_out(prof), "total": total, "confirmed": confirmed,
+                "SELECT subject, COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL"
+                " GROUP BY subject ORDER BY COUNT(*) DESC", _pargs).fetchall()
+            if r[0] not in _subjects]
+        return {"profile": profile_out(profs[0]) if pid is not None else None,
+                "all": pid is None, "total": total,
                 "mastered": mastered,
-                "due": due, "pending_confirm": pending_confirm,
+                "due": due,
                 "by_subject": by_subject, "by_review_status": by_status,
                 "orphan_subjects": orphan_subjects,
                 "recent": recent,
@@ -6765,25 +6832,25 @@ def manage_overview(profile: int = Query(...), _user=Depends(current_user)):
 
 
 @app.get("/api/admin/manage/questions")
-def manage_list(profile: int = Query(...), q: str | None = None,
+def manage_list(profile: str = Query(...), q: str | None = None,
                 subject: str | None = None, grade: str | None = None,
                 knowledge_point: str | None = None, error_type: str | None = None,
                 difficulty: str | None = None, review_status: str | None = None,
                 sort: str | None = None, limit: int = 50, offset: int = 0,
-                scope: str = "confirmed", due: bool = False,
+                scope: str = "all", due: bool = False,
                 _user=Depends(current_user)):
-    """管理列表：题目文字/知识点/错因搜；孩子（profile 隔离）/
-    学科/年级/知识点/难度/复习状态/错因筛；最新/最早/难度/优先级/最近复习排；
-    组合筛选、可清空（前端把参数置空即清空）。分页 limit 默认 50、上限 200。
-    scope 默认 confirmed=只含已确认题（老行为）；pending=只含待确认的题
-    （管理页“待确认”卡片点进去走这里，孤儿学科的题也能列出来确认/删除）；
-    all=全部未删除的题。due=1 只含到期待复习的。"""
+    """管理列表：题目文字/知识点/错因搜；孩子（profile 隔离，profile=all 时
+    列出全部孩子的题）/学科/年级/知识点/难度/复习状态/错因筛；最新/最早/
+    难度/优先级/最近复习排；组合筛选、可清空（前端把参数置空即清空）。
+    分页 limit 默认 50、上限 200。scope 参数保留兼容，不再按确认状态过滤；
+    due=1 只含到期待复习的。"""
     if not 1 <= limit <= 200:
         raise HTTPException(400, "limit 只能是 1–200")
     if offset < 0:
         raise HTTPException(400, "offset 不能为负")
     with conn() as c:
-        where, args = _manage_filters(c, profile, subject, grade, knowledge_point,
+        pid, _ = _resolve_manage_profile(c, profile)
+        where, args = _manage_filters(c, pid, subject, grade, knowledge_point,
                                       error_type, difficulty, review_status, q,
                                       scope=scope, due=due)
         if where is None:
@@ -6836,7 +6903,7 @@ class ManageBatchUpdateBody(BaseModel):
 @app.post("/api/admin/manage/questions/batch-update")
 def manage_batch_update(body: ManageBatchUpdateBody, _user=Depends(current_user)):
     """批量改（一次请求改多题，同一事务；不要逐个串行调单题接口）：
-    知识点 / 难度 / 复习状态可单改可组合。先全量校验（id 归属、已确认、
+    知识点 / 难度 / 复习状态可单改可组合。先全量校验（id 归属、
     知识点科目/年级、难度/状态取值），任一道对不上整批拒绝、不改半截；
     上限 200 道。改动记编辑留痕。"""
     ids = list(dict.fromkeys(body.ids))
@@ -6860,7 +6927,7 @@ def manage_batch_update(body: ManageBatchUpdateBody, _user=Depends(current_user)
         found = {r["id"] for r in rows}
         missing = [i for i in ids if i not in found]
         if missing:
-            raise HTTPException(400, f"以下题不存在、未确认或已删除：{missing}，整批未改")
+            raise HTTPException(400, f"以下题不存在或已删除：{missing}，整批未改")
         if body.knowledge_point_ids is not None:
             if not body.knowledge_point_ids or len(body.knowledge_point_ids) > 5:
                 raise HTTPException(400, "每题 1 个主知识点、最多 4 个辅助（共 1-5 个）")
@@ -6896,37 +6963,47 @@ def manage_batch_update(body: ManageBatchUpdateBody, _user=Depends(current_user)
 
 
 @app.get("/api/admin/manage/stats")
-def manage_stats(profile: int = Query(...), _user=Depends(current_user)):
+def manage_stats(profile: str = Query(...), _user=Depends(current_user)):
     """管理统计：学科 / 知识点 / 错因 / 复习状态四类。学科与复习状态复用
-    /api/stats 的口径；知识点按标准库关联计，错因按主错因分组（空=未填）。"""
+    /api/stats 的口径；知识点按标准库关联计，错因按主错因分组（空=未填）。
+    profile=all 时汇总全部孩子，学科取各孩子学科的并集。"""
     with conn() as c:
-        prof = get_profile(c, profile)
+        pid, profs = _resolve_manage_profile(c, profile)
         today_s = date.today().isoformat()
+        where, wargs = _mw(pid)
+        _pfx = "profile_id=? AND " if pid is not None else ""
+        _pargs = [pid] if pid is not None else []
+        _subjects = []
+        for _pr in profs:
+            for _s in profile_subjects(_pr):
+                if _s not in _subjects:
+                    _subjects.append(_s)
         by_subject = []
-        for s in profile_subjects(prof):
+        for s in _subjects:
             by_subject.append({
                 "subject": s,
-                "total": c.execute("SELECT COUNT(*) FROM questions WHERE profile_id=? AND deleted_at IS NULL AND subject=?",
-                                   (profile, s)).fetchone()[0],
+                "total": c.execute("SELECT COUNT(*) FROM questions WHERE " + _pfx + "deleted_at IS NULL AND subject=?",
+                                   (*_pargs, s)).fetchone()[0],
                 "mastered": c.execute(
-                    f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND subject=?"
+                    f"SELECT COUNT(*) FROM questions WHERE {where} AND subject=?"
                     " AND (mastery_status='mastered' OR review_status='archived')",
-                    (profile, s)).fetchone()[0],
+                    (*wargs, s)).fetchone()[0],
                 "due": c.execute(
-                    f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND subject=?"
+                    f"SELECT COUNT(*) FROM questions WHERE {where} AND subject=?"
                     " AND mastery_status='learning' AND next_review_date<=?",
-                    (profile, s, today_s)).fetchone()[0]})
+                    (*wargs, s, today_s)).fetchone()[0]})
         by_review_status = {}
         for st in MANAGE_STATUSES:
             by_review_status[st] = c.execute(
-                f"SELECT COUNT(*) FROM questions WHERE {_MANAGE_WHERE} AND "
-                + _manage_status_sql(st), (profile,)).fetchone()[0]
+                f"SELECT COUNT(*) FROM questions WHERE {where} AND "
+                + _manage_status_sql(st), wargs).fetchone()[0]
         by_error_type = [{"error_type": (r["error_type"] or "未填"),
                           "count": r["n"]}
                          for r in c.execute(
-                             f"SELECT error_type, COUNT(*) n FROM questions WHERE {_MANAGE_WHERE}"
-                             " GROUP BY error_type ORDER BY n DESC", (profile,)).fetchall()]
+                             f"SELECT error_type, COUNT(*) n FROM questions WHERE {where}"
+                             " GROUP BY error_type ORDER BY n DESC", wargs).fetchall()]
         by_kp = []
+        _kpfx = "q.profile_id=? AND " if pid is not None else ""
         for r in c.execute(
                 """SELECT l.knowledge_point_id kid, k.name name, k.subject subject,
                           COUNT(*) n,
@@ -6937,15 +7014,13 @@ def manage_stats(profile: int = Query(...), _user=Depends(current_user)):
                    FROM question_knowledge_points l
                    JOIN questions q ON q.id=l.question_id
                    JOIN knowledge_points k ON k.id=l.knowledge_point_id
-                   WHERE q.profile_id=? AND q.deleted_at IS NULL
-                     AND q.recognition_status IN ('confirmed','mastered')
-                     AND q.collection_status='collected'
+                   WHERE """ + _kpfx + """q.deleted_at IS NULL
                    GROUP BY l.knowledge_point_id ORDER BY n DESC LIMIT 20""",
-                (profile,)).fetchall():
+                _pargs).fetchall():
             by_kp.append({"knowledge_point_id": r["kid"], "name": r["name"],
                           "subject": r["subject"], "total": r["n"],
                           "mastered": r["m"], "pending_review": r["p"]})
-        return {"profile": profile, "by_subject": by_subject,
+        return {"profile": pid, "all": pid is None, "by_subject": by_subject,
                 "by_review_status": by_review_status,
                 "by_error_type": by_error_type, "by_knowledge_point": by_kp}
 
@@ -6973,8 +7048,6 @@ def manage_kp_tree(profile: int | None = Query(None), _user=Depends(current_user
                    FROM question_knowledge_points l
                    JOIN questions q ON q.id=l.question_id
                    WHERE {prof_where}q.deleted_at IS NULL
-                     AND q.recognition_status IN ('confirmed','mastered')
-                     AND q.collection_status='collected'
                    GROUP BY l.knowledge_point_id""", prof_args).fetchall():
             agg[r["kid"]] = {"question_count": r["n"], "mastered": r["m"],
                              "pending_review": r["p"], "last_wrong_at": r["last_at"]}
@@ -6984,9 +7057,7 @@ def manage_kp_tree(profile: int | None = Query(None), _user=Depends(current_user
             d.update(agg.get(r["id"], {"question_count": 0, "mastered": 0,
                                        "pending_review": 0, "last_wrong_at": None}))
             tree.setdefault(r["subject"], {}).setdefault(r["domain"] or "未分组", []).append(d)
-        unclassified_where = _MANAGE_WHERE if profile is not None else \
-            ("deleted_at IS NULL AND recognition_status IN ('confirmed','mastered')"
-             " AND collection_status='collected'")
+        unclassified_where = _MANAGE_WHERE if profile is not None else "deleted_at IS NULL"
         unclassified = c.execute(
             f"""SELECT COUNT(*) FROM questions WHERE {unclassified_where}
                  AND NOT EXISTS (SELECT 1 FROM question_knowledge_points l

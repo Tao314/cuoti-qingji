@@ -127,22 +127,23 @@ def test_batch_delete_empty_rejected_and_viewer_allowed():
     assert q["id"] not in listed
 
 
-def test_batch_delete_drafts_does_not_change_stats():
-    """只删草稿不影响统计（统计本来就只数正式题）；删正式题才减数。"""
+def test_batch_delete_drafts_changes_stats():
+    """草稿也是入库题：删草稿统计 total 减 1；删正式题再减 1。"""
     _clean()
     formal = _mk("正式题 2(x+3)=14", confirm=True)
     draft = _mk("草稿题 3(x+1)=9")
     before = client.get("/api/stats?profile=1").json()
+    assert before["total"] == 2
     r = client.post("/api/questions/batch-delete",
                     json={"profile": 1, "ids": [draft["id"]]})
     assert r.status_code == 200, r.text
     after = client.get("/api/stats?profile=1").json()
-    assert after["total"] == before["total"]
+    assert after["total"] == before["total"] - 1
     r = client.post("/api/questions/batch-delete",
                     json={"profile": 1, "ids": [formal["id"]]})
     assert r.status_code == 200, r.text
     after = client.get("/api/stats?profile=1").json()
-    assert after["total"] == before["total"] - 1
+    assert after["total"] == before["total"] - 2
 
 
 def test_batch_delete_ui_in_subject_list_only():

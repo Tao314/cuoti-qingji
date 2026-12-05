@@ -94,7 +94,9 @@ def _gone(*ids):
 
 
 def test_subject_list_shows_unconfirmed_but_today_only_confirmed():
-    """学科页能看到未确认题（存量处理口）；首页今日待复习只认已确认的题。"""
+    """学科页能看到未确认题（存量处理口）；首页今日待复习只认排好复习日的题——
+    刚建卡还没排复习日（next_review_date 为空）的草稿/失败卡不在今日复习里，
+    与确认状态无关（2026-12-05 已确认概念去掉后，排好日的草稿也能进复习）。"""
     _clean()
     draft = _mk("未确认草稿题 2(x+3)=14")
     failed = _mk("识别失败题 3(x+1)=9", failed=True)

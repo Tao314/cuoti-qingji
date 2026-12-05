@@ -53,6 +53,8 @@
 - 测试图：tests/fixtures/ 三张公开样本（2026-12-04 Tristan 批进公开库）：语文 yuwen-paper-sample.jpg、科学 science-sound-1.jpg、science-sound-2.jpg；整页识别原图直传（2026-12-04 23:52 Tristan 定：不切条、不做任何图片处理），新版提示词回归 tests/test_paper_prompt_align.py
 - 测试：283 项全过（旧 279，方向测试删 5、切题新测 9）
 - 改：重复上传允许（2026-12-05 Tristan 定：重复只提醒、不拦截、不合并）——整页/单题/切题三路上传同一张图都照常建卡，查重拦截分支已拆；重复数只在总览里由 duplicate-check 另算（“X 道在题库内有相同题目”）
+- 新增：错题重做可选本次做几道（2026-12-05 Tristan 定）——重做开始前（选孩子/选科目/随机做那一步）选本次做 5 / 10 / 20 道或全部到期题（默认全部），做到选的数量就停，做完显示已完成 X 道、还剩 Y 道；只限本次的数量，不是每日上限，做完再开始还能继续做
+
 
 版本号同步：`APP_VERSION` + `RELEASE_DATE`（app.py，升版本时只改这两处）/ README 本节 / `/api/health` 的 `version` + `released_at` 字段；前端页脚和设置页从 `/api/health` 读，不写死在页面里。
 

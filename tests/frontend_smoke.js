@@ -256,6 +256,57 @@ const testCode = `
     'only the bare line should be flagged');
   assert(optionsMissingMsg(['A. 尽情','B. 尽头','C. 完了','D. 完结']) === '',
     'lettered options should produce no missing message');
+  // 11. LaTeX 显示（2026-12-05 Tristan 报：题目栏只见原始 $...$）：
+  // 草稿卡题目/答案是 textarea、KaTeX 进不去，框下必须有渲染预览；
+  // 编辑框仍是原始文本；输入时预览同步刷新；题库卡/测试卡保留原文供 tex() 渲染。
+  const latexQ = { id: 201, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',
+    question_text: '已知 $\\triangle ABC \\sim \\triangle DEF$，求 $\\frac{\\sqrt{5}-1}{2}$',
+    student_answer: '$(\\sqrt{5}-1)/2', correct_answer: '$\\frac{\\sqrt{5}-1}{2}$', is_wrong: false,
+    options: ['A. $\\frac{1}{2}$', 'B. 1'], knowledge_points: [], solution_steps: ['$\\frac{\\sqrt{5}-1}{2}$'],
+    error_reason: '', error_type: '', observed_error: '', original_image: '', original_sliced: 0,
+    needs_manual_crop: false, created_at: '2026-12-03' };
+  const dc = draftCard(latexQ, 0);
+  assert(dc.indexOf('id="mp-q-201"') !== -1, 'draft card should have question math preview');
+  assert(dc.indexOf('id="mp-s-201"') !== -1 && dc.indexOf('id="mp-a-201"') !== -1, 'draft card should have answer previews');
+  assert(dc.indexOf('id="mp-opt-201"') !== -1 && dc.indexOf('id="mp-steps-201"') !== -1, 'draft card should have options/steps previews');
+  assert(dc.indexOf('$\\triangle ABC') !== -1, 'preview must keep raw $...$ for KaTeX to render');
+  assert(dc.indexOf('oninput="syncMathPreview(this,') !== -1, 'preview should sync on input');
+  const prevEl = document.getElementById('mp-q-201');
+  syncMathPreview({ value: '$\\sqrt{2}$' }, 'mp-q-201');
+  assert(prevEl.innerHTML.indexOf('$\\sqrt{2}$') !== -1, 'syncMathPreview should refresh preview text, got ' + prevEl.innerHTML);
+  const qc = qCard(latexQ, false, true);
+  assert(qc.indexOf('$\\triangle ABC') !== -1 && qc.indexOf('class="qtext"') !== -1, 'qCard should keep raw $...$ in .qtext for tex()');
+  // 2026-12-05 21:28 Tristan 报第 14 题：AI 有时用 \(...\) 定界符（若\(AB=2\)，
+  // \(AD=4\)、配图 \(AE\perp BD\)），题库卡也要原样留给 tex() 渲染，不能丢。
+  const parenQ = { id: 202, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',
+    question_text: '14. 若\\(AB=2\\)，\\(AD=4\\)，求 BD 的长', student_answer: '\\(BD=2\\sqrt{5}\\)',
+    correct_answer: '\\(BD=2\\sqrt{5}\\)', is_wrong: false, options: [], knowledge_points: [],
+    solution_steps: [], error_reason: '', error_type: '', observed_error: '', original_image: '',
+    original_sliced: 0, needs_manual_crop: false, created_at: '2026-12-03', figure_text: '\\(AE\\perp BD\\)' };
+  const pqc = qCard(parenQ, false, true);
+  assert(pqc.indexOf('\\(AB=2\\)') !== -1 && pqc.indexOf('class="qtext"') !== -1, 'qCard should keep raw \\(...\\) in .qtext for tex()');
+  assert(pqc.indexOf('\\(AE\\perp BD\\)') !== -1, 'qCard should keep raw \\(...\\) figure text for tex()');
+  const tq = testQCard(latexQ, 0);
+  assert(tq.indexOf('$\\triangle ABC') !== -1, 'testQCard should keep raw $...$ for tex()');
+  // 12. 展示态为主（2026-12-05 21:21 Tristan 定）：草稿卡默认展示区可见、
+  // 编辑区隐藏，右上角“编辑”点开才进编辑态；完成编辑回展示态，展示按
+  // 编辑框当前值刷新；取消整卡恢复。
+  assert(dc.indexOf('id="draft-view-201"') !== -1, 'draft card should have display section');
+  assert(dc.indexOf('id="draft-edit-201" style="display:none"') !== -1, 'draft card edit section should start hidden');
+  assert(dc.indexOf('id="draft-edit-btn-201"') !== -1 && dc.indexOf('>编辑</button>') !== -1, 'draft card should have edit button top-right');
+  const viewPart = dc.slice(0, dc.indexOf('id="draft-edit-201"'));
+  assert(viewPart.indexOf('class="qtext"') !== -1 && viewPart.indexOf('$\\triangle ABC') !== -1, 'display section should render question with raw $...$ for KaTeX');
+  assert(viewPart.indexOf('批复：') !== -1, 'display section should show verdict');
+  assert(viewPart.indexOf('id="d-q-201"') === -1, 'display section must not contain edit textareas');
+  document.getElementById('draft-edit-201').style.display = 'none';
+  toggleDraftEdit(201);
+  assert(document.getElementById('draft-edit-201').style.display === 'block', 'edit should open on toggle');
+  assert(document.getElementById('draft-view-201').style.display === 'none', 'display should hide while editing');
+  assert(document.getElementById('draft-edit-btn-201').textContent === '收起', 'edit button should read 收起 while editing');
+  toggleDraftEdit(201);
+  assert(document.getElementById('draft-edit-201').style.display === 'none', 'edit should close on second toggle');
+  assert(document.getElementById('draft-view-201').style.display === 'block', 'display should return after editing');
+  assert(document.getElementById('draft-view-201').innerHTML.indexOf('批复：') !== -1, 'display should refresh from form values after editing');
   console.log('FRONTEND_SMOKE_PASS');
 })().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
 `;

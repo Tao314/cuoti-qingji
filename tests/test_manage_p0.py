@@ -58,7 +58,7 @@ def test_overview_counts_and_weakest():
     _mk(p, "总览语文题", subject="语文", error_type="审题理解错误")
     ov = client.get(f"/api/admin/manage/overview?profile={p}").json()
     assert ov["total"] == 3
-    assert ov["pending_confirm"] == 0
+    assert "pending_confirm" not in ov and "confirmed" not in ov
     assert ov["by_review_status"]["pending"] == 3
     assert ov["by_review_status"]["mastered"] == 0
     by_sub = {x["subject"]: x["total"] for x in ov["by_subject"]}
@@ -67,28 +67,28 @@ def test_overview_counts_and_weakest():
     assert ov["weakest_knowledge_point"]["knowledge_point"] == "去括号"
 
 
-def test_manage_list_search_filter_sort_and_draft_excluded():
+def test_manage_list_search_filter_sort_and_draft_included():
     p = _profile()
     a = _mk(p, "搜索关键词苹果题", difficulty="hard")
     b = _mk(p, "普通香蕉题", difficulty="simple")
-    _draft(p, "搜索关键词草稿")
+    d = _draft(p, "搜索关键词草稿")
     base = f"/api/admin/manage/questions?profile={p}"
     lst = client.get(base).json()
-    assert lst["total"] == 2
-    assert {q["id"] for q in lst["questions"]} == {a["id"], b["id"]}
+    assert lst["total"] == 3
+    assert {q["id"] for q in lst["questions"]} == {a["id"], b["id"], d["id"]}
     assert client.get(base + "&q=苹果").json()["total"] == 1
     assert client.get(base + "&q=去括号").json()["total"] == 2  # 知识点文字搜
     assert client.get(base + "&difficulty=hard").json()["total"] == 1
     assert client.get(base + "&subject=语文").json()["total"] == 0
     assert client.get(base + "&grade=小学四年级").json()["total"] == 0  # 年级不符=空集
-    assert client.get(base + "&review_status=pending").json()["total"] == 2
+    assert client.get(base + "&review_status=pending").json()["total"] == 3
     assert client.get(base + "&review_status=mastered").json()["total"] == 0
     hard_first = client.get(base + "&sort=difficulty").json()["questions"]
     assert hard_first[0]["id"] == a["id"] and hard_first[0]["difficulty_label"] == "困难"
     earliest = client.get(base + "&sort=earliest").json()["questions"]
     assert earliest[0]["id"] == a["id"]
     page = client.get(base + "&limit=1&offset=1").json()
-    assert page["total"] == 2 and len(page["questions"]) == 1
+    assert page["total"] == 3 and len(page["questions"]) == 1
     # /api/questions 新参数：q / difficulty / sort 同样可用
     got = client.get(f"/api/questions?profile={p}&q=香蕉&difficulty=simple").json()
     assert len(got) == 1 and got[0]["id"] == b["id"]
@@ -101,11 +101,17 @@ def test_batch_update_and_manual_review_status():
     a = _mk(p, "批量题一")
     b = _mk(p, "批量题二")
     draft = _draft(p)
-    # 含草稿整批拒绝、不改半截
+    # 草稿也是已入库的题：批量改不再因含草稿整批拒绝
     r = client.post("/api/admin/manage/questions/batch-update", json={
         "profile": p, "ids": [a["id"], draft["id"]], "difficulty": "hard"})
+    assert r.status_code == 200, r.text
+    assert client.get(f"/api/questions/{a['id']}?profile={p}").json()["difficulty"] == "hard"
+    assert client.get(f"/api/questions/{draft['id']}?profile={p}").json()["difficulty"] == "hard"
+    # 不存在的 id 仍整批拒绝、不改半截
+    r = client.post("/api/admin/manage/questions/batch-update", json={
+        "profile": p, "ids": [b["id"], 999999999], "difficulty": "simple"})
     assert r.status_code == 400, r.text
-    assert client.get(f"/api/questions/{a['id']}?profile={p}").json()["difficulty"] == "normal"
+    assert client.get(f"/api/questions/{b['id']}?profile={p}").json()["difficulty"] == "normal"
     # 一次请求同时改难度+状态
     r = client.post("/api/admin/manage/questions/batch-update", json={
         "profile": p, "ids": [a["id"], b["id"]],

@@ -1,7 +1,7 @@
 """数学特殊符号与分数全链路测试（2026-12-05 20:11/20:12 Tristan 定）：
 △ ～ ∠ ° √ π ± × ÷ ² ³、分数 (√5−1)/2、LaTeX $\\frac{\\sqrt{5}-1}{2}$、
 上下标 x² x₁、½——解析、建卡、展示、入库、重做对照、编辑都不能丢字、
-乱码、截断、解析失败；卡片展示按 AI 原样呈现（KaTeX 只渲染 $...$ 内公式）。
+乱码、截断、解析失败；卡片展示按 AI 原样呈现（KaTeX 认 $...$、\\(...\\)、\\[...\\] 三种定界符）。
 _llm 层全部 mock，不联网、不用真 Key。
 """
 import io
@@ -182,10 +182,81 @@ def test_fraction_answer_survives_review_round_trip(monkeypatch):
 
 
 def test_frontend_renders_math_without_losing_text():
-    """前端展示：KaTeX 只渲染 $...$ 公式、失败留原文；esc 转义引号不丢字。
-    （静态检查：tex() 有 try/catch、mathHtml 就是 esc、$ 分隔符成对出现。）"""
+    """前端展示：KaTeX 认 $...$、\\(...\\)、\\[...\\] 三种定界符、失败留原文；
+    esc 转义引号不丢字。（静态检查：tex() 有 try/catch、mathHtml 就是 esc、
+    三种分隔符成对出现。）"""
     html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
                              "static/index.html"), encoding="utf-8").read()
     assert "renderMathInElement(el,{delimiters:" in html
     assert "try{ renderMathInElement" in html
     assert "function mathHtml(t){ return esc(t); }" in html
+    # 2026-12-05 21:28 Tristan 报第 14 题：AI 用 \\(...\\) 定界符，KaTeX 只认
+    # $...$ 就原样显示；tex() 必须三种定界符都认（行内/块级各两种写法）
+    assert r"{left:'$$',right:'$$',display:true}" in html
+    assert r"{left:'\\[',right:'\\]',display:true}" in html
+    assert r"{left:'$',right:'$',display:false}" in html
+    assert r"{left:'\\(',right:'\\)',display:false}" in html
+
+
+# 2026-12-05 21:28 Tristan 报第 14 题原文（AI 用 \\(...\\) 定界符）：
+# 题目“若\\(AB=2\\)，\\(AD=4\\)”、配图“\\(AE\\perp BD\\)”都原样显示了 \\(...\\)。
+PAREN_MATH = """#卡号 1
+#题目
+14. 若\\(AB=2\\)，\\(AD=4\\)，求 BD 的长
+#配图
+\\(AE\\perp BD\\)
+#孩子的手写答案
+\\(BD=2\\sqrt{5}\\)
+#这道题的正确答案
+\\(BD=2\\sqrt{5}\\)
+#批复
+正确
+#题目解析
+由勾股定理，\\(BD=\\sqrt{AB^2+AD^2}=2\\sqrt{5}\\)。
+#题目知识点
+勾股定理
+"""
+
+
+def test_paren_delimiters_survive_parse_verbatim():
+    """\\(...\\) 定界符解析原样保留：题干/配图/答案/解析一字不改进库，
+    渲染只靠前端 tex() 的定界符认，后端不转、不丢。"""
+    items = llm_mod._parse_hash_paper(PAREN_MATH)
+    assert len(items) == 1
+    q = items[0]
+    assert q["question_text"] == "14. 若\\(AB=2\\)，\\(AD=4\\)，求 BD 的长"
+    assert q["figure_text"] == "\\(AE\\perp BD\\)"
+    assert q["student_answer"] == "\\(BD=2\\sqrt{5}\\)"
+    assert q["correct_answer"] == "\\(BD=2\\sqrt{5}\\)"
+    assert "\\(BD=\\sqrt{AB^2+AD^2}=2\\sqrt{5}\\)" in q["explanation"]
+
+
+def test_frontend_latex_preview_in_draft_card():
+    """2026-12-05 20:46 Tristan 报：草稿卡题目栏只见原始 $\\triangle...$。
+    根因：草稿卡题目/答案是 textarea，KaTeX 进不去；修法是框下加渲染预览
+    （显示态渲染、编辑框仍是原始文本），且每次换卡/重渲染后都要调 tex()。
+    （静态检查 + tests/frontend_smoke.js 第 11 步跑真 draftCard 字符串。）"""
+    html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                             "static/index.html"), encoding="utf-8").read()
+    # tex() 单条坏公式/截断的 $ 不拖垮整块渲染
+    assert "throwOnError:false" in html
+    # 草稿卡：题目/孩子答案/正确答案/选项/步骤五个 textarea 下都有渲染预览
+    for prev in ("mp-q-", "mp-s-", "mp-a-", "mp-opt-", "mp-steps-"):
+        assert f"mathPreview('{prev}'+id" in html, prev
+        assert f"oninput=\"syncMathPreview(this,'{prev}" in html, prev
+    assert "function mathPreview(id,t)" in html
+    assert "function syncMathPreview(ta,prevId)" in html
+    # 编辑框本身仍是原始文本（textarea 里 esc 原文，不渲染）
+    assert "<textarea id=\"d-q-${id}\" rows=\"2\"" in html
+    # 每次就地换草稿卡都走 replaceWithDraftCard，且它调 tex()；没有旁路
+    assert html.count("tmp.innerHTML=draftCard(q,0)") == 1
+    assert "tex(tmp.firstElementChild)" in html
+    # 本批列表渲染后调 tex()（不只靠 loadSubject 兜底）
+    assert "tex(box); updateConfirmBtn(); return;" in html
+    # 设置页测试卡也走 mathHtml + tex()（之前是纯 esc、无 tex）
+    assert "题干：${mathHtml(q.question_text" in html
+    assert html.count("tex(box);") >= 3  # 测试识别/拆卡/复习历史等
+    # 重做对照/管理页/详情本来就调 tex()，举一反三确认没漏
+    assert "tex(r); }" in html  # renderReviewQuestion
+    assert "tex($('sec-manage'))" in html
+    assert "tex(box); box.scrollIntoView" in html  # mgShowDetail
