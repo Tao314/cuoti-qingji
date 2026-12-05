@@ -237,14 +237,14 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div class="card" id="edit-card" style="display:none"><h3>编辑错题</h3>
       <label>卡号（整页识别的 #卡号，可空）</label><input id="e-no">
       <label>题目</label><textarea id="e-q" rows="2"></textarea>
+      <label>选项（印刷选项，每行一个，带 A. B. C. D. 编号）</label><textarea id="e-opt" rows="2"></textarea>
       <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><textarea id="e-s" rows="2"></textarea></div><div class="ans-box right"><label>正确答案</label><textarea id="e-a" rows="2"></textarea></div></div>
+      <label>判题</label><select id="e-wrong"><option value="1">做错了</option><option value="0">全对/没做</option><option value="">待判断</option></select>
       <label>看到的错</label><input id="e-o">
       <label>AI 推测错因（可空）</label><input id="e-e">
-      <label>知识点（从知识库选，最多 5 个）</label><div id="e-kp"></div>
-      <label>选项（印刷选项，每行一个，带 A. B. C. D. 编号）</label><textarea id="e-opt" rows="2"></textarea>
-      <label>判题</label><select id="e-wrong"><option value="1">做错了</option><option value="0">全对/没做</option><option value="">待判断</option></select>
       <label>主错因</label><select id="e-et"></select>
       <label>次错因（可选）</label><select id="e-et2"></select>
+      <label>知识点（从知识库选，最多 5 个）</label><div id="e-kp"></div>
       <label>正确步骤（每行一步）</label><textarea id="e-steps" rows="3"></textarea>
       <label>下次复习日</label><input id="e-next" type="date">
       <button id="btn-save-edit" onclick="saveEdit()">保存修改</button>
@@ -384,7 +384,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div id="self-check-result" style="margin-top:6px"></div>
     </div>
     <div class="card" id="settings-card-prompts" style="display:none"><h3>提示词设置</h3>
-      <p class="muted">每个环节分两段：上面“任务说明”家长可改，保存即生效；下面“输出格式”固定只读，不能改。改错了点“恢复默认”回到系统默认。</p>
+      <p class="muted">提示词就是发给 AI 的完整原文，一段，可改，保存即生效。改错了点“恢复默认”回到系统默认。</p>
       <div id="prompts-list"><p class="muted">加载中…</p></div>
       <p id="prompts-status" class="muted"></p>
     </div>
@@ -771,8 +771,8 @@ function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><l
 //    ①题干文本 ②选项文本 ③题目配图（cleanHtml 里的印刷选项/配图是识别出的
 //    题目本身）；单题原图不在做题视图出现（2026-12-03 Tristan 定：原图含孩子
 //    手写解答会泄露答案，只在审阅视图核对用）；错解、正确答案、错因、步骤全
-//    隐去；提交判对错后才在同一张卡上追加对照区（答案对照 + 步骤 + 错因 +
-//    知识点 + 下次复习）。
+//    隐去；提交判对错后才在同一张卡上追加对照区（答案对照 + 错因 +
+//    解析（含题目知识点） + 知识点 + 步骤 + 下次复习）。
 //  审阅视图（待确认草稿 draftCard、题库 qCard）：按需全显，字段顺序固定如下。
 // 字段顺序（自上而下）：
 //   1 状态标签行（家长审核/已收录/待人工切题/识别失败/待审校原因/掌握状态）
@@ -781,10 +781,12 @@ function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><l
 //     选项文本为准；只有 original_sliced=1 且 original_image 非空才显示，
 //     老行整张图绝不冒充）
 //   6 错解/正确答案并排（ansPair，审阅视图；做题视图提交后才出现）
-//   7 错因（errLine） 8 知识点标签（kpHtml）
-//   9 正确步骤（只在“看解析”展开区 / 提交后对照区，不默认展开）
-//   10 元信息行（metaLine）：学科 · 题型 · 错 N 次 · 第 N 档 · 下次复习 · 录入日期
-//   11 操作按钮
+//   7 错因（errLine） 8 题目解析+题目知识点（explLine，2026-12-06 01:16
+//     版提示词顺序：#错因 在 #批复 后、#题目解析、#题目知识点 在最后，
+//     #题目知识点 只在答错时填） 9 知识点标签（kpHtml）
+//   10 正确步骤（只在“看解析”展开区 / 提交后对照区，不默认展开）
+//   11 元信息行（metaLine）：学科 · 题型 · 错 N 次 · 第 N 档 · 下次复习 · 录入日期
+//   12 操作按钮
 // 空字段规则：元信息行里空字段直接省略，不写“--”；题干空显示“(无题干)”；
 //   答案对照块里空的一侧显示“（无）”（保持两边对照结构）；错因/知识点/
 //   步骤/单题原图空时整块不显示。复习阶段与下次复习只在已收录的题上显示
@@ -990,15 +992,15 @@ function qStatusLabel(q){ if(q.recognition_status==='failed') return '识别失�
 // 学科页 /api/questions 全量返回这些题，卡片上直接确认或删除，不再经过待审校页。
 function isUnconfirmed(q){ return q.collection_status!=='collected'||(q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered'); }
 // 题库卡（审阅视图）：状态标签 + 题干 + 选项 + 配图 + 单题原图 + 错因 +
-// 知识点 + 元信息；错解/正确答案/步骤默认不展开，点“看解析”才进
+// 题目解析+题目知识点 + 知识点标签 + 元信息；错解/正确答案/步骤默认不展开，点“看解析”才进
 // #steps-{id} 折叠区（showSteps 填）。未确认的题卡上多一个“确认录入”按钮，
 // 点了直接按卡上现有内容确认入库（确认接口不变）；不想要就点“删除”直接删。
 function qCard(q,home,batch){ return `<div class="card"${batch?` data-batch-wrong="${(q.is_wrong===true||q.is_wrong===1)?'1':'0'}"`:''}>${qStatusLabel(q)==='正式'?'':`<span class="tag warn">${esc(qStatusLabel(q))}</span> `}${q.card_no?`<span class="tag">卡号 ${esc(q.card_no)}</span> `:''}<div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div>
   ${cleanHtml(q,true)}
   ${sliceImgHtml(q)}
   ${errLine(q)}
-  ${kpHtml(q)}
   ${explLine(q)}
+  ${kpHtml(q)}
   ${metaLine(q,{stage:true,created:true})}
   <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
   <button onclick="showSteps(${q.id})">看解析</button>
@@ -1007,7 +1009,7 @@ function qCard(q,home,batch){ return `<div class="card"${batch?` data-batch-wron
   <button class="ghost danger" onclick="delQ(${q.id},this)">删除</button>
   </div><div id="qa-${q.id}"></div><div id="steps-${q.id}"></div></div>`; }
 async function showSteps(id){ const q=await api(`/api/questions/${id}?profile=${pid}`);
-  const inline=$('steps-'+id); if(inline) inline.innerHTML=`${ansPair(q)}${errLine(q)}${kpHtml(q)}${explLine(q)}<ol class="steps">${(q.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`;
+  const inline=$('steps-'+id); if(inline) inline.innerHTML=`${ansPair(q)}${errLine(q)}${explLine(q)}${kpHtml(q)}<ol class="steps">${(q.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`;
   tex(document.body); showSubject(q.subject||curSubject); }
 async function markMastered(id,btn){ await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({mastery_status:'mastered'})}); loadHome(); loadSubject(curSubject); }); }
 async function delQ(id,btn){ if(!confirm('确定删除这道错题？删后无法恢复。'))return;
@@ -1165,7 +1167,7 @@ async function loadManageList(){
     mgKpLib=await api('/api/knowledge-points/library'+(sub?`?subject=${encodeURIComponent(sub)}`:''));
     $('mg-b-kp').innerHTML='<option value="">知识点不变</option>'+mgKpLib.map(k=>`<option value="${esc(k.id)}">${esc(k.subject)} · ${esc(k.name)}</option>`).join('');
     $('mg-list').innerHTML=mgQs.map(q=>{
-      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div>${kpHtml(q)}${errLine(q)}${explLine(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id},${q.profile_id})">编辑</button><button class="ghost" onclick="mgGoReview(${q.id})">去重练</button><button class="ghost danger" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||'<p class="muted">没有符合条件的错题。</p>';
+      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div>${errLine(q)}${explLine(q)}${kpHtml(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id},${q.profile_id})">编辑</button><button class="ghost" onclick="mgGoReview(${q.id})">去重练</button><button class="ghost danger" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||'<p class="muted">没有符合条件的错题。</p>';
     mgUpdateBatchBar(); tex($('sec-manage'));
   }catch(e){ $('mg-list').innerHTML='<p class="muted">列表加载失败：'+esc(e.message||e)+'</p>'; }
 }
@@ -1308,7 +1310,7 @@ async function mgShowDetail(id){
     const _q=(mgQs||[]).find(x=>x.id===id);
     const _prof=_q?_q.profile_id:pid; mgDetailProfile=_prof;
     const d=await api(`/api/admin/manage/questions/${id}?profile=${_prof}`);
-    page.innerHTML=`<div class="card"><h3>详情 · 第 ${d.id} 题</h3><div class="qtext">${mathHtml(splitStemOptions(d).stem||'(无题干)')}</div>${optsHtml(d)}${ansPair(d)}${errLine(d)}${kpHtml(d)}<ol class="steps">${(d.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${metaLine(d,{stage:true,created:true,extra:[MG_STATUS_LABEL[d.manage_status]||'',MG_DIFF_LABEL[d.difficulty]||'']})}
+    page.innerHTML=`<div class="card"><h3>详情 · 第 ${d.id} 题</h3><div class="qtext">${mathHtml(splitStemOptions(d).stem||'(无题干)')}</div>${optsHtml(d)}${ansPair(d)}${errLine(d)}${explLine(d)}${kpHtml(d)}<ol class="steps">${(d.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${metaLine(d,{stage:true,created:true,extra:[MG_STATUS_LABEL[d.manage_status]||'',MG_DIFF_LABEL[d.difficulty]||'']})}
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"><label style="width:auto">难度 <select id="mg-d-diff" style="width:auto;display:inline-block">${Object.entries(MG_DIFF_LABEL).map(([v,l])=>`<option value="${v}" ${v===d.difficulty?'selected':''}>${l}</option>`).join('')}</select></label><label style="width:auto">复习状态 <select id="mg-d-status" style="width:auto;display:inline-block">${Object.entries(MG_STATUS_LABEL).map(([v,l])=>`<option value="${v}" ${v===d.manage_status?'selected':''}>${l}</option>`).join('')}</select></label><button onclick="mgSaveQuick(${d.id},this)">保存难度/状态</button><button class="ghost" onclick="openEdit(${d.id},${d.profile_id})">去学科页编辑全文</button></div>
     <h3>复习记录（只读，系统自动记）</h3>${(d.reviews||[]).map(r=>`<div class="kv"><span>${esc(r.review_date||'')} · 第 ${(r.stage_before??0)+1} 档 → 第 ${(r.stage_after??0)+1} 档${r.hint_used?' · 用过提示':''}</span><span>${r.result==='correct'?'做对':'做错'}</span></div>`).join('')||'<p class="muted">暂无复习记录。</p>'}
     <h3>编辑留痕（只读）</h3>${(d.edits||[]).map(e=>`<div class="kv"><span>${esc(e.field)}：${esc((e.old_value||'').slice(0,20))} → ${esc((e.new_value||'').slice(0,20))}</span><span>${esc(e.edited_by||'')} · ${esc((e.created_at||'').slice(0,16))}</span></div>`).join('')||'<p class="muted">暂无编辑记录。</p>'}</div>`;
@@ -1557,7 +1559,7 @@ function renderReviewResult(d,res){ const box=$('review-result'); if(!box) retur
   const jr=$('review-judge-row'); if(jr) jr.style.display='none';
   const vr=$('review-view-row'); if(vr) vr.style.display='none';
   const vb=$('review-view-box'); if(vb) vb.innerHTML='';
-  box.innerHTML=`<p><b>${res==='correct'?'做对了':'做错了'}</b> · ${esc(note)}${rv.stage_before!=null?` 第 ${rv.stage_before+1} 档 → 第 ${rv.stage_after+1} 档。`:''}</p>${ansPair(d)}${(d.solution_steps||[]).length?`<ol class="steps">${d.solution_steps.map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`:''}${errLine(d)}${kpHtml(d)}${d.next_review_date?`<p class="muted">下次复习 ${esc(d.next_review_date)}</p>`:''}${diff}`;
+  box.innerHTML=`<p><b>${res==='correct'?'做对了':'做错了'}</b> · ${esc(note)}${rv.stage_before!=null?` 第 ${rv.stage_before+1} 档 → 第 ${rv.stage_after+1} 档。`:''}</p>${ansPair(d)}${errLine(d)}${explLine(d)}${kpHtml(d)}${(d.solution_steps||[]).length?`<ol class="steps">${d.solution_steps.map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>`:''}${d.next_review_date?`<p class="muted">下次复习 ${esc(d.next_review_date)}</p>`:''}${diff}`;
   tex(box); }
 async function finishReview(btn){ if(!reviewSession) return;
   await withBtn(btn,async()=>{ await api('/api/review/finish',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,session_id:reviewSession.id})}); reviewSession=null; reviewPractice=false; reviewStack=[]; reviewStackIdx=-1; reviewFullQ=null; reviewSetButtons('ready'); let doneLine=''; try{ const ov=await api(`/api/review/overview?profile=${pid}`); doneLine=`已完成 ${ov.completed_count||0} 道。`; }catch(e){} const st=$('review-status-line'); if(st) st.textContent=`已结束：${doneLine}点“随机做”或选科目点“按录入先后顺序做”可以继续复习。`; const r=$('round'); if(r) r.innerHTML=`<p class="muted">已结束：${esc(doneLine)}点“随机做”或选科目点“按录入先后顺序做”可以继续复习。</p>`; }); }
@@ -1613,22 +1615,20 @@ async function loadPrompts(){ const box=$('prompts-list'); if(!box) return;
     box.innerHTML=stages.map(s=>{ const k=esc(s.prompt_key);
       return `<div style="border-top:1px solid #EAECF0;padding:10px 0">
       <div class="kv"><span><b>${esc(s.prompt_name||s.prompt_key)}</b>${s.is_custom?' · 已改过':''}</span><span class="muted">v${s.version||1}</span></div>
-      <label>任务说明（可改）</label>
-      <textarea id="prompt-task-${k}" rows="4" style="width:100%">${esc(s.task_instruction||'')}</textarea>
-      <label>输出格式（只读，不能改）</label>
-      <pre style="white-space:pre-wrap;background:#F5F6F8;padding:8px;border-radius:8px;font-size:12px;margin:4px 0">${esc(s.format_prompt||'')}</pre>
+      <label>提示词（可改）</label>
+      <textarea id="prompt-${k}" rows="14" style="width:100%">${esc(s.task_instruction||'')}</textarea>
       <div style="display:flex;gap:8px;flex-wrap:wrap">
-      <button class="ghost sm" onclick="savePrompt('${k}',this)">保存这段</button>
+      <button class="ghost sm" onclick="savePrompt('${k}',this)">保存</button>
       <button class="ghost sm" onclick="restorePrompt('${k}',this)">恢复默认</button>
       </div></div>`; }).join('');
   }catch(e){ box.innerHTML='<p class="muted">提示词加载失败：'+esc(e.message||e)+'</p>'; } }
-async function savePrompt(key,btn){ const el=$('prompts-status'); const ta=$('prompt-task-'+key); if(!ta) return;
+async function savePrompt(key,btn){ const el=$('prompts-status'); const ta=$('prompt-'+key); if(!ta) return;
   if(btn) btn.disabled=true;
   try{ await api(`/api/prompts/${encodeURIComponent(key)}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({task_instruction:ta.value})});
     if(el) el.textContent='已保存，立即生效。'; loadPrompts();
   }catch(e){ if(el) el.textContent='保存失败：'+(e.message||e); }
   finally{ if(btn) btn.disabled=false; } }
-async function restorePrompt(key,btn){ if(!confirm('恢复默认？当前改过的任务说明会被默认内容替换（会记一条历史）。')) return;
+async function restorePrompt(key,btn){ if(!confirm('恢复默认？当前改过的提示词会被默认内容替换（会记一条历史）。')) return;
   const el=$('prompts-status'); if(btn) btn.disabled=true;
   try{ await api(`/api/prompts/${encodeURIComponent(key)}/restore`,{method:'POST'});
     if(el) el.textContent='已恢复默认。'; loadPrompts();
@@ -1668,9 +1668,9 @@ function testQCard(q,i,miss){ return `<div style="border-top:1px solid #EAECF0;p
   <div>题干：${mathHtml(q.question_text||'（空）')}</div>
   <div class="muted">孩子答案：${mathHtml(q.student_answer||'（空）')}　|　正确答案：${mathHtml(q.correct_answer||'（空）')}</div>
   ${q.error_type?`<div class="muted">错因：${esc(q.error_type)}${q.error_reason?' · '+mathHtml(q.error_reason):''}</div>`:''}
-  ${normStrList(q.knowledge_points).length?`<div class="muted">知识点：${normStrList(q.knowledge_points).map(mathHtml).join('、')}</div>`:''}
   ${q.explanation?`<div>题目解析：${mathHtml(q.explanation)}</div>`:''}
   ${normStrList(q.topic_knowledge_points).length?`<div class="muted">题目知识点：${normStrList(q.topic_knowledge_points).map(mathHtml).join('、')}</div>`:''}
+  ${normStrList(q.knowledge_points).length?`<div class="muted">知识点：${normStrList(q.knowledge_points).map(mathHtml).join('、')}</div>`:''}
   ${q.figure_text?`<div class="muted">配图：${mathHtml(q.figure_text)}</div>`:''}</div>`; }
 async function testLLMPanel(btn){ const box=$('llm-test-result'); if(box) box.innerHTML='<p class="muted">正在测试…（文本 + 视觉，最多约 30 秒）</p>';
   await withBtn(btn,async()=>{ const b={llm_provider:$('s-provider').value};
@@ -1999,8 +1999,9 @@ function missingFieldNames(q){ const m={question_text:'题目内容',student_ans
 // 卡出来直接渲染好能看（题目/答案/批复等，$...$ 与 \(...\)/\[...\] 由 tex() 走 KaTeX 渲染，
 // 失败留原文），右上角“编辑”点开才进编辑态；编辑框仍是原始文本。
 // 展示字段顺序与审阅视图标准顺序一致：卡号 → 题目 → 选项 → 配图 →
-// 单题原图 → 孩子答案/正确答案 → 批复 → 解析（含题目知识点）→
-// 错因 → 知识点 → 正确步骤。只看错题/全选/录入/取消录入逻辑不动。
+// 单题原图 → 孩子答案/正确答案 → 批复 → 错因 → 解析（含题目知识点，
+// 2026-12-06 01:16 版提示词顺序：#错因 在 #批复 后、#题目解析、
+// #题目知识点 在最后）→ 知识点 → 正确步骤。只看错题/全选/录入/取消录入逻辑不动。
 // draftCache：卡片原始数据，取消编辑时整卡恢复、丢弃未保存的改动。
 let draftCache={};
 function textEntryViewHtml(q){ if(q.entry_source!=='text-entry') return '';
@@ -2029,14 +2030,13 @@ function draftViewHtml(q){ const id=q.id; const failed=q.recognition_status==='f
   s+=ansPair(q);
   s+=`<p>批复：${esc(wrongText(q))}</p>`;
   s+=answerHintHtml(q);
-  s+=explLine(q);
   s+=errLine(q);
+  s+=explLine(q);
   s+=kpHtml(q);
   if(steps.length) s+=`<ol class="steps">${steps.map(x=>`<li>${mathHtml(x)}</li>`).join('')}</ol>`;
   s+=textEntryViewHtml(q);
-  s+=`<input type="file" id="fig-${id}" accept="image/*" style="display:none" onchange="uploadFigure(${id},this)">
-  <button class="ghost" onclick="document.getElementById('fig-${id}').click()">添加配图</button> <span class="muted">AI 没截出配图、或想多配一张时，自己传一张该题的配图（截图）；传了就追加到已有配图后面，不会覆盖。</span>`;
-  s+=(q.source_image||q.original_image)?`<button class="ghost" onclick="toggleFigureCrop(${id},this,'${esc(q.source_image||q.original_image)}')">框选配图</button> <span class="muted">在整页图/原图上拖出配图区域，点保存配图；会追加到已有配图后面。没配图的卡上点它就能手动切一张。</span><div id="figcrop-${id}"></div>`:'';
+  s+=`<input type="file" id="fig-${id}" accept="image/*" style="display:none" onchange="uploadFigure(${id},this)">`;
+  s+=(q.source_image||q.original_image)?`<button class="ghost" onclick="toggleFigureCrop(${id},this,'${esc(q.source_image||q.original_image)}')">框选配图</button> <span class="muted">在整页图上拖出配图区域，点保存配图即可。</span><div id="figcrop-${id}"></div>`:'';
   return s; }
 // 编辑态开关：点右上角“编辑”进编辑态（展示区藏、编辑区显）；
 // 再点“完成编辑”回展示态，展示区按编辑框当前值重渲染；
@@ -2089,16 +2089,16 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   <div id="draft-view-${id}">${draftViewHtml(q)}</div>
   <div id="draft-edit-${id}" style="display:none">
   <label class="req">题目</label><textarea id="d-q-${id}" rows="2" oninput="syncMathPreview(this,'mp-q-${id}')">${esc(q.question_text||'')}</textarea>${mathPreview('mp-q-'+id,q.question_text)}
+  <label>选项（印刷选项，每行一个，带 A. B. C. D. 编号）</label><textarea id="d-opt-${id}" rows="2" oninput="syncMathPreview(this,'mp-opt-${id}')">${esc((q.options||[]).join('\n'))}</textarea>${mathPreview('mp-opt-'+id,(q.options||[]).join('\n'))}
   <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><textarea id="d-s-${id}" rows="2" oninput="syncMathPreview(this,'mp-s-${id}')">${esc(q.student_answer||'')}</textarea>${mathPreview('mp-s-'+id,q.student_answer)}</div><div class="ans-box right"><label class="req">正确答案</label><textarea id="d-a-${id}" rows="2" oninput="syncMathPreview(this,'mp-a-${id}')">${esc(q.correct_answer||'')}</textarea>${mathPreview('mp-a-'+id,q.correct_answer)}</div></div>
   ${textEntryExtraHtml(q)}
-  <label>选项（印刷选项，每行一个，带 A. B. C. D. 编号）</label><textarea id="d-opt-${id}" rows="2" oninput="syncMathPreview(this,'mp-opt-${id}')">${esc((q.options||[]).join('\n'))}</textarea>${mathPreview('mp-opt-'+id,(q.options||[]).join('\n'))}
   <label>判题</label><select id="d-wrong-${id}"><option value="1" ${wrong?'selected':''}>做错了</option><option value="0" ${q.is_wrong===false||q.is_wrong===0?'selected':''}>全对/没做</option><option value="" ${q.is_wrong==null?'selected':''}>待判断</option></select>
   <label>看到的错</label><input id="d-o-${id}" value="${esc(q.observed_error||'')}">
   <label>AI 推测错因（可空）</label><input id="d-e-${id}" value="${esc(q.error_reason||'')}">
-  <label>学科</label><select class="subject-filter" id="d-sub-${id}">${(curSubjects||[]).map(s=>`<option value="${esc(s)}" ${s===(q.subject||curSubject)?'selected':''}>${esc(s)}</option>`).join('')}</select>
-  ${kpPickerHtml(q,'d-'+id)}
   <label>主错因</label><select id="d-et-${id}">${errOpts(q.error_type||'',true)}</select>
   <label>次错因（可选）</label><select id="d-et2-${id}">${errOpts(q.error_type_secondary||'',false)}</select>
+  <label>学科</label><select class="subject-filter" id="d-sub-${id}">${(curSubjects||[]).map(s=>`<option value="${esc(s)}" ${s===(q.subject||curSubject)?'selected':''}>${esc(s)}</option>`).join('')}</select>
+  ${kpPickerHtml(q,'d-'+id)}
   <label>正确步骤（每行一步）</label><textarea id="d-steps-${id}" rows="3" oninput="syncMathPreview(this,'mp-steps-${id}')">${esc((q.solution_steps||[]).join('\n'))}</textarea>${mathPreview('mp-steps-'+id,(q.solution_steps||[]).join('\n'))}
   <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button onclick="toggleDraftEdit(${id})">完成编辑</button> <button class="ghost" onclick="cancelDraftEdit(${id})">取消</button> <span class="muted">改完点“完成编辑”回展示态；取消丢弃本次改动。</span></div>
   </div>
@@ -2157,8 +2157,9 @@ async function retryRecognize(id,btn){ await withBtn(btn,async()=>{ const q=awai
 // 还没确认的卡片上出现（draftCard 里按 original_sliced/确认状态控制显示），
 // 识别完卡片就地重渲染，家长在卡上核对/改完再点确认勾选。
 async function recognizeCard(id,btn){ await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/recognize?profile=${pid}`,{method:'POST'}); replaceWithDraftCard($('draft-'+id),q); }); }
-// 添加配图：AI 没截出配图、或想多配一张时，家长自己传一张该题的配图（截图）；
-// 传了就追加到已有配图后面，不覆盖。走 /api/questions/{id}/figure，不改文本和审核状态。
+// 传图入口（2026-12-06 00:49 按钮已撤，只留框选配图；函数与后端 /figure
+// 接口保留不动）：家长自己传一张该题的配图（截图）；传了就追加到已有配图
+// 后面，不覆盖。走 /api/questions/{id}/figure，不改文本和审核状态。
 async function uploadFigure(id,input){ const files=input&&input.files?[...input.files]:[]; if(!files.length) return; const btn=input.nextElementSibling; await withBtn(btn,async()=>{ const fd=new FormData(); fd.append('profile',pid); fd.append('file',files[0]); const q=await api(`/api/questions/${id}/figure?profile=${pid}`,{method:'POST',body:fd}); replaceWithDraftCard($('draft-'+id),q); }); input.value=''; }
 // 人工框选配图：点“框选配图”展开整页图/原图，在图上拖出配图区域，点“保存配图”
 // 后端按框裁剪、追加为这道题的配图（/figure-crop）；一道题可配多张，不覆盖旧图。

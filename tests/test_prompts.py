@@ -50,6 +50,9 @@ def test_prompt_seed_defaults():
     assert set(stages) == STAGES
     for key, s in stages.items():
         assert s["task_instruction"] == s["default_instruction"]
+        # 恢复默认回到 Tristan 2026-12-06 01:16 那版完整原文（llm.PAPER_TASK_PROMPT，
+        # test_paper_prompt_align 已一字不差锁死），不是旧两段式默认。
+        assert s["default_instruction"] == llm_mod.PAPER_TASK_PROMPT
         if key == "paper":
             assert s["format_prompt"] == "", key
         else:

@@ -205,10 +205,21 @@ error_type 只能从错因分类清单里选一个最贴合的，选不出来写
 
 RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 
-# 整页识别提示词（Tristan 2026-12-05 11:43 给的最终版原文，一字不改存这里，
-# 取代 2026-12-05 00:41 那版）：摘录后再次对照图片核查、遗漏补全；卡片加了
-# #卡号 字段（放第一个）；建完卡后再次核图片（数题数、对卡数、查遗漏；误判
-# 用相同卡号再建一张纠正卡）；最后统计卡片数量，同一卡号更新过的只算一张。
+# 整页识别提示词（Tristan 2026-12-06 01:16 给的最终版原文，一字不改存这里，
+# 取代 2026-12-06 00:44 那版）。01:16 版相对 00:44 版三处变化：① #题目加了
+# “如果小题与小题之间没有（关联性），则无需把它们放在同一张卡里。同一题卡内
+# 的题目必须要有连贯性。”；② 字段顺序变了：#错因 提前到 #批复 后面，
+# #题目解析、#题目知识点 在最后，且 #题目知识点 只在答错时填；③ #知识点
+# 这一头没了（其内容由 #题目知识点 接过去，只在答错时填）。提示词里共 9 个
+# # 字段头；卡片内部仍保留 knowledge_points 字段（解析 #知识点 的旧回复/
+# JSON 备选时用，不删字段、不改数据，只改顺序）。
+# 注意（2026-12-06 00:45 Tristan 定）：这只是提示词给 AI 的规则，AI 自己
+# 按这个规则出卡；系统不合卡——AI 拆成几张就建几张、合成一张就建一张，
+# 原样呈现、不改、不合。只换提示词原文，不加任何系统侧合卡逻辑。
+# 方便核对（2026-12-06 00:46 Tristan 定）：卡号从 1 按顺序计数、建卡顺序按
+# 图片文字顺序、题号和图片一致，都是为了方便核对；系统按 AI 回的原样呈现——
+# 卡号、顺序、题号不打乱、不重排，前端本批视图按 AI 返回顺序渲染
+#（lastBatchIds，见 static/index.html），卡号原样显示、可改但不重排。
 # 分工（2026-12-04 23:53 Tristan 定，2026-12-05 00:46 重申）：系统只负责把
 # AI 认出来的信息归类放进错题卡，不再自己加工、判断、补充、改写——AI 给什么
 # 就原样归类进卡，缺的留空，不编造、不补步骤。
@@ -217,22 +228,21 @@ RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 # 后缀、没有示例。PAPER_FORMAT_PROMPT 已删，vision_recognize_paper 只发
 # 一条 user 消息（原文 + 原图），解析走 _parse_hash_paper（# 标记切字段），
 # JSON 只作备选。
-PAPER_TASK_PROMPT = """你是资深的中小学教师，获取图片上的所有文字图片信息并摘录，获取后，再次对照图片核查，如果有遗漏，将信息补全。然后识别孩子的答案，并给出每道题的正确答案，判断孩子的作业是否正确，并按照下方格式给每道题建立题卡，无论孩子的答案对错，都需要建卡
+PAPER_TASK_PROMPT = """你是资深的中小学教师，获取图片上的所有文字图片信息并摘录，获取后，再次对照图片核查，如果有遗漏，将信息补全。然后识别孩子的答案，并给出每道题的正确答案，判断孩子的作业是否正确，并按照下方格式给每道题建立题卡，无论孩子的答案对错，都需要建卡，建卡的顺序要按照图片上的文字顺序来，题号必须和图片上的题号一致
 
-#卡号
-#题目，务必包含题目编号前的描述性文字，以及本身的题目和所有候选项，此外，如果几道题目有关联性，那么它们算作一道题目
+#卡号，这个是我们自己的编号，从1开始按顺序计数，每张卡一个号码
+#题目，务必包含题目编号前的描述性文字，以及本身的题目和所有候选项，包括本大题下所有的小题，此外，如果几道题目有关联性，那么它们算作一道题目，属于同一大题的不同小题都要放在一起，属于同一题卡。如果小题与小题之间没有（关联性），则无需把它们放在同一张卡里。同一题卡内的题目必须要有连贯性。
 #配图
 #孩子的手写答案
 #这道题的正确答案
 #批复，给出“正确”或者“做错了”，或者“没做”
-#题目解析
-#题目知识点
 #错因，如果孩子答案错误，指出错误原因，如果正确，此处留空
-#知识点，如果孩子答案错误，指出本题的相关知识点
+#题目解析
+#题目知识点，如果孩子答案错误，指出本题的相关知识点
 
 建完卡后，再次核图片，统计题目数量，对比卡片数量，是否有遗漏，再次核对孩子的答案与正确答案，如有误判，按错题卡格式，用相同卡号再次创建卡片
 
-最后，统计卡片数量，相同的题卡有更新的只算一张卡"""
+最后，统计卡片数量，相同的题卡有更新的只算一张卡。"""
 
 # 整页识别没有输出格式段：OUTPUT_FORMATS["paper"] = ""（见下）。设置页
 # /api/prompts 里 paper 环节的 format_prompt 为空串，表示“不发格式约束”。
@@ -698,13 +708,16 @@ def _parse_bbox_xyxy(v):
 
 def _parse_answer_status(v, correct_answer):
     """答案状态：confident / uncertain / not_applicable。
-    模型没给默认 uncertain；confident 却没给答案的降成 uncertain
+    AI 明确给了就用它的；没给/给错时按答案推导：给了正确答案就不标
+    uncertain（2026-12-06 修误报：整页 # 文本根本不带 answer_status，
+    默认 uncertain 让每张卡都挂红字“初步答案不确定，请核对”，全对的也挂）；
+    没给答案才标 uncertain；confident 却没给答案的降成 uncertain
     （不确定的答案不标 confident）。"""
     if v in ("confident", "uncertain", "not_applicable"):
         if v == "confident" and not (correct_answer or "").strip():
             return "uncertain"
         return v
-    return "uncertain"
+    return "confident" if (correct_answer or "").strip() else "uncertain"
 
 
 def _parse_bbox_status(v, bbox):
@@ -907,7 +920,8 @@ async def vision_extract(image_path, grade="", subject_hint="", provider=None, c
     out["options"] = first.get("options") or []
     out["bbox"] = first.get("bbox")
     out["figure_bbox"] = first.get("figure_bbox")
-    out["answer_status"] = first.get("answer_status") or "uncertain"
+    out["answer_status"] = first.get("answer_status") or (
+        "confident" if (first.get("correct_answer") or "").strip() else "uncertain")
     out["bbox_status"] = first.get("bbox_status") or (
         "failed" if not first.get("bbox") else "uncertain")
     out["questions"] = items
@@ -1034,8 +1048,8 @@ def _normalize_recognize_item(data, error_types=None):
     （调用方按无配图处理，不拿整页图冒充）；figure_bboxes 是多张配图区域
     列表（#配图 里多个 [x,y,w,h] 时），合法的才留，最多 5 个。
     新字段（2026-12-05 整页 # 格式）：explanation（题目解析，每道都有）、
-    topic_knowledge_points（题目知识点，每道都有，最多 3 个，不走知识库匹配）、
-    figure_text（配图文字，原样存）。
+    topic_knowledge_points（题目知识点，2026-12-06 01:16 版起只在答错时填，
+    最多 3 个，不走知识库匹配）、figure_text（配图文字，原样存）。
     没写答案（student_answer 为空）时 answer_status 一律记 not_applicable。"""
     if isinstance(data, dict) and isinstance(data.get("questions"), list):
         items = [x for x in data["questions"] if isinstance(x, dict)]
@@ -1394,49 +1408,11 @@ def _dedupe_cards_by_no(items):
     return out, dropped
 
 
-# AI 输出末尾的计数文字（新提示词让 AI 最后统计卡片数量）：只认短行里的
-# 计数表述，取最后一处；题干/解析里的数字不算——整行锚定，数字 + 张/道
-# 后面只能跟“卡”或句末标点，行里要有 统计/核对/共/总计/卡片数量 这类计数词。
-_STATED_COUNT_RES = (
-    re.compile(r"^[^0-9\n]{0,20}?卡片数量\s*[：:]\s*(\d+)\s*[张]?\s*[。；、，,）)]?\s*$"),
-    re.compile(r"^[^0-9\n]{0,20}?(?:统计|核对|共|一共|总计)[^0-9\n]{0,10}?(\d+)\s*张(卡)?\s*[。；、，,）)]?\s*$"),
-    re.compile(r"^[^0-9\n]{0,20}?(?:统计|核对)[^0-9\n]{0,10}?(\d+)\s*道(题)?\s*[。；、，,）)]?\s*$"),
-)
-
-
-def _parse_stated_card_count(raw):
-    """从 AI 输出里抠它自己报的卡片数（如“核对说明：共 6 张”“卡片数量：6”）：
-    找不到返回 None。系统看不到图、数不出题数，题数以解析出的卡为准；
-    这里只拿 AI 报的数和解析出的卡数对，见 _check_card_count。"""
-    if not raw or not isinstance(raw, str):
-        return None
-    found = None
-    for line in raw.splitlines():
-        s = line.strip()
-        if not s or len(s) > 40 or s.startswith("#"):
-            continue
-        for rx in _STATED_COUNT_RES:
-            m = rx.search(s)
-            if m:
-                found = int(m.group(1))
-                break
-    return found
-
-
-def _check_card_count(raw, items):
-    """建卡后系统数一遍（2026-12-05 11:45 Tristan 定）：题数以解析出的
-    #卡号 去重后的卡片数量为准（不是拿原图数，系统看不到图就别猜题数）；
-    AI 输出里有计数文字（“核对说明：共 6 张”）且和解析出的卡数对不上时
-    记一条 warning 告警，不静默吞掉；对得上 / 没报数时不告警。
-    返回 warning 字符串或 None。"""
-    stated = _parse_stated_card_count(raw)
-    if stated is None:
-        return None
-    got = len(items)
-    if stated == got:
-        return None
-    return (f"AI 核对说共 {stated} 张卡，实际解析出 {got} 张"
-            f"（按卡号去重后），可能有遗漏，请核对")
+# （2026-12-06 00:46 Tristan 定：AI 说有几题就几题——系统不数题、不改题数、
+# 不补卡；提示词里的“统计题目数量、对比卡片数量”是 AI 自己核对，系统不另行
+# 数题。原 _parse_stated_card_count / _check_card_count（建卡后系统数一遍、
+# AI 报数对不上就告警）已删；AI 报的卡数只当它自己的核对文字，不进 warning。
+# 50 道 PAPER_MAX_QUESTIONS 预算上限仍在，超了明说，见 _paper_items_from_raw。）
 
 
 # AI 输出末尾的总结/统计段（2026-12-05 Tristan 报：整页识别末尾的
@@ -1491,7 +1467,8 @@ def _parse_hash_paper(raw):
     """按 # 标记切整页识别的自由文本（2026-12-05 Tristan 定，解析主路；
     JSON 只作备选）：每张卡以 #题目 开头，多卡之间可有 --- 分隔线；
     字段按行首 # 标记切，内容可跨行，直到下一个 # 标记。
-    #题目知识点 与 #知识点 是两个不同字段，别混；#配图 内容原样存
+    #题目知识点 与 #知识点 是两个不同字段，别混（01:16 版提示词不再发
+    #知识点头，但旧回复/JSON 备选里的 #知识点 解析仍认，不删）；#配图 内容原样存
     figure_text（写“无”/空 = 没有配图，不建图；含 [x,y,w,h] 数字也解析成
     figure_bbox/figure_bboxes）。批复只认三档：正确→False、做错了→True、
     没做→None。空字段留空、不猜；非 # 文本（没有 #题目）返回 []。
@@ -1761,14 +1738,11 @@ def _paper_items_from_raw(raw, error_types=None):
     # 再按卡号去重纠正卡。
     total = len(items)
     # 同一卡号的纠正卡去重（2026-12-05 11:45 Tristan 定）：以后一张为准、
-    # 计数只算一张；无卡号的卡不参与去重。去重后拿 AI 自己报的卡数对一遍，
-    # 对不上记 warning 告警（见 _check_card_count），不静默吞掉。
+    # 计数只算一张；无卡号的卡不参与去重。AI 报的卡数是它自己的核对，系统
+    # 不另行数题、不告警（2026-12-06 00:46 Tristan 定：AI 说几张就几张）。
     items, _dropped = _dedupe_cards_by_no(items)
     if _dropped:
         total -= _dropped
-    _count_warning = _check_card_count(raw, items)
-    if _count_warning:
-        top_warnings = top_warnings + [_count_warning]
     if truncated:
         top_warnings = top_warnings + [
             f"整页输出被截断，只认出前 {len(items)} 道，剩下的请分批传或手动补"]
@@ -1821,8 +1795,8 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     """第二个录入接口：整页识别。拿一张整页试卷图，原图直接传给 AI
     （2026-12-04 23:52 Tristan 定：不要处理任何图片，不切、不缩、不转、
     不裁），一次认出里面所有题目，不框题目区域：题目、配图、孩子答案、
-    正确答案、批复（正确/做错了/没做）、错因和知识点（只在答错时给）都由
-    视觉一次给；不补步骤。同一大题内多个有关联的小题放在一起算一道题；
+    正确答案、批复（正确/做错了/没做）、错因和题目知识点（只在答错时给）
+    都由视觉一次给；不补步骤。同一大题内多个有关联的小题放在一起算一道题；
     无论对错都要建卡。
     发给 AI 的只有 Tristan 的提示词原文（PAPER_TASK_PROMPT，一字不改）+
     原图（2026-12-05 00:46 定）：不发 system 消息，不拼错因清单、候选知识
@@ -1977,9 +1951,6 @@ async def vision_recognize_paper_stream(image_path, subject="", grade="", config
         yield ("card", item)
     total = len(yielded_items)
     if yielded_raw:
-        _count_warning = _check_card_count(text, yielded_items)
-        if _count_warning:
-            warnings = warnings + [_count_warning]
         if total > PAPER_MAX_QUESTIONS:
             warnings = warnings + [
                 f"整页共认出 {total} 道题，只取前 {PAPER_MAX_QUESTIONS} 道"]
@@ -2086,7 +2057,7 @@ PROMPT_STAGES = {
     "paper": "整页识别",
 }
 # 2026-12-05 Tristan 定：提示词设置区只留建卡这一套（整页识别，
-# 他 11:43 那版原文），其他环节的提示词不在设置区出现、不给改。
+# 他 2026-12-06 01:16 那版原文），其他环节的提示词不在设置区出现、不给改。
 # 注意：TASK_PROMPTS / OUTPUT_FORMATS / build_system_prompt 里其他
 # 环节的代码常量还留着——问答、分析、变式、单题识别等功能运行时
 # 还在用它们，只是家长在设置页看不到、改不到；以后 Tristan 说

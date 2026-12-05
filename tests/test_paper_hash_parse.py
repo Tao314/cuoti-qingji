@@ -53,8 +53,8 @@ def test_hash_markers_split_fields():
 
 
 def test_hash_topic_kp_vs_kp_not_mixed():
-    """#题目知识点 与 #知识点 是两个不同字段，别混：前者每道都有、原样存，
-    后者只在答错时给。"""
+    """#题目知识点 与 #知识点 是两个不同字段，别混：前者原样存（01:16 版
+    提示词起只在答错时填），后者只在答错时给（旧回复里才有）。"""
     raw = """#题目
 错题：9-4=？
 #配图
@@ -377,19 +377,9 @@ def test_dedupe_by_card_no_later_wins_no_card_untouched():
     assert [q["card_no"] for q in out] == ["1", "", "", "2"]
 
 
-def test_stated_card_count_parse():
-    """AI 末尾计数文字识别：只认计数表述，题干里的数字不算。"""
-    assert llm_mod._parse_stated_card_count("核对说明：共 6 张") == 6
-    assert llm_mod._parse_stated_card_count("卡片数量：6") == 6
-    assert llm_mod._parse_stated_card_count("最后统计：6 张卡") == 6
-    assert llm_mod._parse_stated_card_count("一、桌上有 6 张卡片，共 6 张都要数。") is None
-    assert llm_mod._parse_stated_card_count("一共 6 张卡片都数对了。") is None
-    assert llm_mod._parse_stated_card_count("") is None
-
-
-def test_check_card_count_warns_only_on_mismatch():
-    """计数核对：对得上 / 没报数不告警；对不上告警且写明两边数字。"""
-    assert llm_mod._check_card_count("核对说明：共 3 张", [{}, {}, {}]) is None
-    assert llm_mod._check_card_count("没有计数文字", [{}, {}]) is None
-    w = llm_mod._check_card_count("核对说明：共 3 张", [{}, {}])
-    assert w is not None and "3" in w and "2" in w
+def test_no_system_card_count_check():
+    """2026-12-06 00:46 Tristan 定：AI 说有几题就几题——系统不数题、不改题数；
+    提示词里的统计/对比是 AI 自己核对，系统不另行数题。原 _check_card_count
+    / _parse_stated_card_count 已删，建卡后不再拿 AI 报的卡数对、不告警。"""
+    assert not hasattr(llm_mod, "_check_card_count")
+    assert not hasattr(llm_mod, "_parse_stated_card_count")

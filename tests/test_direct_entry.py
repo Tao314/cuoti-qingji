@@ -460,12 +460,16 @@ def test_frontend_direct_and_paper_entries():
                  "function confirmEntryPreview", "function cancelEntryPreview",
                  "/api/questions/direct-entry",
                  "/api/questions/paper-entry-async",
-                 "添加配图", "框选配图", "function uploadFigure",
+                 "框选配图", "function uploadFigure",
                  "function toggleFigureCrop", "function figureCropSave",
                  "function delFigure",
                  "拍照录入", "btn-camera", "camera-photo",
                  "function cameraPhoto", "function isMobile"):
         assert frag in html, f"missing frontend fragment: {frag}"
+    # 2026-12-06 00:49 Tristan 定：只保留框选配图——“添加配图”按钮及那段
+    # 说明文字已去掉（后端 /figure 接口和 uploadFigure 留着不动）。
+    assert "添加配图" not in html, "removed figure-upload button still present"
+    assert "AI 没截出配图" not in html
     # 其他入口已撤：直接/试卷/文本录入按钮不在了（2026-12-05 只留上传图片、拍照）
     for frag in ("btn-direct-entry", "btn-paper-entry", "btn-text-entry",
                  "direct-photo", "paper-photo", "function directEntry(",
@@ -754,3 +758,69 @@ def test_camera_entry_mobile_only():
     # 拍照整页走异步（confirmEntryPreview → paper-entry-async + 轮询），
     # 不再同步调 paper-entry（手机 60 秒断连报 Load failed）
     assert "paper-entry-async" in html
+
+
+# ---------- 答案状态默认值误报（2026-12-06 Tristan 定） ----------
+def _paper_no_status(*a, **k):
+    async def _f(*a, **k):
+        base = {"question_text": "第一题：2(x+3)=14，x=?", "student_answer": "2x+3=14",
+                "correct_answer": "x=4", "is_wrong": True, "options": [],
+                "error_type": "待判断", "error_reason": "",
+                "knowledge_points": [], "solution_steps": [],
+                "ai_raw_json": "{}", "vision_model_used": "x"}
+        return {"questions": [
+            dict(base),  # 不带 answer_status，有答案
+            dict(base, question_text="第二题：3+4=?", student_answer="5",
+                 correct_answer="", is_wrong=True),  # 不带 status，没答案
+            dict(base, question_text="第三题：1+1=?", student_answer="2",
+                 correct_answer="2", is_wrong=False,
+                 answer_status="uncertain"),  # AI 自己说不确定，保留
+        ], "recognition_warnings": [], "ai_raw_json": "{}",
+            "vision_model_used": "x"}
+    return _f
+
+
+def test_paper_entry_no_status_with_answer_not_uncertain(monkeypatch):
+    """整页端到端：AI 没给 answer_status 时，有答案的卡不再挂 uncertain，
+    没答案的仍 uncertain（提示填答案），AI 明确 uncertain 的保留。"""
+    _clean(1)
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_paper", _paper_no_status())
+    r = _post_paper(_img_bytes())
+    assert r.status_code == 200, r.text
+    qs = r.json()["questions"]
+    assert len(qs) == 3
+    assert qs[0]["answer_status"] == "confident"
+    assert qs[1]["answer_status"] == "uncertain"
+    assert qs[2]["answer_status"] == "uncertain"
+
+
+def test_direct_entry_no_status_with_answer_not_uncertain(monkeypatch):
+    """单题路：识别结果不带 answer_status、有答案 → confident，不挂红字。"""
+    _clean(1)
+
+    async def _f(*a, **k):
+        return {"question_text": "第一题：2(x+3)=14，x=?", "student_answer": "2x+3=14",
+                "correct_answer": "x=4", "is_wrong": True, "options": [],
+                "error_type": "待判断", "error_reason": "",
+                "knowledge_points": [], "solution_steps": [],
+                "ai_raw_json": "{}", "vision_model_used": "x"}
+
+    monkeypatch.setattr(appmod.llm_mod, "vision_recognize_card", _f)
+    r = _post_direct(_img_bytes())
+    assert r.status_code == 200, r.text
+    assert r.json()["questions"][0]["answer_status"] == "confident"
+
+
+def test_manual_entry_with_answer_not_uncertain():
+    """手动路：手填了正确答案 → confident；没填 → uncertain。"""
+    _clean(1)
+    r = client.post("/api/questions/manual", json={
+        "profile": 1, "subject": "数学", "question_text": "3+4=?",
+        "student_answer": "7", "correct_answer": "7"})
+    assert r.status_code == 200, r.text
+    assert r.json()["answer_status"] == "confident"
+    r = client.post("/api/questions/manual", json={
+        "profile": 1, "subject": "数学", "question_text": "5+5=?",
+        "student_answer": "9", "correct_answer": ""})
+    assert r.status_code == 200, r.text
+    assert r.json()["answer_status"] == "uncertain"

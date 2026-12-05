@@ -468,3 +468,39 @@ def test_empty_analysis_result_counts_as_failure(monkeypatch):
     _drive_worker()
     got = _wait_for(q["id"], lambda g: g["analysis_status"] == "failed")
     assert got["analysis_status"] == "failed"
+
+
+# ---------- 答案状态默认值误报（2026-12-06 Tristan 定） ----------
+def test_parse_answer_status_missing_with_answer_is_confident():
+    """没给 answer_status、给了正确答案 → confident，不再默认 uncertain
+    （整页 # 文本根本不带 answer_status，默认 uncertain 让每张卡都挂红字
+    “初步答案不确定，请核对”，全对的也挂）。"""
+    assert llm_mod._parse_answer_status(None, "x=4") == "confident"
+    assert llm_mod._parse_answer_status("", "B") == "confident"
+    assert llm_mod._parse_answer_status("bogus", "7") == "confident"
+
+
+def test_parse_answer_status_missing_without_answer_stays_uncertain():
+    """没给答案 → uncertain（卡上提示填答案）；AI 明确 uncertain 保留；
+    confident 却没给答案降成 uncertain。"""
+    assert llm_mod._parse_answer_status(None, "") == "uncertain"
+    assert llm_mod._parse_answer_status(None, "   ") == "uncertain"
+    assert llm_mod._parse_answer_status("uncertain", "x=4") == "uncertain"
+    assert llm_mod._parse_answer_status("confident", "") == "uncertain"
+    assert llm_mod._parse_answer_status("confident", "x=4") == "confident"
+
+
+def test_normalize_recognize_item_paper_no_status():
+    """整页 # 解析路：item 不带 answer_status（真实 # 文本就这样），
+    有答案 → confident；没答案 → uncertain；没写答案 → not_applicable。"""
+    base = {"question_text": "2(x+3)=14，x=?", "student_answer": "2x+3=14",
+            "correct_answer": "x=4", "is_wrong": True, "options": [],
+            "error_type": "待判断", "error_reason": "",
+            "knowledge_points": [], "solution_steps": []}
+    assert llm_mod._normalize_recognize_item(dict(base))["answer_status"] == "confident"
+    assert llm_mod._normalize_recognize_item(
+        dict(base, correct_answer=""))["answer_status"] == "uncertain"
+    assert llm_mod._normalize_recognize_item(
+        dict(base, student_answer=""))["answer_status"] == "not_applicable"
+    assert llm_mod._normalize_recognize_item(
+        dict(base, answer_status="uncertain"))["answer_status"] == "uncertain"

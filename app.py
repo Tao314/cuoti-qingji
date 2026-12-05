@@ -2499,7 +2499,11 @@ async def test_confirm(body: TestConfirmBody, _user=Depends(current_user)):
                  e["teaching_feedback"], "", "draft", "low", 1 if miss else 0,
                  _is_wrong_db(wrong), ai_raw, "pending_collected", "pending",
                  "[]", "[]", 0, 0, 0, 0, "", "ok",
-                 "not_applicable" if not sa else "uncertain", "ok", ""))
+                 "not_applicable" if not sa else (
+                     q.get("answer_status")
+                     if q.get("answer_status") in ("confident", "uncertain", "not_applicable")
+                     else ("confident" if (e["correct_answer"] or "").strip()
+                           else "uncertain")), "ok", ""))
             qid = cur.lastrowid
             _sync_question_kps(c, qid)
             _create_analysis_task(c, qid)
@@ -2925,10 +2929,13 @@ def _save_draft_rows(c, profile, subject, allowed, entries, status, top_warnings
         if skip_row:
             continue
         # 答案/区域状态（2026-12-03 ChatGPT 方案）：第一阶段给的答案状态
-        # 和区域状态直接落库；模型没给就按切图结果推导（切出来 ok、待切
-        # failed、没图 uncertain）。uncertain 的区域照常裁剪，提示家长检查。
+        # 和区域状态直接落库；模型没给就按答案推导（给了答案就不标 uncertain，
+        # 2026-12-06 修误报：没给答案才标 uncertain），切出来 ok、待切
+        # failed、没图 uncertain。uncertain 的区域照常裁剪，提示家长检查。
         _ans = fields_i.get("answer_status")
-        ans_status = _ans if _ans in ("confident", "uncertain", "not_applicable") else "uncertain"
+        ans_status = _ans if _ans in ("confident", "uncertain", "not_applicable") \
+            else ("confident" if (fields_i.get("correct_answer") or "").strip()
+                  else "uncertain")
         _bs = fields_i.get("bbox_status")
         if _bs not in ("ok", "uncertain", "failed"):
             bb_status = "ok" if sliced else ("failed" if needs_crop else "uncertain")
@@ -3159,7 +3166,11 @@ def _insert_single_draft(c, profile, subject, rel, orientation_status="ok",
     等单题识别立刻填。返回新行 dict。
     store_as_source=True（整页录入用）：整页图只当来源图存 source_image
     （去重锚点），original_image 留空、original_sliced=0，不拿整页图冒充
-    单题原图；题目自己的配图另裁、另存 figure_images。"""
+    单题原图；题目自己的配图另裁、另存 figure_images。
+    建卡瞬间答案还是空的，先按“答案为空→uncertain”记（卡上提示填答案）；
+    识别写回（_apply_recognize_result）会按 AI 实际给的答案重算——给了
+    答案就不标 uncertain（2026-12-06 修误报）。识别失败留卡时答案仍空，
+    uncertain 保留，提示家长手填，不要改成 confident。"""
     orig_rel = "" if store_as_source else rel
     sliced = 0 if store_as_source else 1
     source_rel = rel if store_as_source else ""
@@ -3227,7 +3238,7 @@ def _apply_recognize_result(c, q, res, ai_raw, prof):
             break
     ans_status = res.get("answer_status") \
         if res.get("answer_status") in ("confident", "uncertain", "not_applicable") \
-        else "uncertain"
+        else ("confident" if ca.strip() else "uncertain")
     if not sa.strip():
         ans_status = "not_applicable"  # 没写答案=没做，答案状态不谎称确定
     # 新字段（2026-12-05 整页 # 格式）：题目解析、题目知识点、配图文字原样存；
@@ -3990,7 +4001,9 @@ async def text_entry_question(body: TextEntryBody, _user=Depends(current_user)):
                  e["teaching_feedback"], "", "draft", "low", 1 if miss else 0,
                  _is_wrong_db(wrong), ai_raw, "pending_collected", "pending",
                  "[]", "[]", 0, 0, 0, 0, "", "ok",
-                 "not_applicable" if not sa else "uncertain", "ok", ""))
+                 "not_applicable" if not sa else (
+                     "confident" if (e["correct_answer"] or "").strip()
+                     else "uncertain"), "ok", ""))
             qid = cur.lastrowid
             _sync_question_kps(c, qid)
             _create_analysis_task(c, qid)
@@ -4034,15 +4047,19 @@ def manual_question(body: ManualBody, _user=Depends(current_user)):
             """INSERT INTO questions (profile_id, subject, question_type, question_text,
                  student_answer, correct_answer, observed_error, error_reason,
                  knowledge_points, solution_steps, original_image, recognition_status,
-                 confidence, needs_review, ai_raw_json, collection_status, analysis_status)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                 confidence, needs_review, ai_raw_json, collection_status, analysis_status,
+                 answer_status)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (body.profile, body.subject, body.question_type or "",
              body.question_text.strip(), body.student_answer or "",
              body.correct_answer or "", body.observed_error or "",
              body.error_reason or "",
              json.dumps(body.knowledge_points or [], ensure_ascii=False),
              json.dumps(body.solution_steps or [], ensure_ascii=False),
-             "", "draft", "low", 0, "", "pending_collected", "pending"))
+             "", "draft", "low", 0, "", "pending_collected", "pending",
+             # 手填了正确答案就不标 uncertain（2026-12-06 修误报）；
+             # 答案空着才 uncertain，卡上提示家长手填。
+             "confident" if (body.correct_answer or "").strip() else "uncertain"))
         # 手动录入只建草稿、不建分析任务（分析任务在收录确认时建，
         # 第二步单题识别完再建也不晚；第一步不提前建）。
         return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (cur.lastrowid,)).fetchone())
@@ -4155,7 +4172,7 @@ async def re_recognize(qid: int, profile: int = Query(...), _user=Depends(curren
     # 刚切出切片、模型却说 ok 的才算 ok，没切出来的 ok 降级（待切 failed）。
     _ans_status = fields.get("answer_status") \
         if fields.get("answer_status") in ("confident", "uncertain", "not_applicable") \
-        else (q["answer_status"] or "uncertain")
+        else ("confident" if _ca.strip() else (q["answer_status"] or "uncertain"))
     _bb_status = fields.get("bbox_status") \
         if fields.get("bbox_status") in ("ok", "uncertain", "failed") \
         else (q["bbox_status"] or "uncertain")

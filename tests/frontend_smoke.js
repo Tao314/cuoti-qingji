@@ -135,14 +135,16 @@ const testCode = `
   await confirmSelected();
   assert(JSON.stringify(globalThis.__batchConfirmCalls)==='[[101]]', 'confirmSelected should batch-confirm even when options lack letters, got '+JSON.stringify(globalThis.__batchConfirmCalls));
   document.getElementById('d-opt-101').value='';
-  // 5. 提示词设置：2026-12-05 只留建卡一套（整页识别），任务说明可编辑、
-  // 输出格式只读展示（整页识别不发格式约束，格式为空）、有保存/恢复默认
+  // 5. 提示词设置：2026-12-06 单提示词，只留建卡一套（整页识别），
+  // 一段可编辑提示词、无输出格式块，有保存/恢复默认
   await loadPrompts();
   const ph=document.getElementById('prompts-list').innerHTML;
-  assert(ph.includes('prompt-task-paper'), 'prompt task textarea missing for paper');
-  assert(!ph.includes('prompt-task-vision') && !ph.includes('prompt-task-analyze'), 'only paper prompt should be in settings');
-  assert(ph.includes('输出格式'), 'prompt format label missing');
-  assert(ph.includes('只读'), 'prompt format must be marked readonly');
+  assert(ph.includes('prompt-paper'), 'prompt textarea missing for paper');
+  assert(!ph.includes('prompt-vision') && !ph.includes('prompt-analyze'), 'only paper prompt should be in settings');
+  assert(ph.includes('提示词（可改）'), 'single prompt label missing');
+  assert(!ph.includes('输出格式') && !ph.includes('任务说明'), 'two-segment labels must be gone');
+  assert(ph.includes("savePrompt('paper'"), 'prompt save button missing');
+  assert(ph.includes("restorePrompt('paper'"), 'prompt restore button missing');
   assert(ph.includes("savePrompt('paper'"), 'prompt save button missing');
   assert(ph.includes("restorePrompt('paper'"), 'prompt restore button missing');
   // 6. 切到无题学科：不出现别科草稿，只显示去错题库的提示；再进一次本批视图恢复

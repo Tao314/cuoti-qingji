@@ -24,7 +24,9 @@ def test_draft_card_defaults_to_display_with_edit_button():
 def test_draft_display_renders_math_and_field_order():
     """展示态渲染 LaTeX（.qtext 里留原始 $...$ 供 tex()/KaTeX 渲染，失败留原文）；
     10 字段顺序不变：卡号 → 题目 → 选项 → 配图 → 单题原图 → 孩子答案/正确
-    答案 → 批复 → 解析 → 错因 → 知识点 → 正确步骤。"""
+    答案 → 批复 → 错因 → 解析（含题目知识点） → 知识点 → 正确步骤
+    （2026-12-06 01:16 版提示词顺序：#错因 在 #批复 后、#题目解析、
+    #题目知识点 在最后）。"""
     html = _html()
     v = html[html.index("function draftViewHtml(q)"):]
     v = v[:v.index("function draftFormValues")]
@@ -35,7 +37,7 @@ def test_draft_display_renders_math_and_field_order():
     order = [v.index(s) for s in (
         "card_no", "mathHtml(splitStemOptions(q).stem", "opts.map",
         "figsHtml(q,true)", "sliceImgHtml(q)", "ansPair(q)",
-        "wrongText(q)", "explLine(q)", "errLine(q)", "kpHtml(q)",
+        "wrongText(q)", "errLine(q)", "explLine(q)", "kpHtml(q)",
         "steps.map")]
     assert order == sorted(order), order
 

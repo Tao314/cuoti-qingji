@@ -288,3 +288,27 @@ def test_frontend_text_entry():
     # 不再拦录入（进库后在错题管理里编辑补）；“待补充”标记仍在卡上提示。
     assert "还有待补充的字段" not in html
     assert "待补充：" in html
+
+
+def test_text_entry_with_answer_not_uncertain():
+    """文本路（2026-12-06 修误报）：贴的文本给了正确答案 → confident；
+    没给正确答案 → uncertain（卡上提示填答案）。后端接口保留，前端入口已撤。"""
+    _clean(1)
+    text = """题号：1
+题目内容：3+4=？
+孩子答案：7
+正确答案：7
+知识点：加法口算
+---
+题号：2
+题目内容：5+5=？
+孩子答案：9
+正确答案：
+知识点：加法口算
+"""
+    r = _post_text(text)
+    assert r.status_code == 200, r.text
+    qs = r.json()["questions"]
+    assert len(qs) == 2
+    assert qs[0]["answer_status"] == "confident"
+    assert qs[1]["answer_status"] == "uncertain"
