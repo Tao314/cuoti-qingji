@@ -1202,6 +1202,7 @@ CREATE TABLE IF NOT EXISTS questions (
   knowledge_points TEXT DEFAULT '[]',
   explanation TEXT DEFAULT '', topic_knowledge_points TEXT DEFAULT '[]',
   figure_text TEXT DEFAULT '',
+  user_note TEXT DEFAULT '',  /* 家长自己填的备注（2026-12-06），重做页不显示 */
   card_no TEXT DEFAULT '',
   solution_steps TEXT DEFAULT '[]', original_image TEXT DEFAULT '',
   options TEXT DEFAULT '[]', figure_images TEXT DEFAULT '[]',
@@ -1573,7 +1574,8 @@ def init_db():
                 ("original_sliced", "ALTER TABLE questions ADD COLUMN original_sliced INTEGER NOT NULL DEFAULT 0"),
                 ("needs_manual_crop", "ALTER TABLE questions ADD COLUMN needs_manual_crop INTEGER NOT NULL DEFAULT 0"),
                 ("source_image", "ALTER TABLE questions ADD COLUMN source_image TEXT DEFAULT ''"),
-                ("orientation_status", "ALTER TABLE questions ADD COLUMN orientation_status TEXT NOT NULL DEFAULT 'ok' CHECK (orientation_status IN ('ok','unknown','confirmed'))")):
+                ("orientation_status", "ALTER TABLE questions ADD COLUMN orientation_status TEXT NOT NULL DEFAULT 'ok' CHECK (orientation_status IN ('ok','unknown','confirmed'))"),
+                ("user_note", "ALTER TABLE questions ADD COLUMN user_note TEXT DEFAULT ''")):
             if col not in cols:
                 c.execute(ddl)
         # 旧库 is_wrong 列 NOT NULL 改可空（AI 没判时存 NULL=待判断），见
@@ -4689,6 +4691,11 @@ class ConfirmBody(BaseModel):
     options: list[str] | None = None
     is_wrong: bool | None = None
     teaching_feedback: str | None = None
+    # 2026-12-06：录入卡手填的题目解析/题目知识点/备注，空=留库里的值（不覆盖
+    # AI 已给的），和 error_reason/knowledge_points 同一口径。
+    explanation: str | None = None
+    topic_knowledge_points: list[str] | None = None
+    user_note: str | None = None
 
 
 @app.post("/api/questions/{qid}/confirm")
@@ -4729,11 +4736,17 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
         err_eff = body.error_reason if (body.error_reason or "").strip() else None
         kp_eff = body.knowledge_points if body.knowledge_points else None
         steps_eff = body.solution_steps if body.solution_steps else None
+        expl_eff = body.explanation if (body.explanation or "").strip() else None
+        tkp_eff = body.topic_knowledge_points if body.topic_knowledge_points else None
+        note_eff = body.user_note if (body.user_note or "").strip() else None
         c.execute(
             """UPDATE questions SET question_text=?, student_answer=?, correct_answer=?,
                  subject=COALESCE(?,subject), question_type=COALESCE(?,question_type),
                  observed_error=COALESCE(?,observed_error), error_reason=COALESCE(?,error_reason),
                  teaching_feedback=COALESCE(?,teaching_feedback),
+                 explanation=COALESCE(?,explanation),
+                 topic_knowledge_points=COALESCE(?,topic_knowledge_points),
+                 user_note=COALESCE(?,user_note),
                  knowledge_points=COALESCE(?,knowledge_points),
                  solution_steps=COALESCE(?,solution_steps),
                  difficulty=COALESCE(?,difficulty), error_type=COALESCE(?,error_type),
@@ -4748,6 +4761,9 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
             (body.question_text, body.student_answer, body.correct_answer,
              body.subject, body.question_type, body.observed_error, err_eff,
              body.teaching_feedback,
+             expl_eff,
+             json.dumps(tkp_eff, ensure_ascii=False) if tkp_eff is not None else None,
+             note_eff,
              json.dumps(kp_eff, ensure_ascii=False) if kp_eff is not None else None,
              json.dumps(steps_eff, ensure_ascii=False) if steps_eff is not None else None,
              body.difficulty, body.error_type,
@@ -5139,6 +5155,7 @@ class QuestionUpdate(BaseModel):
     explanation: str | None = None
     topic_knowledge_points: list[str] | None = None
     figure_text: str | None = None
+    user_note: str | None = None  # 家长自己填的备注，重做页不显示
     card_no: str | None = None  # 2026-12-05 11:43 新提示词：#卡号，可改
 
 
@@ -5167,7 +5184,7 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
                   "observed_error", "error_reason", "difficulty", "next_review_date",
                   "mastery_status", "error_type", "error_type_secondary",
                   "screen_status", "screen_reason", "explanation", "figure_text",
-                  "card_no"):
+                  "user_note", "card_no"):
             v = getattr(body, f)
             if v is not None:
                 sets.append(f"{f}=?"); args.append(v)
@@ -5203,7 +5220,7 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
                   "observed_error", "error_reason", "difficulty", "next_review_date",
                   "mastery_status", "error_type", "error_type_secondary",
                   "screen_status", "screen_reason", "explanation", "figure_text",
-                  "card_no"):
+                  "user_note", "card_no"):
             v = getattr(body, f)
             if v is not None:
                 _log_edit(c, qid, profile, f, _old.get(f) or "", v, _by)

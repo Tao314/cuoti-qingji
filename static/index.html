@@ -250,6 +250,9 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <label>次错因（可选）</label><select id="e-et2"></select>
       <label>知识点（从知识库选，最多 5 个）</label><div id="e-kp"></div>
       <label>正确步骤（每行一步）</label><textarea id="e-steps" rows="3"></textarea>
+      <label>题目解析（可空，AI 没给就手填）</label><textarea id="e-expl" rows="2"></textarea>
+      <label>题目知识点（可空，多个用顿号隔开）</label><input id="e-tkp">
+      <label>备注（自己填，重做页不显示）</label><textarea id="e-note" rows="2"></textarea>
       <label>下次复习日</label><input id="e-next" type="date">
       <button id="btn-save-edit" onclick="saveEdit()">保存修改</button>
       <button class="ghost" onclick="cancelEdit()">取消</button>
@@ -1076,6 +1079,7 @@ async function openEdit(id,prof){
   $('e-opt').value=(q.options||[]).join('\n'); $('e-wrong').value=(q.is_wrong==null?'':(q.is_wrong?'1':'0'));
   $('e-et').innerHTML=errOpts(q.error_type||'',true); $('e-et2').innerHTML=errOpts(q.error_type_secondary||'',false);
   $('e-steps').value=(q.solution_steps||[]).join('\n'); $('e-next').value=q.next_review_date||'';
+  $('e-expl').value=q.explanation||''; $('e-tkp').value=normStrList(q.topic_knowledge_points).join('、'); $('e-note').value=q.user_note||'';
   const ec=$('edit-card'); if(ec){ ec.style.display='block'; ec.scrollIntoView({behavior:'smooth'}); } showSubject(q.subject||curSubject); }
 async function saveEdit(){ const _ekp=kpPickerValue('e')||{ids:[],names:[]};
   const b={card_no:$('e-no').value.trim(),question_text:$('e-q').value,student_answer:$('e-s').value,correct_answer:$('e-a').value,
@@ -1086,6 +1090,9 @@ async function saveEdit(){ const _ekp=kpPickerValue('e')||{ids:[],names:[]};
   options:$('e-opt').value.split('\n').map(s=>s.trim()).filter(Boolean),
   is_wrong:($('e-wrong').value==='' ? null : $('e-wrong').value==='1'),
   solution_steps:$('e-steps').value.split('\n').map(s=>s.trim()).filter(Boolean),
+  explanation:$('e-expl').value,
+  topic_knowledge_points:$('e-tkp').value.split(/[、，,\n]/).map(s=>s.trim()).filter(Boolean),
+  user_note:$('e-note').value,
   next_review_date:$('e-next').value||undefined};
   await withBtn($('btn-save-edit'),async()=>{ await api(`/api/questions/${editId}?profile=${editProfile||pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   const ec=$('edit-card'); if(ec) ec.style.display='none'; loadSubject(curSubject); }); }
@@ -1097,7 +1104,7 @@ let editReturn=null;
 function cancelEdit(){
   const ec=$('edit-card'); if(ec) ec.style.display='none';
   editId=null; editProfile=null;
-  for(const f of ['e-no','e-q','e-s','e-a','e-o','e-e','e-opt','e-wrong','e-et','e-et2','e-steps','e-next']){ const el=$(f); if(el) el.value=''; }
+  for(const f of ['e-no','e-q','e-s','e-a','e-o','e-e','e-opt','e-wrong','e-et','e-et2','e-steps','e-expl','e-tkp','e-note','e-next']){ const el=$(f); if(el) el.value=''; }
   const kp=$('e-kp'); if(kp) kp.innerHTML='';
   const r=editReturn; editReturn=null;
   if(r==='manage-detail'){ mgShowDetail(mgDetailId); return; }
@@ -1342,8 +1349,9 @@ async function mgShowDetail(id){
     const _q=(mgQs||[]).find(x=>x.id===id);
     const _prof=_q?_q.profile_id:pid; mgDetailProfile=_prof;
     const d=await api(`/api/admin/manage/questions/${id}?profile=${_prof}`);
-    page.innerHTML=`<div class="card"><h3>详情 · 第 ${d.id} 题</h3><div class="qtext">${mathHtml(splitStemOptions(d).stem||'(无题干)')}</div>${optsHtml(d)}${ansPair(d)}${errLine(d)}${explLine(d)}${kpHtml(d)}<ol class="steps">${(d.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${metaLine(d,{stage:true,created:true,extra:[MG_STATUS_LABEL[d.manage_status]||'',MG_DIFF_LABEL[d.difficulty]||'']})}
+    page.innerHTML=`<div class="card"><h3>详情 · 第 ${d.id} 题</h3><div class="qtext">${mathHtml(splitStemOptions(d).stem||'(无题干)')}</div>${optsHtml(d)}${ansPair(d)}${errLine(d)}${explLine(d)}${kpHtml(d)}<ol class="steps">${(d.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${d.user_note?`<div class="nl">备注：${esc(d.user_note)}</div>`:''}${metaLine(d,{stage:true,created:true,extra:[MG_STATUS_LABEL[d.manage_status]||'',MG_DIFF_LABEL[d.difficulty]||'']})}
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"><label style="width:auto">难度 <select id="mg-d-diff" style="width:auto;display:inline-block">${Object.entries(MG_DIFF_LABEL).map(([v,l])=>`<option value="${v}" ${v===d.difficulty?'selected':''}>${l}</option>`).join('')}</select></label><label style="width:auto">复习状态 <select id="mg-d-status" style="width:auto;display:inline-block">${Object.entries(MG_STATUS_LABEL).map(([v,l])=>`<option value="${v}" ${v===d.manage_status?'selected':''}>${l}</option>`).join('')}</select></label><button onclick="mgSaveQuick(${d.id},this)">保存难度/状态</button><button class="ghost" onclick="openEdit(${d.id},${d.profile_id})">去学科页编辑全文</button></div>
+    <div style="margin:8px 0"><label>备注（自己填，重做页不显示）</label><textarea id="mg-d-note" rows="2">${esc(d.user_note||'')}</textarea><div style="margin-top:6px"><button onclick="mgSaveNote(${d.id},this)">保存备注</button></div></div>
     <h3>复习记录（只读，系统自动记）</h3>${(d.reviews||[]).map(r=>`<div class="kv"><span>${esc(r.review_date||'')} · 第 ${(r.stage_before??0)+1} 档 → 第 ${(r.stage_after??0)+1} 档${r.hint_used?' · 用过提示':''}</span><span>${r.result==='correct'?'做对':'做错'}</span></div>`).join('')||'<p class="muted">暂无复习记录。</p>'}
     <h3>编辑留痕（只读）</h3>${(d.edits||[]).map(e=>`<div class="kv"><span>${esc(e.field)}：${esc((e.old_value||'').slice(0,20))} → ${esc((e.new_value||'').slice(0,20))}</span><span>${esc(e.edited_by||'')} · ${esc((e.created_at||'').slice(0,16))}</span></div>`).join('')||'<p class="muted">暂无编辑记录。</p>'}</div>`;
     setSec('sec-manage','none');
@@ -1355,6 +1363,11 @@ async function mgShowDetail(id){
 async function mgSaveQuick(id,btn){
   const b={profile:mgDetailProfile||pid,ids:[id],difficulty:$('mg-d-diff').value,review_status:$('mg-d-status').value};
   await withBtn(btn,async()=>{ await api('/api/admin/manage/questions/batch-update',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}); alert('已保存'); loadManage(); mgShowDetail(id); });
+}
+// 2026-12-06 备注：管理详情里可改，走普通 PUT（只改 user_note），重做页不显示。
+async function mgSaveNote(id,btn){
+  const v=$('mg-d-note')?$('mg-d-note').value:'';
+  await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${mgDetailProfile||pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({user_note:v})}); alert('备注已保存'); mgShowDetail(id); });
 }
 // 知识点库（设置页子页，2026-12-04 从错题管理页搬出）：树/增删改逻辑原样，
 // 只改入口位置；改名同步、删点须指定接收点等行为不变，后端接口不动。
@@ -2097,6 +2110,13 @@ function draftViewHtml(q){ const id=q.id; const failed=q.recognition_status==='f
   s+=`<div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div>`;
   if(opts.length) s+=`<div class="opts">${opts.map(o=>`<div>${mathHtml(o)}</div>`).join('')}</div>`;
   s+=figsHtml(q,true);
+  // 2026-12-06：有配图文字却没配图——AI 没给配图区域（10:59 版提示词只让 AI
+  // 写 #配图文字、没要坐标，解析只能从文字里抠 [x,y,w,h]，抠不到就裁不出
+  // 来，不是裁图失败；提示词原文不改、坐标不编造）。卡上明说原因，并把已
+  // 有的“框选配图”就近摆出来，家长在原图上拖一下就能补上。
+  if((q.figure_text||'').trim()&&!normStrList(q.figure_images).length){
+    const _src=q.source_image||q.original_image;
+    s+=`<p class="warn">配图只有文字、没有图：AI 没给配图区域，系统裁不出来。${_src?`点 <button class="ghost sm" onclick="toggleFigureCrop(${id},this,'${esc(_src)}')">框选配图</button> 在原图上拖出配图区域就能补上。`:'这道题也没有原图可框选。'}</p>`; }
   if(q.needs_manual_crop&&q.source_image) s+=cropHtml('row-'+id,q.source_image)+`<button onclick="cropSave('row-${id}',${id},this)">切出这道题</button> <button class="ghost" onclick="directRecognizeRow(${id},this)">直接识别整张图</button> <span class="muted">框选切出单题原图后才能确认；切不出来就直接识别整张图当一道题。</span>`;
   s+=sliceImgHtml(q)+analysisHtml(q);
   if(!hasText&&!failed) s+='<p class="muted">还没识别出文字，暂时不能确认。</p>';
@@ -2111,6 +2131,9 @@ function draftViewHtml(q){ const id=q.id; const failed=q.recognition_status==='f
   s+=explLine(q);
   s+=kpHtml(q);
   if(steps.length) s+=`<ol class="steps">${steps.map(x=>`<li>${mathHtml(x)}</li>`).join('')}</ol>`;
+  // 2026-12-06 备注框：家长自己填，展示态直接写；不勾选不影响录入，勾选
+  // 录入时跟卡一起入库（confirmBodyFor 读 note-{id}），入库后在管理详情里改。
+  s+=`<label>备注（自己填，比如错在哪、怎么提醒孩子）</label><textarea id="note-${id}" rows="2" placeholder="给这道题留个备注">${esc(q.user_note||'')}</textarea>`;
   s+=textEntryViewHtml(q);
   s+=`<input type="file" id="fig-${id}" accept="image/*" style="display:none" onchange="uploadFigure(${id},this)">`;
   s+=(q.source_image||q.original_image)?`<button class="ghost" onclick="toggleFigureCrop(${id},this,'${esc(q.source_image||q.original_image)}')">框选配图</button> <span class="muted">在整页图上拖出配图区域，点保存配图即可。</span><div id="figcrop-${id}"></div>`:'';
@@ -2133,6 +2156,10 @@ function draftFormValues(id){ const q0=draftCache[id]; if(!q0) return null;
   q.subject=v('d-sub-'+id)||q0.subject;
   if(kp) q.knowledge_points=kp.names;
   q.teaching_feedback=v('d-fb-'+id);
+  // 2026-12-06：编辑态手填的题目解析/题目知识点 + 展示态的备注，展示态重渲染时带上。
+  q.explanation=v('d-expl-'+id);
+  q.topic_knowledge_points=v('d-tkp-'+id).split(/[、，,\n]/).map(s=>s.trim()).filter(Boolean);
+  const _n=$('note-'+id); if(_n) q.user_note=_n.value;
   return q; }
 function refreshDraftView(id){ const v=$('draft-view-'+id); if(!v) return;
   const q=draftFormValues(id); if(!q) return; v.innerHTML=draftViewHtml(q); tex(v); }
@@ -2176,6 +2203,8 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   <label>次错因（可选）</label><select id="d-et2-${id}">${errOpts(q.error_type_secondary||'',false)}</select>
   <label>学科</label><select class="subject-filter" id="d-sub-${id}">${(curSubjects||[]).map(s=>`<option value="${esc(s)}" ${s===(q.subject||curSubject)?'selected':''}>${esc(s)}</option>`).join('')}</select>
   ${kpPickerHtml(q,'d-'+id)}
+  <label>题目解析（可空，AI 没给就手填）</label><textarea id="d-expl-${id}" rows="2">${esc(q.explanation||'')}</textarea>
+  <label>题目知识点（可空，多个用顿号隔开）</label><input id="d-tkp-${id}" value="${esc(normStrList(q.topic_knowledge_points).join('、'))}">
   <label>正确步骤（每行一步）</label><textarea id="d-steps-${id}" rows="3" oninput="syncMathPreview(this,'mp-steps-${id}')">${esc((q.solution_steps||[]).join('\n'))}</textarea>${mathPreview('mp-steps-'+id,(q.solution_steps||[]).join('\n'))}
   <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button onclick="toggleDraftEdit(${id})">完成编辑</button> <button class="ghost" onclick="cancelDraftEdit(${id})">取消</button> <span class="muted">改完点“完成编辑”回展示态；取消丢弃本次改动。</span></div>
   </div>
@@ -2216,6 +2245,10 @@ function confirmBodyFor(id,fresh){ // Worker 可能在卡片渲染后才补好�
   let kps=_kp?_kp.names:splitK($('d-k-'+id)?$('d-k-'+id).value:''); if(!kps.length&&fresh&&fresh.knowledge_points) kps=fresh.knowledge_points;
   let steps=splitS($('d-steps-'+id).value); if(!steps.length&&fresh&&fresh.solution_steps) steps=fresh.solution_steps;
   const _opts=$('d-opt-'+id).value.split('\n').map(s=>s.trim()).filter(Boolean);
+  // 2026-12-06：手填的题目解析/题目知识点 + 展示态备注一起入库；空的走服务端
+  // 兜底（不拿空表单覆盖 AI 已给的值），备注空就是没填。
+  const _tkp=$('d-tkp-'+id)?$('d-tkp-'+id).value.split(/[、，,\n]/).map(s=>s.trim()).filter(Boolean):[];
+  const _note=$('note-'+id)?$('note-'+id).value:'';
   const b={question_text:$('d-q-'+id).value,student_answer:$('d-s-'+id).value,correct_answer:pick('d-a-'+id,fresh&&fresh.correct_answer),
   subject:($('d-sub-'+id)?$('d-sub-'+id).value:curSubject),observed_error:$('d-o-'+id).value,error_reason:pick('d-e-'+id,fresh&&fresh.error_reason),
   error_type:$('d-et-'+id)?$('d-et-'+id).value:'',error_type_secondary:$('d-et2-'+id)?$('d-et2-'+id).value:'',
@@ -2225,6 +2258,9 @@ function confirmBodyFor(id,fresh){ // Worker 可能在卡片渲染后才补好�
   // 只有动过知识点选择器才按 ID 建关联；没动过就按名字走老匹配（AI 预选的关联不丢）。
   knowledge_point_ids:(_kp&&_kp.changed?_kp.ids:undefined),
   solution_steps:steps,
+  explanation:pick('d-expl-'+id,fresh&&fresh.explanation),
+  topic_knowledge_points:_tkp.length?_tkp:(fresh&&fresh.topic_knowledge_points),
+  user_note:_note,
   teaching_feedback:pick('d-fb-'+id,fresh&&fresh.teaching_feedback)};
   // 2026-12-05 17:37 Tristan 定：错题卡不需要待确认，录入直接入库，
   // 不再拦选项编号、待补充字段；缺的字段进库后在错题管理里编辑补。
