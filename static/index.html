@@ -110,7 +110,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
 .md-table th,.md-table td{border:1px solid #E7E5D9;padding:6px 8px;text-align:left;white-space:normal}
 .md-table th{background:#F0FDF4;color:#14532d}
 /* 段落换行保留（2026-12-05 23:33）：AI 原文的分段、换行按原文显示，不压扁 */
-.qtext,.ans-box,.opts,.steps li,.err-line,.math-view,.print-qtext,.print-opts,.formula,.expl,.card p{white-space:pre-line}
+.qtext,.ans-box,.opts,.steps li,.err-line,.math-view,.print-qtext,.print-opts,.formula,.expl,.card p,.print-steps li,.nl{white-space:pre-line}
 /* 草稿卡编辑框是 textarea、渲染不了公式：框下放一行渲染预览（显示态），
    编辑框仍是原始文本；空预览不占地方 */
 .math-view{margin:2px 0 6px;font-size:14px;overflow-wrap:anywhere}
@@ -784,6 +784,8 @@ function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><l
 //   7 错因（errLine） 8 题目解析+题目知识点（explLine，2026-12-06 01:16
 //     版提示词顺序：#错因 在 #批复 后、#题目解析、#题目知识点 在最后，
 //     #题目知识点 只在答错时填） 9 知识点标签（kpHtml）
+//   做对的卡（is_wrong=false/0，批复“全对”）7、8 里的题目知识点、9 全隐藏，
+//   只在做错/待判断的卡上显示（2026-12-06 Tristan 定）；题目解析照常显示。
 //   10 正确步骤（只在“看解析”展开区 / 提交后对照区，不默认展开）
 //   11 元信息行（metaLine）：学科 · 题型 · 错 N 次 · 第 N 档 · 下次复习 · 录入日期
 //   12 操作按钮
@@ -799,7 +801,12 @@ function fmtDate(s){ return String(s||'').slice(0,10); }
 // （2026-12-04 重练点开始报 q.options.map is not a function）；这里再
 // 归一化一次：数组原样，JSON 字符串解析，纯文本按行拆，其它一律 []。
 function normStrList(v){ if(Array.isArray(v)) return v.filter(x=>String(x).trim()); if(typeof v==='string'&&v.trim()){ try{ const p=JSON.parse(v); if(Array.isArray(p)) return p.filter(x=>String(x).trim()); }catch(e){} return v.split(/\r?\n/).map(s=>s.trim()).filter(Boolean); } return []; }
-function kpHtml(q){ const links=q.knowledge_point_links; const un=q.knowledge_points_unlinked||[];
+// 2026-12-06 Tristan 定：做对的卡（is_wrong=false/0，批复“全对”）不显示错因相关：
+// 错因行、题目知识点、知识点标签都隐藏，只在做错/待判断的卡上显示。数据不动，只改显示。
+// is_wrong=null（待判断）不是做对，照常显示。
+function isCorrectCard(q){ return q.is_wrong===false||q.is_wrong===0; }
+function kpHtml(q){ if(isCorrectCard(q)) return '';
+  const links=q.knowledge_point_links; const un=q.knowledge_points_unlinked||[];
   if(links){ return links.map(l=>`<span class="tag">${esc(l.name)}</span>`).join('')+un.map(n=>`<span class="tag unlinked">${esc(n)} · 未关联标准库</span>`).join(''); }
   return normStrList(q.knowledge_points).map(k=>`<span class="tag">${esc(k)}</span>`).join(''); }
 // 知识点关联选择器：从知识库挑条目（最多 5 个），按当前孩子学科+年级过滤、可搜名字；
@@ -856,7 +863,8 @@ function kpPickerValue(prefix){ const box=$(prefix+'-box'); if(!box) return null
   const names=[...chips.querySelectorAll('[data-kid]')].map(el=>el.dataset.name)
     .concat([...chips.querySelectorAll('[data-free]')].map(el=>el.dataset.free));
   return {ids, names, free:[...chips.querySelectorAll('[data-free]')].map(el=>el.dataset.free), changed:box.dataset.dirty==='1'}; }
-function errLine(q){ const r=(q.error_reason||'').trim(), t=(q.error_type||'').trim(), t2=(q.error_type_secondary||'').trim();
+function errLine(q){ if(isCorrectCard(q)) return '';
+  const r=(q.error_reason||'').trim(), t=(q.error_type||'').trim(), t2=(q.error_type_secondary||'').trim();
   if(!r&&!t) return '';
   if(!r) return `<p class="err-line">错因类型：${esc(t)}${t2?`（次：${esc(t2)}）`:''}</p>`;
   return `<p class="err-line">错因：${mathHtml(r)}${t?`（${esc(t)}${t2?`，次：${esc(t2)}`:''}）`:''}</p>`; }
@@ -866,7 +874,7 @@ function errLine(q){ const r=(q.error_reason||'').trim(), t=(q.error_type||'').t
 function explLine(q){ const e=(q.explanation||'').trim(), t=normStrList(q.topic_knowledge_points), f=(q.figure_text||'').trim();
   let s='';
   if(e) s+=`<div class="expl">题目解析：${mathHtml(e)}</div>`;
-  if(t.length) s+=`<p class="muted">题目知识点：${t.map(esc).join('、')}</p>`;
+  if(t.length&&!isCorrectCard(q)) s+=`<p class="muted">题目知识点：${t.map(esc).join('、')}</p>`;
   if(f) s+=`<div class="muted">配图：${mathHtml(f)}</div>`;
   return s; }
 function metaLine(q,o){ o=o||{}; const p=[];
@@ -1236,7 +1244,7 @@ function printCardHtml(q,i,kind){
   }
   const steps=normStrList(q.solution_steps).map(s=>`<li>${mathHtml(s)}</li>`).join('');
   const expl=(q.explanation||'').trim();
-  return `<div class="print-card">${head}<div><b>正确答案：</b>${mathHtml(q.correct_answer||'（无）')}</div>${expl?`<div style="margin-top:6px"><b>解析：</b>${mathHtml(expl)}</div>`:''}${steps?`<ol class="print-steps">${steps}</ol>`:''}</div>`;
+  return `<div class="print-card">${head}<div class="nl"><b>正确答案：</b>${mathHtml(q.correct_answer||'（无）')}</div>${expl?`<div class="nl" style="margin-top:6px"><b>解析：</b>${mathHtml(expl)}</div>`:''}${steps?`<ol class="print-steps">${steps}</ol>`:''}</div>`;
 }
 function printSheetHtml(kind,qs){
   const title=kind==='questions'?'错题打印 · 题目':'错题打印 · 答案';
@@ -1665,13 +1673,13 @@ let testPreview=[], testPreviewProfile=0, testPreviewSubject='数学';
 const MISS_LABELS={question_text:'题目内容',student_answer:'孩子答案',correct_answer:'正确答案',knowledge_points:'知识点'};
 function testQCard(q,i,miss){ return `<div style="border-top:1px solid #EAECF0;padding:8px 0">
   <div><b>第 ${i+1} 道${q.card_no?' · 卡号 '+esc(q.card_no):''}${q.question_no?' · 题号 '+esc(q.question_no):''} · ${wrongText(q)}</b>${miss&&miss.length?` <span class="muted">缺失：${miss.map(m=>MISS_LABELS[m]||m).join('、')}</span>`:''}</div>
-  <div>题干：${mathHtml(q.question_text||'（空）')}</div>
-  <div class="muted">孩子答案：${mathHtml(q.student_answer||'（空）')}　|　正确答案：${mathHtml(q.correct_answer||'（空）')}</div>
-  ${q.error_type?`<div class="muted">错因：${esc(q.error_type)}${q.error_reason?' · '+mathHtml(q.error_reason):''}</div>`:''}
-  ${q.explanation?`<div>题目解析：${mathHtml(q.explanation)}</div>`:''}
-  ${normStrList(q.topic_knowledge_points).length?`<div class="muted">题目知识点：${normStrList(q.topic_knowledge_points).map(mathHtml).join('、')}</div>`:''}
-  ${normStrList(q.knowledge_points).length?`<div class="muted">知识点：${normStrList(q.knowledge_points).map(mathHtml).join('、')}</div>`:''}
-  ${q.figure_text?`<div class="muted">配图：${mathHtml(q.figure_text)}</div>`:''}</div>`; }
+  <div class="nl">题干：${mathHtml(q.question_text||'（空）')}</div>
+  <div class="nl muted">孩子答案：${mathHtml(q.student_answer||'（空）')}　|　正确答案：${mathHtml(q.correct_answer||'（空）')}</div>
+  ${!isCorrectCard(q)&&q.error_type?`<div class="nl muted">错因：${esc(q.error_type)}${q.error_reason?' · '+mathHtml(q.error_reason):''}</div>`:''}
+  ${q.explanation?`<div class="nl">题目解析：${mathHtml(q.explanation)}</div>`:''}
+  ${!isCorrectCard(q)&&normStrList(q.topic_knowledge_points).length?`<div class="nl muted">题目知识点：${normStrList(q.topic_knowledge_points).map(mathHtml).join('、')}</div>`:''}
+  ${!isCorrectCard(q)&&normStrList(q.knowledge_points).length?`<div class="nl muted">知识点：${normStrList(q.knowledge_points).map(mathHtml).join('、')}</div>`:''}
+  ${q.figure_text?`<div class="nl muted">配图：${mathHtml(q.figure_text)}</div>`:''}</div>`; }
 async function testLLMPanel(btn){ const box=$('llm-test-result'); if(box) box.innerHTML='<p class="muted">正在测试…（文本 + 视觉，最多约 30 秒）</p>';
   await withBtn(btn,async()=>{ const b={llm_provider:$('s-provider').value};
     if($('s-glm-key').value) b['glm_'+'api_key']=$('s-glm-key').value;
@@ -1800,7 +1808,7 @@ function _paperStreamingHtml(elapsedSec, questions){
   const qs=questions||[]; const n=qs.length;
   let h=`<p>卡片还在生成中，已出 ${n} 张，请稍等，不要离开页面。</p><p class="muted">正在识别整页试卷…已用 ${elapsedSec} 秒，预计最长约 150 秒（2 分半）。识别完自动出现完整总览；也可以先去做别的，回来刷新页面看（轮询最长 5 分钟，超时也不丢）。</p>`;
   h+=thinkingNoteHtml();
-  if(n) h+=`<div style="border-top:1px solid #EAECF0;margin-top:8px">`+qs.map((q,i)=>`<div style="padding:8px 0;border-bottom:1px solid #EAECF0"><b>第 ${i+1} 张${q.card_no?' · 卡号 '+esc(q.card_no):''}</b> · ${wrongText(q)}<div>${esc((q.question_text||'（空）').slice(0,120))}${(q.question_text||'').length>120?'…':''}</div><div class="muted">孩子答案：${esc(q.student_answer||'（空）')}　|　正确答案：${esc(q.correct_answer||'（空）')}</div></div>`).join('')+`</div>`;
+  if(n) h+=`<div style="border-top:1px solid #EAECF0;margin-top:8px">`+qs.map((q,i)=>`<div style="padding:8px 0;border-bottom:1px solid #EAECF0"><b>第 ${i+1} 张${q.card_no?' · 卡号 '+esc(q.card_no):''}</b> · ${wrongText(q)}<div class="nl">${esc((q.question_text||'（空）').slice(0,120))}${(q.question_text||'').length>120?'…':''}</div><div class="nl muted">孩子答案：${esc(q.student_answer||'（空）')}　|　正确答案：${esc(q.correct_answer||'（空）')}</div></div>`).join('')+`</div>`;
   return h; }
 async function paperEntryUploadAsync(inputId,btnId,progress,filesArg){
   const files=(filesArg&&filesArg.length)?[...filesArg]:((()=>{ const inp=$(inputId); return inp&&inp.files?[...inp.files]:[]; })());

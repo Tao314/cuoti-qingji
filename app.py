@@ -3868,13 +3868,24 @@ def parse_text_entry(text):
     def _flush():
         nonlocal cur, cur_field
         if cur is not None:
+            # 字段首尾多余的换行去掉（空行分支可能在字段末尾留一个 \n）
+            for _k, _v in cur.items():
+                if isinstance(_v, str):
+                    cur[_k] = _v.strip()
             entries.append(cur)
         cur = None
         cur_field = None
 
     for raw in (text or "").replace("\r\n", "\n").split("\n"):
         line = raw.strip()
-        if not line or _TEXT_ENTRY_SEP_RE.match(line):
+        if not line:
+            # 空行也是换行（2026-12-06 Tristan 定：AI 原文里的回车要保留）：
+            # 当前字段已有内容时留一个空行，下一续行拼进来就是 \n\n；
+            # 知识点行按分隔符切，空行对它没意义，不留。
+            if cur is not None and cur_field and cur_field != "knowledge_points" and cur.get(cur_field):
+                cur[cur_field] += "\n"
+            continue
+        if _TEXT_ENTRY_SEP_RE.match(line):
             continue
         line = re.sub(r"^[-*•]\s+", "", line)
         if llm_mod.is_summary_line(line):

@@ -31,7 +31,7 @@ def test_md_table_css_and_preline():
     assert ".md-table{border-collapse:collapse" in HTML
     assert ".md-table th{background:#F0FDF4" in HTML
     assert "white-space:pre-line" in HTML
-    assert ".qtext,.ans-box,.opts,.steps li,.err-line,.math-view,.print-qtext,.print-opts,.formula,.expl,.card p{white-space:pre-line}" in HTML
+    assert ".qtext,.ans-box,.opts,.steps li,.err-line,.math-view,.print-qtext,.print-opts,.formula,.expl,.card p,.print-steps li,.nl{white-space:pre-line}" in HTML
 
 
 def test_explanation_wrapper_is_block():

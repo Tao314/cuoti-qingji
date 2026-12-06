@@ -1354,6 +1354,11 @@ def _parse_bold_paper(raw):
     for line in raw.splitlines():
         s = line.strip()
         if not s:
+            # 空行也是换行（2026-12-06 Tristan 定：AI 原文里的回车要保留）：
+            # 字段内的空行留下来（拼卡时 join 成 \n\n），前后多余的由
+            # _flush 的 .strip() 去掉；不在字段里的空行不留。
+            if cur is not None and cur_field is not None:
+                cur[cur_field].append("")
             continue
         if s in ("---", "***", "___") or set(s) <= {"-", "*"}:
             continue
@@ -1513,6 +1518,12 @@ def _parse_hash_paper(raw):
     for line in raw.splitlines():
         s = line.strip()
         if not s:
+            # 空行也是换行（2026-12-06 Tristan 定：AI 原文里的回车要保留）：
+            # 字段内的空行留下来（拼卡时 join 成 \n\n），前后多余的由
+            # _flush 的 .strip() 去掉；#卡号 后的空行（cur_field 为空）
+            # 和卡外的空行不留。
+            if cur is not None and cur_field is not None:
+                cur[cur_field].append("")
             continue
         if s in ("---", "***", "___") or set(s) <= {"-", "*"}:
             continue  # 卡间分隔线
@@ -1602,6 +1613,10 @@ def _parse_free_text_paper(raw):
     for line in raw.splitlines():
         s = line.strip()
         if not s:
+            # 空行也是换行（2026-12-06 Tristan 定）：题内的空行留下来
+            # （拼卡时 join 成 \n\n），前后多余的由 _flush 的 .strip() 去掉。
+            if cur is not None:
+                cur["lines"].append("")
             continue
         if s in ("---", "***", "___") or set(s) <= {"-", "*"}:
             continue
