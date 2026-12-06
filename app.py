@@ -1180,6 +1180,8 @@ def profile_out(row):
 
 app = FastAPI(title="错题整理系统")
 app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
+# 前台静态文件（含本地化的 KaTeX：static/katex/，见 static/index.html 头部注释）
+app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
 SCHEMA = """
 PRAGMA journal_mode=WAL;
@@ -2583,7 +2585,7 @@ async def test_confirm(body: TestConfirmBody, _user=Depends(current_user)):
             ids.append(qid)
     asyncio.create_task(_ai_worker_kick())
     return {"ok": True, "inserted": len(ids), "skipped": skipped, "question_ids": ids,
-            "message": f"已入库 {len(ids)} 道草稿" + (f"，{skipped} 道题干为空已跳过" if skipped else "") + "，请到学科页逐张核对确认"}
+            "message": f"已入库 {len(ids)} 道题" + (f"，{skipped} 道题干为空已跳过" if skipped else "") + "，请到学科页逐张核对确认"}
 
 
 @app.get("/api/settings/test/self-check")
@@ -4788,8 +4790,8 @@ async def confirm_question(qid: int, body: ConfirmBody, profile: int = Query(...
             _sync_question_kps(c, qid)
         out = _attach_kp_links(c, row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()))
     out["duplicate_of"] = dup["id"] if dup else None
-    _dup_label = {"confirmed": "已确认", "mastered": "已掌握", "draft": "草稿",
-                  "failed": "识别失败草稿"}.get(dup["recognition_status"], "") if dup else ""
+    _dup_label = {"confirmed": "已确认", "mastered": "已掌握", "draft": "未入库",
+                  "failed": "识别失败（未入库）"}.get(dup["recognition_status"], "") if dup else ""
     out["duplicate_warning"] = (f"发现相似错题（第 {dup['id']} 题·{_dup_label}，题干相同或前 30 字相同），"
                                 f"已关联到该题；不想收录可以取消。" if dup else "")
     if not (body.correct_answer or "").strip():
@@ -5297,7 +5299,7 @@ def batch_delete_questions(body: BatchDeleteBody, _user=Depends(current_user)):
                      and r["collection_status"] == "collected" else
                      "识别失败" if r["recognition_status"] == "failed" else
                      "待人工切题" if r["needs_manual_crop"] else
-                     "待审核" if r["collection_status"] == "pending_collected" else "草稿")
+                     "待审核" if r["collection_status"] == "pending_collected" else "未入库")
             by_status[label] = by_status.get(label, 0) + 1
         files = _collect_purge_files(c, ids)
         for r in rows:
@@ -5985,8 +5987,8 @@ def duplicate_check(qid: int, profile: int = Query(...), question_text: str | No
         q = get_question(c, qid, profile)
         text = question_text if question_text is not None else q["question_text"]
         dup = _find_duplicate(c, profile, text, exclude_id=qid, only_collected=bool(only_collected))
-        _dup_label = {"confirmed": "已确认", "mastered": "已掌握", "draft": "草稿",
-                      "failed": "识别失败草稿"}.get(dup["recognition_status"], "") if dup else ""
+        _dup_label = {"confirmed": "已确认", "mastered": "已掌握", "draft": "未入库",
+                      "failed": "识别失败（未入库）"}.get(dup["recognition_status"], "") if dup else ""
         return {"duplicate_of": dup["id"] if dup else None,
                 "duplicate_warning": (f"发现相似错题（第 {dup['id']} 题·{_dup_label}），是否关联到已有错题？" if dup else ""),
                 "duplicate_question_text": dup["question_text"] if dup else ""}

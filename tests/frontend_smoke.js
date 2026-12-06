@@ -56,6 +56,11 @@ const draftQ = { id: 101, subject: '数学', recognition_status: 'draft', collec
   options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
   observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
   created_at: '2026-12-03' };
+const keepQ = { id: 102, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',
+  question_text: '未勾选题 3+3=6', student_answer: '6', correct_answer: '6', is_wrong: false,
+  options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
+  observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
+  created_at: '2026-12-03' };
 let uploadCalls = 0;
 globalThis.fetch = async (url, opts) => {
   const u = String(url);
@@ -94,7 +99,7 @@ globalThis.fetch = async (url, opts) => {
     topic_knowledge_points: ['一元一次方程'], solution_steps: [] });
   if (u.includes('/api/questions?')) {
     if (u.includes('subject=%E7%A7%91%E5%AD%A6')) return ok([]);
-    return ok([draftQ]);
+    return ok([draftQ, keepQ]);
   }
   if (u.includes('/api/questions/') && u.includes('/qa')) return ok([]);
   return ok({});
@@ -452,6 +457,46 @@ const testCode = `
   const pc=printCardHtml(explQ,0,'answers');
   assert(pc.indexOf('题目知识点：')!==-1 && pc.indexOf('分数加法')!==-1,'print answers card should show topic knowledge points');
   assert(printCardHtml(explQ,0,'questions').indexOf('题目知识点：')===-1,'print questions card must not show answers');
+  // 18. 录入后未勾选的题还留在识别结果区（2026-12-06 Tristan 报：
+  // 入库提示说“未勾选的题仍留在草稿里”，实际 confirm 后 clearBatchView
+  // 把本批视图清了，未勾选的题在库里留着却在哪都找不回来；且全勾选时根本
+  // 没有未勾选的题，那句话也照写）。
+  const keepQ18 = { id: 102, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',
+    question_text: '未勾选题 3+3=6', student_answer: '6', correct_answer: '6', is_wrong: false,
+    options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
+    observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
+    created_at: '2026-12-03' };
+  const draftQ18 = { id: 101, subject: '数学', recognition_status: 'draft', collection_status: 'pending_collected',
+    question_text: '测试题 2(x+3)=14', student_answer: 'x=5', correct_answer: 'x=4', is_wrong: true,
+    options: [], knowledge_points: [], solution_steps: [], error_reason: '', error_type: '',
+    observed_error: '', original_image: '', original_sliced: 0, needs_manual_crop: false,
+    created_at: '2026-12-03' };
+  subjectQs = [draftQ18, keepQ18]; lastBatchIds = [101, 102]; lastBatchSubject = '数学'; curSubject = '数学';
+  renderSubjectList();
+  let lh18 = document.getElementById('subject-list').innerHTML;
+  assert(lh18.indexOf('测试题') !== -1 && lh18.indexOf('未勾选题') !== -1, 'batch view should show both cards before confirm, got ' + lh18);
+  globalThis.__checked = [{ dataset: { qid: 101 } }];
+  await confirmSelected();
+  await new Promise(r => setTimeout(r, 100));
+  assert(JSON.stringify(lastBatchIds) === '[102]', 'unchecked card should stay in batch view, got ' + JSON.stringify(lastBatchIds));
+  lh18 = document.getElementById('subject-list').innerHTML;
+  assert(lh18.indexOf('未勾选题') !== -1, 'unchecked card should still render after confirm, got ' + lh18);
+  assert(lh18.indexOf('测试题') === -1, 'confirmed card should leave the batch view');
+  const fb18 = document.getElementById('subject-feedback').innerHTML;
+  assert(fb18.indexOf('已入库 1 道') !== -1, 'confirm message should say 1 entered, got ' + fb18);
+  assert(fb18.indexOf('未勾选的 1 道题还在这批识别结果里') !== -1, 'confirm message should say where the unchecked card is, got ' + fb18);
+  assert(fb18.indexOf('草稿里') === -1, 'confirm message must not say 草稿里, got ' + fb18);
+  // 18b 全勾选：视图清掉，提示不提未勾选
+  document.getElementById('subject-feedback').innerHTML = '';
+  subjectQs = [draftQ18]; lastBatchIds = [101]; lastBatchSubject = '数学';
+  renderSubjectList();
+  globalThis.__checked = [{ dataset: { qid: 101 } }];
+  await confirmSelected();
+  await new Promise(r => setTimeout(r, 100));
+  assert(lastBatchIds === null, 'batch view should clear when nothing remains');
+  const fb18b = document.getElementById('subject-feedback').innerHTML;
+  assert(fb18b.indexOf('已入库 1 道') !== -1, 'confirm message should say 1 entered, got ' + fb18b);
+  assert(fb18b.indexOf('未勾选') === -1, 'confirm message must not mention unchecked when all were checked, got ' + fb18b);
   console.log('FRONTEND_SMOKE_PASS');
 })().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
 `;

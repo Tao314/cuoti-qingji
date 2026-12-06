@@ -2,9 +2,13 @@
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>错题本</title>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
-<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<!-- KaTeX 本地化（2026-12-06 修 Q14 \(...\) 原文显示）：之前走公共 CDN，
+  CDN 一旦加载失败 tex() 静默跳过，全站公式全变原文；12-05 只补定界符没用，
+  因为库根本没进来。现把 katex@0.16.11 整个 dist 放 static/katex/（js/css/字体），
+  同版本、与服务端同源，不再依赖外网；字体相对路径随 css 走。 -->
+<link rel="stylesheet" href="/static/katex/katex.min.css">
+<script defer src="/static/katex/katex.min.js"></script>
+<script defer src="/static/katex/contrib/auto-render.min.js"></script>
 <style>
 *{box-sizing:border-box}
 /* 横向溢出总闸（2026-12-05 23:17 Tristan 报：重做页题目左右撑破屏幕；照 fund-valuation 的做法）：
@@ -361,7 +365,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <div class="kv"><span>DeepSeek Key</span><b id="s-ds-masked">–</b></div>
     </div>
     <div class="card" id="test-panel-card" style="display:none"><h3>测试端口</h3>
-      <p class="muted">自测用，不用拿真题找人试。识别测试和拆卡测试只返回预览、不入库；点“确认入库”才建成草稿，再到学科页逐张核对、确认后才进题库。</p>
+      <p class="muted">自测用，不用拿真题找人试。识别测试和拆卡测试只返回预览、不入库；点“确认入库”才进入识别结果区，再到学科页逐张核对、确认后才进题库。</p>
       <h4 style="margin:8px 0 4px">1 · LLM 连通测试</h4>
       <p class="muted">测当前提供商的文本模型和视觉模型是否通，显示耗时和返回摘要（复用上方“测试连接”同一接口）。</p>
       <button class="ghost" id="btn-test-llm" onclick="testLLMPanel(this)">测 LLM 连通</button>
@@ -398,7 +402,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     </div>
     <!-- 2026-12-03：只留收集 + 错题重练两条线，清理空题入口隐藏（接口和按钮代码留着） -->
     <div class="card" style="display:none"><h3>清理空题</h3>
-      <p class="muted">识别失败攒下的空题（题目为空的草稿/失败题）一键删掉，已确认的题不动。删完各列表里就不再出现“(无题干)”的空卡。</p>
+      <p class="muted">识别失败攒下的空题（题目为空的未入库卡/失败题）一键删掉，已确认的题不动。删完各列表里就不再出现“(无题干)”的空卡。</p>
       <button class="ghost" id="btn-cleanup-empty" onclick="cleanupEmpty()">清理空题</button>
       <p id="cleanup-status" class="muted"></p>
     </div>
@@ -489,7 +493,11 @@ let reviewSession=null, reviewQ=null, reviewQStart=0, reviewSubmitted=null, revi
 // full=点查看后取回的整题（含错解/正确答案），view=当前展开的查看项。
 let reviewStack=[], reviewStackIdx=-1, reviewFullQ=null;
 const SUBJECT_POOL=['数学','语文','英语','科学','物理','化学','生物','历史','地理'];
-function tex(el){ if(window.renderMathInElement){ try{ renderMathInElement(el,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false}); }catch(e){} } }
+// KaTeX 库没进来时不再静默跳过：defer 脚本还在路上就晚点再试（最多补 2 次，
+// 300ms/1200ms），仍没进来就留原文；本地化后正常情况第一次就渲染上。
+function tex(el,attempt){ if(!el) return;
+  if(window.renderMathInElement){ try{ renderMathInElement(el,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\[',right:'\\]',display:true},{left:'$',right:'$',display:false},{left:'\\(',right:'\\)',display:false}],throwOnError:false}); }catch(e){} return; }
+  if((attempt||0)<2) setTimeout(()=>{ try{ if(el.isConnected!==false) tex(el,(attempt||0)+1); }catch(e){} },(attempt||0)?1200:300); }
 // AI 有时用 $...$、有时用 \(...\)/\[...\]（2026-12-05 21:28 Tristan 报第 14 题 \(AB=2\) 没渲染）：
 // 三种定界符都要认，KaTeX 只认 $...$ 是根因；throwOnError:false 失败留原文。
 // Markdown 表格展示（2026-12-05 23:33 Tristan 报：AI 回复里的实验数据表被压成一行）：
@@ -978,7 +986,7 @@ function renderSubjectList(){ const box=$('subject-list'); if(!box) return;
       // 原先它们在题卡列表最底部的操作卡里，要翻过全部题卡才看得到。
       // 说明文字移到列表下方，不挡开关。
       const bar=un.length?`<div class="card" id="batch-controls"><div style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;margin-bottom:8px"><label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="batch-only-wrong" style="width:auto" ${batchOnlyWrong?'checked':''} onchange="toggleBatchOnlyWrong(this.checked)"> 只看错题</label><label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="batch-select-all" style="width:auto" onchange="toggleBatchAll(this.checked)"> 全选</label></div><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button id="btn-confirm-selected" onclick="confirmSelected()">录入勾选的题（${un.length} 道）</button> <button class="ghost" onclick="cancelBatchEntry()">取消录入</button></div></div>`:'';
-      const note=un.length?`<p class="muted">做错的默认勾选，全对/没做/待判断的默认不勾选；取消勾选的题不进题库，仍留在草稿里。只看错题只隐藏卡片、不改勾选；全选点一下全选、再点一下只留错题。点“取消录入”放弃这批，不入库、不留卡。</p>`:'';
+      const note=un.length?`<p class="muted">做错的默认勾选，全对/没做/待判断的默认不勾选；取消勾选的题不进题库，还留在这批识别结果里，确认后仍可勾选录入，或点“取消录入”删掉。只看错题只隐藏卡片、不改勾选；全选点一下全选、再点一下只留错题。点“取消录入”放弃这批，不入库、不留卡。</p>`:'';
       box.innerHTML=bar+qs.map((q,i)=>isUnconfirmed(q)?draftCard(q,i):qCard(q,false,true)).join('')+note;
       tex(box); updateConfirmBtn(); return; } }
   if(sum) sum.innerHTML='';
@@ -1010,7 +1018,7 @@ async function cancelBatchEntry(){
   show('home'); loadHome(); loadSubject(curSubject); }
 function qStatusLabel(q){ if(q.recognition_status==='failed') return '识别失败';
   if(q.recognition_status==='confirmed'||q.recognition_status==='mastered') return q.collection_status==='collected'?'正式':'待审核';
-  return '草稿'; }
+  return '未入库'; }
 // 未确认 = 还没正式收录（待家长确认）：草稿/失败/待人工切题都在内；
 // 学科页 /api/questions 全量返回这些题，卡片上直接确认或删除，不再经过待审校页。
 function isUnconfirmed(q){ return q.collection_status!=='collected'||(q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered'); }
@@ -1741,7 +1749,10 @@ async function testRecognize(btn){ const f=$('test-recog-file'); if(!f||!f.files
 // 测完先贴 AI 原文（原样，不加工、不摘要），再贴解析后的卡片（只原样呈现，不评判缺不缺字段）。
 async function testPaperPrompt(btn,useSample){ const ta=$('prompt-paper'); if(!ta){ alert('整页提示词还没加载出来，稍等再试'); return; }
   const f=$('prompt-paper-test-file');
-  if(!useSample&&(!f||!f.files.length)){ alert('请先选一张试卷图，或点“用示例图测”'); return; }
+  // 2026-12-06 Tristan 报：没选图点“上传并测一张图”只弹 alert 就没了；
+  // 说明文案与后端口径都是“不选就用语文示例图”，后端 file=None 时本来就走示例图，
+  // 只是前端 alert+return 把路拦了。修法：没选图就自动当示例图测，不弹 alert。
+  if(!useSample&&(!f||!f.files.length)) useSample=true;
   const box=$('prompt-paper-test-result'); if(box) box.innerHTML='<p class="muted">正在识别…（整页识别最多约 150 秒）</p>';
   await withBtn(btn,async()=>{ const fd=new FormData();
     fd.append('task_instruction',ta.value);
@@ -2147,7 +2158,7 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   const hasText=(q.question_text||'').trim()||(q.student_answer||'').trim();
   draftCache[id]=q;
   return `<div class="card" id="draft-${id}" data-batch-wrong="${wrong?'1':'0'}"><div style="display:flex;gap:8px;justify-content:space-between;align-items:center"><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:#14532d;font-weight:700;flex:1"><input type="checkbox" class="draft-check" data-qid="${id}" ${wrong?'checked':''} ${hasText?'':'disabled'} onchange="updateConfirmBtn()" style="width:auto;margin:0"> 录入这道题（第 ${idx+1} 道）${wtag}</label><button class="ghost sm" id="draft-edit-btn-${id}" onclick="toggleDraftEdit(${id})">编辑</button></div>
-  <h3>${failed?'<span class="warn">AI 识别失败或未填 Key，请手动填</span>':q.needs_manual_crop?'待人工切题：还没切出单题原图':hasText?'草稿，录入直接入库':'单题草稿（只有图，还没识别出文字）'}</h3>
+  <h3>${failed?'<span class="warn">AI 识别失败或未填 Key，请手动填</span>':q.needs_manual_crop?'待人工切题：还没切出单题原图':hasText?'未入库的卡，录入直接入库':'单题未入库卡（只有图，还没识别出文字）'}</h3>
   <div id="draft-view-${id}">${draftViewHtml(q)}</div>
   <div id="draft-edit-${id}" style="display:none">
   <label class="req">题目</label><textarea id="d-q-${id}" rows="2" oninput="syncMathPreview(this,'mp-q-${id}')">${esc(q.question_text||'')}</textarea>${mathPreview('mp-q-'+id,q.question_text)}
@@ -2174,7 +2185,7 @@ let failedUploads=[];
 function renderUploadFeedback(failures,sources,notices){ const el=$('subject-feedback'); if(!el) return;
   let html='';
   if(notices && notices.length) html+=notices.map(n=>`<div class="card"><p>${esc(n)}</p></div>`).join('');
-  if(failures && failures.length) html+=failures.map(f=>`<div class="card"><p class="warn">${esc(f.name)} 上传失败：${esc(f.msg)}，其他张不受影响。</p><button class="ghost" onclick="retryFailedUpload(${f.retryIdx},this)">重试识别</button> <span class="muted">点重试识别，用同一张图再认一次，不用重新拍。</span>${f.is504?'':`<label class="req">手动录入题目</label><input class="m-q" placeholder="把这道题的题干打进来"><label class="req">正确答案</label><input class="m-a" placeholder="正确答案"><button class="ghost" onclick="manualAdd(this)">手动录入这道题</button> <span class="muted">只建一条有题干的草稿，空题不建库。</span>`}</div>`).join('');
+  if(failures && failures.length) html+=failures.map(f=>`<div class="card"><p class="warn">${esc(f.name)} 上传失败：${esc(f.msg)}，其他张不受影响。</p><button class="ghost" onclick="retryFailedUpload(${f.retryIdx},this)">重试识别</button> <span class="muted">点重试识别，用同一张图再认一次，不用重新拍。</span>${f.is504?'':`<label class="req">手动录入题目</label><input class="m-q" placeholder="把这道题的题干打进来"><label class="req">正确答案</label><input class="m-a" placeholder="正确答案"><button class="ghost" onclick="manualAdd(this)">手动录入这道题</button> <span class="muted">只建一条有题干的未入库卡，空题不建库。</span>`}</div>`).join('');
   if(sources && sources.length) html+=sources.map((s,i)=>manualCropCard(s.source_image,s.subject,i)).join('');
   el.innerHTML=html; tex(el);
   if(html) _showEntryResults(); // 反馈写进 #subject-feedback，它藏在 #entry-results 里，不展开写了也看不见（2026-12-05 确认即回退 bug 同类）
@@ -2262,7 +2273,7 @@ async function manualAdd(btn){ const card=btn.closest('.card'); if(!card) return
   if(card) card.remove(); updateConfirmBtn(); }); }  // 手动录入的草稿只进本批视图
 async function confirmSelected(){ const checked=[...document.querySelectorAll('.draft-check:checked')].map(x=>+x.dataset.qid);
   if(!checked.length) return; const btn=$('btn-confirm-selected'); if(btn) btn.disabled=true;
-  let ok=0; const failed=[]; const hints=[];
+  let ok=0; const failed=[]; const hints=[]; let confirmedIds=[];
   // 2026-12-04 修串行卡顿：以前逐道 GET 最新值 + POST 确认，31 道 = 62 次请求；
   // 现最新值 5 路并行拉（本地读库很快），确认一次调批量接口。
   const freshList=await mapCapped(checked,async(id)=>{ try{ return await api(`/api/questions/${id}?profile=${pid}`); }catch(e){ return null; } },5);
@@ -2270,16 +2281,25 @@ async function confirmSelected(){ const checked=[...document.querySelectorAll('.
   checked.forEach((id,i)=>{ try{ items.push({id,...confirmBodyFor(id,freshList[i])}); }catch(e){ failed.push({id,msg:e.message}); } });
   if(items.length){
     try{ const r=await api('/api/questions/batch-confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,items})});
-      ok=(r.confirmed||[]).length;
+      ok=(r.confirmed||[]).length; confirmedIds=(r.confirmed||[]).slice();
       (r.failed||[]).forEach(f=>failed.push({id:f.id,msg:f.reason}));
       (r.confirm_hints||[]).forEach(h=>hints.push(h));
       (r.duplicate_warnings||[]).forEach(w=>hints.push(w));
       (r.confirmed||[]).forEach(id=>{ const card=$('draft-'+id); if(card) card.remove(); });
     }catch(e){ items.forEach(it=>failed.push({id:it.id,msg:e.message})); } }
   const el=$('subject-feedback');
-  if(el && failed.length) el.insertAdjacentHTML('beforeend', failed.map(f=>`<div class="card"><p class="warn">第 ${f.id} 题确认失败：${esc(f.msg)}，已保留草稿，可改好再确认。</p></div>`).join(''));
-  if(el && ok) el.insertAdjacentHTML('beforeend',`<div class="card"><p>已入库 ${ok} 道，科目：${esc(curSubject)}，孩子：${esc(entryChildName())}。${hints.length?'<br>'+hints.map(h=>esc(h)).join('<br>'):''}${checked.length-ok?('另 '+(checked.length-ok)+' 道确认失败，已保留。'):''}未勾选的题仍留在草稿里，不进题库。</p></div>`);
-  updateConfirmBtn(); clearBatchView(); loadHome(); loadSubject(curSubject); }
+  if(el && failed.length) el.insertAdjacentHTML('beforeend', failed.map(f=>`<div class="card"><p class="warn">第 ${f.id} 题确认失败：${esc(f.msg)}，已保留，可改好再确认。</p></div>`).join(''));
+  // 2026-12-06 修“未勾选的题仍留在草稿里”：旧文案是假的——旧代码 confirm 后
+  // 直接 clearBatchView()，学科页只显本批、管理页只显已入库，未勾选的题在库里
+  // 留着却在哪都找不回来（没删，也不在识别结果区）；且全勾选时根本没有未勾选
+  // 的题，那句话也照写。现改成：还剩未确认的就留在本批视图里继续显示，可再
+  // 勾选录入或点取消录入删掉；全部处理完才清视图。提示只在真有未勾选时才写那句。
+  const remaining=(lastBatchIds||[]).filter(id=>!confirmedIds.includes(id));
+  const unchecked=Math.max(0,(lastBatchIds||[]).length-checked.length);
+  if(el && ok) el.insertAdjacentHTML('beforeend',`<div class="card"><p>已入库 ${ok} 道，科目：${esc(curSubject)}，孩子：${esc(entryChildName())}。${hints.length?'<br>'+hints.map(h=>esc(h)).join('<br>'):''}${checked.length-ok?('另 '+(checked.length-ok)+' 道确认失败，已保留在这批识别结果里，可改好再确认。'):''}${unchecked?('未勾选的 '+unchecked+' 道题还在这批识别结果里，不进题库，可继续勾选录入，或点“取消录入”删掉。'):''}</p></div>`);
+  updateConfirmBtn();
+  if(remaining.length) lastBatchIds=remaining; else clearBatchView();
+  loadHome(); loadSubject(curSubject); }
 async function loadVersion(){ try{ const r=await fetch('/api/health'); const h=await r.json();
   const t=`错题轻记 v${h.version} · 发布于 ${h.released_at}`;
   const f=$('version-line'); if(f) f.textContent=t;

@@ -260,3 +260,66 @@ def test_frontend_latex_preview_in_draft_card():
     assert "tex(r); reviewUpdateNav(); }" in html  # renderReviewQuestion
     assert "tex($('sec-manage'))" in html
     assert "tex(page); window.scrollTo(0,0)" in html  # mgShowDetail 详情单独页
+
+
+# 2026-12-06 16:28 Tristan 报：Q14 识别结果卡（矩形 ABCD）正确答案框
+# \(\frac{1}{5}\)（或 0.2）、题目解析整段 \(\triangle ABD\)、\(\sqrt{2^2+4^2}\)、
+# \(\frac{2}{\sqrt{5}}\) 全是 LaTeX 原文没渲染；题目知识点/错因/配图文字正常。
+# 根因（jsdom + 真 KaTeX 0.16.11 复现确认）：draftCard/ansPair/explLine 本来就走
+# mathHtml、renderSubjectList 后也调了 tex(box)，库进来时 7 处公式全渲染；
+# 库没进来时 tex() 静默跳过、整卡全是原文——而 KaTeX 只来自 jsdelivr CDN，
+# CDN 一次加载失败就全站遭殃。12-05 只补了 \(...\)/\[...\] 定界符，没动这个
+# 单点故障，所以同一道 Q14 又报一次。修法：KaTeX 本地化 + tex() 有界重试，
+# 不改解析/存储、不改 AI 文本。
+def test_katex_is_vendored_locally_not_cdn():
+    """KaTeX 不再走 CDN：index.html 只引本地 /static/katex/，jsdelivr 零引用；
+     vendored 文件齐全（js/css/字体），css 引的 60 个字体文件一个不少；
+    与 CDN 同版本 0.16.11。"""
+    base = os.path.dirname(os.path.dirname(__file__))
+    html = open(os.path.join(base, "static/index.html"), encoding="utf-8").read()
+    assert "cdn.jsdelivr.net" not in html
+    assert "jsdelivr" not in html
+    assert 'href="/static/katex/katex.min.css"' in html
+    assert 'src="/static/katex/katex.min.js"' in html
+    assert 'src="/static/katex/contrib/auto-render.min.js"' in html
+    for rel in ("static/katex/katex.min.js", "static/katex/katex.min.css",
+                "static/katex/contrib/auto-render.min.js"):
+        p = os.path.join(base, rel)
+        assert os.path.isfile(p) and os.path.getsize(p) > 1000, rel
+    css = open(os.path.join(base, "static/katex/katex.min.css"), encoding="utf-8").read()
+    import re
+    refs = sorted(set(re.findall(r"url\((fonts/[^)]+)\)", css)))
+    assert len(refs) == 60, refs
+    for r in refs:
+        assert os.path.isfile(os.path.join(base, "static/katex", r)), r
+    assert "0.16.11" in open(os.path.join(
+        base, "static/katex/katex.min.js"), encoding="utf-8").read(), \
+        "vendored katex.min.js must be 0.16.11, same as the CDN version it replaces"
+    ar = open(os.path.join(base, "static/katex/contrib/auto-render.min.js"),
+               encoding="utf-8").read()
+    assert "renderMathInElement" in ar
+
+
+def test_static_mount_serves_vendored_katex():
+    """/static 挂载真的把本地 KaTeX 吐出来：js/css/字体都 200，
+    auto-render 里有 renderMathInElement，css 里有 .katex。"""
+    for url, needle in (
+            ("/static/katex/katex.min.js", "katex"),
+            ("/static/katex/contrib/auto-render.min.js", "renderMathInElement"),
+            ("/static/katex/katex.min.css", ".katex"),
+            ("/static/katex/fonts/KaTeX_Main-Regular.woff2", None)):
+        r = client.get(url)
+        assert r.status_code == 200, (url, r.status_code)
+        if needle:
+            assert needle in r.text, url
+    assert client.get("/static/katex/nope.js").status_code == 404
+
+
+def test_tex_retries_when_katex_not_loaded_yet():
+    """tex() 库没进来时不再静默丢弃：晚点补试（最多 2 次），
+    仍没进来才留原文；重试有上限，不会无限循环。"""
+    html = open(os.path.join(os.path.dirname(os.path.dirname(__file__)),
+                             "static/index.html"), encoding="utf-8").read()
+    assert "function tex(el,attempt)" in html
+    assert "setTimeout(()=>{ try{ if(el.isConnected!==false) tex(el,(attempt||0)+1); " in html
+    assert "if((attempt||0)<2)" in html

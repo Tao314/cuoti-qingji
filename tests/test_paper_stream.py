@@ -362,6 +362,66 @@ def test_paper_recognize_once_all_unparseable_still_fails(monkeypatch, tmp_path)
                                     "api_key": "k", "vision_model": "deepseek-flash"}))
 
 
+def test_paper_empty_raw_fails_as_empty_not_json(monkeypatch, tmp_path):
+    """2026-12-06 16:45 Tristan 报：整页识别红字“LLM 返回不是 JSON
+    （前 100 字：''）”。模型根本没回内容（空串）时，错不在 JSON——
+    JSON 只是 # 之后的兜底；报错必须说“没有返回任何内容”，不许再提 JSON。"""
+    async def fake_fallback(messages, config, total_timeout, **kw):
+        return "", "deepseek-flash"
+
+    monkeypatch.setattr(llm_mod, "_vision_with_fallback", fake_fallback)
+    with pytest.raises(llm_mod.LLMError) as ei:
+        asyncio.run(llm_mod.vision_recognize_paper(
+            _img(tmp_path), config={"provider": "deepseek", "base_url": "x",
+                                    "api_key": "k", "vision_model": "deepseek-flash"}))
+    assert "没有返回任何内容" in str(ei.value)
+    assert "不是 JSON" not in str(ei.value)
+
+
+def test_paper_unparseable_raw_fails_without_blaming_json(monkeypatch, tmp_path):
+    """有输出但 #/JSON/题号都切不出题：报错说“没有识别出题目”，
+    不许再把 JSON 当整页成败判据（“不是 JSON”不许出现）。"""
+    async def fake_fallback(messages, config, total_timeout, **kw):
+        return "今天天气不错，适合出去玩。", "deepseek-flash"
+
+    monkeypatch.setattr(llm_mod, "_vision_with_fallback", fake_fallback)
+    with pytest.raises(llm_mod.LLMError) as ei:
+        asyncio.run(llm_mod.vision_recognize_paper(
+            _img(tmp_path), config={"provider": "deepseek", "base_url": "x",
+                                    "api_key": "k", "vision_model": "deepseek-flash"}))
+    assert "没有识别出题目" in str(ei.value)
+    assert "不是 JSON" not in str(ei.value)
+
+
+def test_vision_fallback_blank_content_tries_next_model(monkeypatch):
+    """模型回空串不当成功：换下一个模型再试（流式版空流换模型同款处理）；
+    都空才报“没有返回内容”，不报超时、不限流、不报 JSON。"""
+    calls = []
+
+    async def fake_call(model, *a, **kw):
+        calls.append(model)
+        if model == GLM_CFG["vision_model"]:
+            return ""
+        return HASH_2CARDS
+
+    monkeypatch.setattr(llm_mod, "_call", fake_call)
+    content, used = asyncio.run(llm_mod._vision_with_fallback(
+        [], GLM_CFG, total_timeout=30, max_models=2))
+    assert content == HASH_2CARDS
+    assert used != GLM_CFG["vision_model"]
+    assert calls[0] == GLM_CFG["vision_model"]
+
+    async def fake_call_all_blank(model, *a, **kw):
+        return ""
+
+    monkeypatch.setattr(llm_mod, "_call", fake_call_all_blank)
+    with pytest.raises(llm_mod.LLMError) as ei:
+        asyncio.run(llm_mod._vision_with_fallback(
+            [], GLM_CFG, total_timeout=30, max_models=2))
+    assert "没有返回内容" in str(ei.value)
+    assert "不是 JSON" not in str(ei.value)
+
+
 def test_hash_parser_accepts_double_hash_markers():
     """容忍 markdown 二级标题写法："## 卡号：1" / "## 题目" 也认作字段标记；
     "## 一、…"这种章节标题仍跳过。"""

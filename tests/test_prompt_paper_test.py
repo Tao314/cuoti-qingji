@@ -262,3 +262,13 @@ def test_paper_test_frontend_block_exists():
     assert 'id="prompt-paper-test-result"' in html
     assert "AI 原文" in html
     assert "testPaperPrompt" in html
+
+
+def test_paper_test_no_file_falls_back_to_sample_instead_of_alert():
+    """2026-12-06 16:37 Tristan 报：没选图点“上传并测一张图”只弹 alert 就没了；
+    说明文案（不选就用语文示例图）与后端（file=None 走示例图）本来就是自动
+    用示例图，只前端 alert+return 把路拦了。修后：没选图自动当示例图测，
+    不再弹那个 alert、不再 return。"""
+    html = open(os.path.join(BASE, "static", "index.html"), encoding="utf-8").read()
+    assert "请先选一张试卷图" not in html
+    assert "if(!useSample&&(!f||!f.files.length)) useSample=true;" in html

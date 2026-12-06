@@ -514,6 +514,7 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
     extra_body = _thinking_extra_body(config, thinking)
     deadline = time.monotonic() + total_timeout
     last_err = None
+    empty_models = 0  # 回空内容的模型数（全空时报“没有返回内容”，不报超时/限流）
     for model in chain:
         remaining = deadline - time.monotonic()
         if remaining <= 1:
@@ -537,9 +538,19 @@ async def _vision_with_fallback(messages, config, total_timeout, max_models=None
             last_err = e
             logger.warning("视觉模型 %s 限流 429，换下一个模型再试：%s", model, e)
             continue
+        if not (content or "").strip():
+            # 模型回了空内容（content 是空串、不是 None，_call 不拦）：
+            # 当作该模型没返回，走下一个模型；流式版同款处理（空流换模型）。
+            # 别把空串当成功往下传，否则解析侧只能报一句错的“不是 JSON”
+            # （2026-12-06 整页识别红字实报，前 100 字 ''）。
+            empty_models += 1
+            logger.warning("视觉模型 %s 返回空内容，换下一个模型再试", model)
+            continue
         if model != chain[0]:
             logger.info("视觉兜底成功，用到的模型：%s（主模型 %s 限流）", model, chain[0])
         return content, model
+    if empty_models and empty_models >= len(chain):
+        raise LLMError("视觉模型没有返回内容（输出为空），请点重试识别，不要重新拍")
     if last_err is not None:
         raise LLMError(f"视觉模型全部限流（{len(chain)} 个都 429：{'、'.join(chain)}）：{last_err}")
     raise LLMError(f"视觉调用超时（{total_timeout:g} 秒内未完成），请点重试识别，不要重新拍")
@@ -1727,7 +1738,15 @@ def _paper_items_from_raw(raw, error_types=None):
                 # 摘录再列题号），按题号切卡；切不出才判整页失败。
                 free_items = _parse_free_text_paper(raw)
                 if not free_items:
-                    raise
+                    # 全部解析路都空手：错不在 JSON——JSON 只是 # 之后的兜底，
+                    # 别再原样抛 _parse_json 的“LLM 返回不是 JSON”（2026-12-06
+                    # 整页识别红字实报，前 100 字还是 ''，因为模型根本没回内容）。
+                    # 空输出和“有输出但切不出题”是两种情况，分开说。
+                    if not (raw or "").strip():
+                        raise LLMError("模型没有返回任何内容（输出为空），请点“重试识别”再试一次，不要重新拍")
+                    raise LLMError(
+                        "AI 返回的内容里没有识别出题目（已试 #卡号、JSON、题号切分）"
+                        f"（前 100 字：{raw[:100]!r}），请点“重试识别”或手动填写")
                 items = [it for it in (_normalize_recognize_item(x, error_types) for x in free_items) if it]
                 top_warnings = [f"AI 未按 #卡号 格式回卡片，已按题号切出 {len(items)} 道，"
                                 "仅含题干，答案/判对请家长核对补填"]
@@ -1832,7 +1851,7 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     识别出几道就返回几道，最多 PAPER_MAX_QUESTIONS=50 道，超过在
     recognition_warnings 里明说，不静默截断。
     返回 {"questions": [...], "recognition_warnings": [...], "ai_raw_json": raw,
-    "vision_model_used": model}。一道可用题都没有、JSON 解析失败、超时/
+    "vision_model_used": model}。一道可用题都没有、解析失败、超时/
     限流都抛 LLMError，调用方按识别失败处理（只留一张失败卡，不建空题）。
     解析顺序（2026-12-05 20:10 Tristan 定：# 是主路，JSON 只作 fallback）：
     先按 # 标记切自由文本（_parse_hash_paper，AI 输出不再保证是干净 JSON）；
