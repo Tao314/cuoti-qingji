@@ -205,14 +205,14 @@ error_type 只能从错因分类清单里选一个最贴合的，选不出来写
 
 RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 
-# 整页识别提示词（Tristan 2026-12-06 01:16 给的最终版原文，一字不改存这里，
-# 取代 2026-12-06 00:44 那版）。01:16 版相对 00:44 版三处变化：① #题目加了
-# “如果小题与小题之间没有（关联性），则无需把它们放在同一张卡里。同一题卡内
-# 的题目必须要有连贯性。”；② 字段顺序变了：#错因 提前到 #批复 后面，
-# #题目解析、#题目知识点 在最后，且 #题目知识点 只在答错时填；③ #知识点
-# 这一头没了（其内容由 #题目知识点 接过去，只在答错时填）。提示词里共 9 个
-# # 字段头；卡片内部仍保留 knowledge_points 字段（解析 #知识点 的旧回复/
-# JSON 备选时用，不删字段、不改数据，只改顺序）。
+# 整页识别提示词（Tristan 2026-12-06 10:59 给的新版原文，一字不改存这里，
+# 取代 2026-12-06 01:16 那版）。10:59 版相对 01:16 版四处变化：① 开头加
+# “建卡的格式务必遵循下方格式”；② #题目解析改成“深入浅出的解析这道题目
+# 应该怎么做，要注意什么，有什么坑”；③ #题目知识点改成“指出本题的相关
+# 知识点，公式，句法语法”，且不再只在答错时填，每题都填；④ 建完卡后加
+# “再次核查卡片格式”。另：“如果小题与小题之间没有”去掉了（关联性）括号。
+# 提示词里共 9 个 # 字段头；卡片内部仍保留 knowledge_points 字段（解析
+# #知识点 的旧回复/JSON 备选时用，不删字段、不改数据，只改顺序）。
 # 注意（2026-12-06 00:45 Tristan 定）：这只是提示词给 AI 的规则，AI 自己
 # 按这个规则出卡；系统不合卡——AI 拆成几张就建几张、合成一张就建一张，
 # 原样呈现、不改、不合。只换提示词原文，不加任何系统侧合卡逻辑。
@@ -228,19 +228,19 @@ RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 # 后缀、没有示例。PAPER_FORMAT_PROMPT 已删，vision_recognize_paper 只发
 # 一条 user 消息（原文 + 原图），解析走 _parse_hash_paper（# 标记切字段），
 # JSON 只作备选。
-PAPER_TASK_PROMPT = """你是资深的中小学教师，获取图片上的所有文字图片信息并摘录，获取后，再次对照图片核查，如果有遗漏，将信息补全。然后识别孩子的答案，并给出每道题的正确答案，判断孩子的作业是否正确，并按照下方格式给每道题建立题卡，无论孩子的答案对错，都需要建卡，建卡的顺序要按照图片上的文字顺序来，题号必须和图片上的题号一致
+PAPER_TASK_PROMPT = """你是资深的中小学教师，获取图片上的所有文字图片信息并摘录，获取后，再次对照图片核查，如果有遗漏，将信息补全。然后识别孩子的答案，并给出每道题的正确答案，判断孩子的作业是否正确，并按照下方格式给每道题建立题卡，无论孩子的答案对错，都需要建卡，建卡的顺序要按照图片上的文字顺序来，题号必须和图片上的题号一致，建卡的格式务必遵循下方格式。
 
 #卡号，这个是我们自己的编号，从1开始按顺序计数，每张卡一个号码
-#题目，务必包含题目编号前的描述性文字，以及本身的题目和所有候选项，包括本大题下所有的小题，此外，如果几道题目有关联性，那么它们算作一道题目，属于同一大题的不同小题都要放在一起，属于同一题卡。如果小题与小题之间没有（关联性），则无需把它们放在同一张卡里。同一题卡内的题目必须要有连贯性。
+#题目，务必包含题目编号前的描述性文字，以及本身的题目和所有候选项，包括本大题下所有的小题，此外，如果几道题目有关联性，那么它们算作一道题目，属于同一大题的不同小题都要放在一起，属于同一题卡。如果小题与小题之间没有，则无需把它们放在同一张卡里。同一题卡内的题目必须要有连贯性。
 #配图
 #孩子的手写答案
 #这道题的正确答案
 #批复，给出“正确”或者“做错了”，或者“没做”
 #错因，如果孩子答案错误，指出错误原因，如果正确，此处留空
-#题目解析
-#题目知识点，如果孩子答案错误，指出本题的相关知识点
+#题目解析，深入浅出的解析这道题目应该怎么做，要注意什么，有什么坑
+#题目知识点，指出本题的相关知识点，公式，句法语法
 
-建完卡后，再次核图片，统计题目数量，对比卡片数量，是否有遗漏，再次核对孩子的答案与正确答案，如有误判，按错题卡格式，用相同卡号再次创建卡片
+建完卡后，再次核图片，统计题目数量，对比卡片数量，是否有遗漏，再次核对孩子的答案与正确答案，再次核查卡片格式，还有题目如有误判，按错题卡格式，用相同卡号再次创建卡片
 
 最后，统计卡片数量，相同的题卡有更新的只算一张卡。"""
 
@@ -1048,7 +1048,7 @@ def _normalize_recognize_item(data, error_types=None):
     （调用方按无配图处理，不拿整页图冒充）；figure_bboxes 是多张配图区域
     列表（#配图 里多个 [x,y,w,h] 时），合法的才留，最多 5 个。
     新字段（2026-12-05 整页 # 格式）：explanation（题目解析，每道都有）、
-    topic_knowledge_points（题目知识点，2026-12-06 01:16 版起只在答错时填，
+    topic_knowledge_points（题目知识点，2026-12-06 10:59 版起每题都填，
     最多 3 个，不走知识库匹配）、figure_text（配图文字，原样存）。
     没写答案（student_answer 为空）时 answer_status 一律记 not_applicable。"""
     if isinstance(data, dict) and isinstance(data.get("questions"), list):
@@ -1687,7 +1687,12 @@ def _salvage_questions_array(raw):
 # 整页识别发给模型的 user 消息（2026-12-05 Tristan 定）：就是他那版原文，
 # 一字不改，不加科目/年级后缀、不加任何补充说明。subject/grade 参数保留
 # 兼容旧调用，但不再拼进消息——发给 AI 的只有原文 + 原图。
-def _paper_user_text(subject="", grade=""):
+# task_instruction 只有提示词测试（POST /api/prompts/paper/test）会传：
+# 家长在设置页改完提示词、还没保存也能直接测，测的那次就发改过的文本
+# （一字不改、不加任何补充）；生产录入不传，走默认原文。
+def _paper_user_text(subject="", grade="", task_instruction=None):
+    if task_instruction and str(task_instruction).strip():
+        return str(task_instruction)
     return PAPER_TASK_PROMPT
 
 
@@ -1767,7 +1772,8 @@ def _paper_items_from_raw(raw, error_types=None):
     return items[:PAPER_MAX_QUESTIONS], top_warnings
 
 
-async def _paper_recognize_once(data, mime, cfg, timeout, error_types=None):
+async def _paper_recognize_once(data, mime, cfg, timeout, error_types=None,
+                               task_instruction=None):
     """整页识别的一次视觉调用：只发一条 user 消息（Tristan 原文 + 原图，
     2026-12-05 定：不发 system 消息，不拼错因清单、候选知识点、格式约束、
     科目/年级后缀、示例——发给 AI 的只有他那版原文）。
@@ -1784,7 +1790,7 @@ async def _paper_recognize_once(data, mime, cfg, timeout, error_types=None):
     （_parse_free_text_paper）；全部切不出才按解析失败抛。
     返回 (items, warnings, raw, model_used)。"""
     b64 = base64.b64encode(data).decode()
-    user_text = _paper_user_text()
+    user_text = _paper_user_text(task_instruction=task_instruction)
     provider = ((cfg or {}).get("provider") or PROVIDER).lower()
     img_ref = {"url": f"data:{mime};base64,{b64}"}
     if provider == "deepseek":
@@ -1810,13 +1816,14 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     """第二个录入接口：整页识别。拿一张整页试卷图，原图直接传给 AI
     （2026-12-04 23:52 Tristan 定：不要处理任何图片，不切、不缩、不转、
     不裁），一次认出里面所有题目，不框题目区域：题目、配图、孩子答案、
-    正确答案、批复（正确/做错了/没做）、错因和题目知识点（只在答错时给）
+    正确答案、批复（正确/做错了/没做）、错因和题目知识点（每题都给）
     都由视觉一次给；不补步骤。同一大题内多个有关联的小题放在一起算一道题；
     无论对错都要建卡。
     发给 AI 的只有 Tristan 的提示词原文（PAPER_TASK_PROMPT，一字不改）+
     原图（2026-12-05 00:46 定）：不发 system 消息，不拼错因清单、候选知识
-    点、格式约束、科目/年级后缀、示例；设置页里改过的 paper 任务说明也不
-    生效（task_instruction 参数保留兼容调用方，但不进消息）。
+    点、格式约束、科目/年级后缀、示例；生产录入不传 task_instruction，走
+    默认原文。只有提示词测试（POST /api/prompts/paper/test）会显式传
+    task_instruction，测的那次就发那段文本（同样一字不改、不加补充）。
     逐题规范化复用
     _normalize_recognize_item（和单题同一套校验）；题干答案双空的题丢掉，
     识别出几道就返回几道，最多 PAPER_MAX_QUESTIONS=50 道，超过在
@@ -1853,7 +1860,8 @@ async def vision_recognize_paper(image_path, subject="", grade="", config=None,
     try:
         items, all_warnings, raw, model_used = await _paper_recognize_once(
             data, mime, cfg,
-            timeout=PAPER_VISION_TIMEOUT, error_types=error_types)
+            timeout=PAPER_VISION_TIMEOUT, error_types=error_types,
+            task_instruction=task_instruction)
     except Exception:
         _log_prompt_call("paper", cfg.get("vision_model", ""), False)
         raise

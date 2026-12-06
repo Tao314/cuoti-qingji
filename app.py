@@ -713,6 +713,88 @@ def _seed_error_types(c):
                   (name, 1 if name == "待判断" else 0, i + 1, desc, ex))
 
 
+# 旧 7 类 → 新 10 类（2026-12-06 迁移；映射就是 _classify_error_type(旧名)
+# 按默认 10 类算出的结果，与上面注释一致；概念不清本身就是新类，不在表里）：
+# 知识遗忘→公式规则不熟（命中“遗忘”）、方法错误→方法不会（命中“方法”）、
+# 审题错误→审题理解错误（命中“审题”）、计算错误→计算操作错误（命中“计算”）、
+# 表达错误→书写表达错误（命中“表达”）、粗心失误→注意检查不足（命中“粗心”）。
+_LEGACY_ERROR_TYPE_MAP = {
+    "知识遗忘": "公式规则不熟",
+    "方法错误": "方法不会",
+    "审题错误": "审题理解错误",
+    "计算错误": "计算操作错误",
+    "表达错误": "书写表达错误",
+    "粗心失误": "注意检查不足",
+}
+
+
+def _migrate_error_types_legacy(c):
+    """旧 7 类 → 新 10 类，一次性幂等迁移（2026-12-06 Tristan 定）：
+    根因——12-04 之前旧 7 类名若还留在 error_types 表里，_seed_error_types
+    只在表空时播种、从不改名，_classify_error_type 里 `if name not in
+    allowed: continue` 会把新 10 类全跳过，AI 只给了错因文字的卡全落到
+    待判断。启动时做三件事：① error_types 表里的旧名重命名到新名（新名
+    已在表里时先把题迁过去再删旧行，保留新行的解释/案例）；② 已入库题的
+    error_type / error_type_secondary / ai_error_type 里的旧名同步改名，
+    次错因撞上主错因的清掉；③ 补齐新 10 类 + 待判断里缺的行（旧 7 类只
+    覆盖新 10 类中的 7 类，知识点遗漏/知识迁移困难/思路判断错误没有旧名
+    可改），并把默认行的顺序归位（旧表“待判断”是第 8 位，新表是第 11 位）。
+    ③ 只在表里真有旧名时做，新表里家长删过的分类不复活。已是新表的库：
+    无旧名、无缺行，全程 no-op，可重复跑；只改名，不重算任何一题的分类
+    （待判断的行不动，等家长核对）。"""
+    try:
+        rows = c.execute("SELECT * FROM error_types").fetchall()
+    except Exception:
+        return
+    names = {r["name"] for r in rows}
+    found_legacy = any(old in names for old in _LEGACY_ERROR_TYPE_MAP)
+    new_order = {n: i + 1 for i, (n, _d, _e) in enumerate(DEFAULT_ERROR_TYPES)}
+    new_desc = {n: d for n, d, _e in DEFAULT_ERROR_TYPES}
+    new_ex = {n: e for n, _d, e in DEFAULT_ERROR_TYPES}
+    for old, new in _LEGACY_ERROR_TYPE_MAP.items():
+        if old not in names:
+            continue
+        if new in names:
+            # 新行已在：题先迁过去，旧行再删，新行的解释/案例不动。
+            for col in ("error_type", "error_type_secondary", "ai_error_type"):
+                c.execute(f"UPDATE questions SET {col}=? WHERE {col}=?", (new, old))
+            c.execute("DELETE FROM error_types WHERE name=?", (old,))
+        else:
+            # 旧行原地改名：新名的位置/解释/案例以新清单为准（旧行早于
+            # 分类编辑功能，其文字描述的是旧类，留着会误导）。
+            c.execute("UPDATE error_types SET name=?, sort_order=?, is_pending=0,"
+                      " description=?, example=? WHERE name=?",
+                      (new, new_order[new], new_desc[new], new_ex[new], old))
+        names.discard(old)
+        names.add(new)
+    if found_legacy:
+        # 只在真有旧名时补齐 + 归一顺序：旧 7 类只覆盖新 10 类中的 7 类，
+        # 知识点遗漏/知识迁移困难/思路判断错误没有旧名可改；旧表里“待判断”
+        # 的 sort_order 是 8，新表里是 11，也一并归位。只在真有旧名时做——
+        # 新表里家长删过的分类不复活，也不改写现有顺序。
+        for i, (name, desc, ex) in enumerate(DEFAULT_ERROR_TYPES):
+            c.execute("INSERT OR IGNORE INTO error_types "
+                      "(name, is_pending, sort_order, description, example) VALUES (?,?,?,?,?)",
+                      (name, 1 if name == "待判断" else 0, i + 1, desc, ex))
+        for i, (name, _d, _e) in enumerate(DEFAULT_ERROR_TYPES):
+            c.execute("UPDATE error_types SET sort_order=?, is_pending=? WHERE name=?",
+                      (i + 1, 1 if name == "待判断" else 0, name))
+        # 默认行里解释/案例空的填默认值（概念不清不在改名表里，旧行空着就
+        # 留空了；有文字的不动，家长改过的不覆盖）。
+        for name, desc, ex in DEFAULT_ERROR_TYPES:
+            c.execute("UPDATE error_types SET description=? WHERE name=? AND TRIM(COALESCE(description,''))=''",
+                      (desc, name))
+            c.execute("UPDATE error_types SET example=? WHERE name=? AND TRIM(COALESCE(example,''))=''",
+                      (ex, name))
+    # 已入库题里的旧名同步改名（表里已无旧名时也跑：题里可能残留旧名）。
+    for old, new in _LEGACY_ERROR_TYPE_MAP.items():
+        for col in ("error_type", "error_type_secondary", "ai_error_type"):
+            c.execute(f"UPDATE questions SET {col}=? WHERE {col}=?", (new, old))
+    # 次错因改名后撞上主错因的清掉（与删分类时的规则一致）。
+    c.execute("UPDATE questions SET error_type_secondary=''"
+              " WHERE error_type_secondary<>'' AND error_type_secondary=error_type")
+
+
 def _check_error_type(v, c=None, *, allow_pending=True):
     """错因校验（以库里分类为准）：空=未填；清单里的值原样；不在清单里的
     （AI/旧值/手填错别字）归待判断，不 400 拦住入库，原文另存 error_reason。"""
@@ -1639,6 +1721,7 @@ def init_db():
                       (json.dumps(default_subjects_for_grade("小学四年级"), ensure_ascii=False),))
         _seed_prompt_configs(c)
         _seed_kp_library(c)
+        _migrate_error_types_legacy(c)
         _seed_error_types(c)
         # 知识点库元信息：INSERT OR IGNORE 只在新库生效，老库用 upsert 跟进
         # 版本（阶段三 seed-3：手工种子 + cn-math-taxonomy 导入 634 点、906 条先修边）。
@@ -6092,6 +6175,79 @@ async def dry_run_prompt(key: str, body: PromptDryRunBody | None = None, _user=D
     ok = not missing and usable and bool(out)
     return {"ok": ok, "parsed": out, "missing_fields": missing,
             "message": "试运行通过：JSON 合法、必填字段齐全" if ok else "试运行没通过：见 missing_fields 或返回为空"}
+
+
+PROMPT_PAPER_TEST_SAMPLE = Path(__file__).resolve().parent / "tests" / "fixtures" / "yuwen-paper-sample.jpg"
+
+
+def _paper_test_preview(item, model_used=""):
+    """提示词测试预览：一道卡的全部字段原样呈现，不评判缺不缺字段（给家长核对格式用）。"""
+    q = _test_recog_preview(item, model_used)
+    q["card_no"] = (item.get("card_no") or "").strip()
+    return q
+
+
+@app.post("/api/prompts/paper/test")
+async def test_paper_prompt(file: UploadFile | None = File(None),
+                            task_instruction: str | None = Form(None),
+                            _user=Depends(current_user)):
+    """提示词测试（2026-12-06 Tristan 定）：设置页提示词设置里，家长改完
+    提示词直接测——选一张图（不选就用语文示例图），按当前提示词（框里正
+    在改的那段文本，没改/没传就走默认原文）跑一次整页识别，只显示结果、
+    不入库：AI 原文原样返回（ai_raw），解析后的卡片另附、只原样呈现不评判
+    缺不缺字段。原图只放临时目录，返回即删；不写 questions 表、不落 uploads。
+    失败也返回 200 + ok=False（和测试端口同一口径），前端直接显示原因。"""
+    started = time.monotonic()
+    task = None
+    prompt_source = "default"
+    if task_instruction and task_instruction.strip():
+        task = _check_task_instruction(task_instruction)
+        prompt_source = "edited"
+    if file is None:
+        if not PROMPT_PAPER_TEST_SAMPLE.exists():
+            raise HTTPException(400, "没有示例图：请先选一张图上传再测")
+        raw = PROMPT_PAPER_TEST_SAMPLE.read_bytes()
+        filename = PROMPT_PAPER_TEST_SAMPLE.name
+    else:
+        filename = (file.filename or "").lower()
+        if not filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")):
+            raise HTTPException(400, "只支持 JPG/PNG/WebP/HEIC 图片")
+        raw = await file.read()
+        if len(raw) > 5 * 1024 * 1024:
+            raise HTTPException(400, "文件超过 5MB")
+        if not raw:
+            raise HTTPException(400, "文件是空的")
+    raw, _ext = _decode_upload_image(raw, filename)
+    cfg = settings.get_llm_config()
+    with conn() as c:
+        err_types = _error_types(c)
+    elapsed_ms = 0
+    with tempfile.TemporaryDirectory(prefix="wq-prompt-test-") as tmpd:
+        tmp = Path(tmpd) / ("test" + (".png" if _ext == ".png"
+                                     else ".webp" if _ext == ".webp" else ".jpg"))
+        tmp.write_bytes(raw)
+        try:
+            res = await llm_mod.vision_recognize_paper(
+                str(tmp), config=cfg, task_instruction=task, error_types=err_types)
+        except Exception as e:
+            elapsed_ms = int((time.monotonic() - started) * 1000)
+            return {"ok": False, "stored": False, "count": 0, "questions": [],
+                    "ai_raw": "", "recognition_warnings": [],
+                    "elapsed_ms": elapsed_ms,
+                    "vision_model_used": cfg.get("vision_model", ""),
+                    "prompt_source": prompt_source,
+                    "message": f"识别失败：{e}（测试结果未入库）"}
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    questions = [_paper_test_preview(it, res.get("vision_model_used") or "")
+                 for it in res["questions"]]
+    return {"ok": True, "stored": False, "count": len(questions),
+            "questions": questions,
+            "ai_raw": res.get("ai_raw_json") or "",
+            "recognition_warnings": res.get("recognition_warnings") or [],
+            "elapsed_ms": elapsed_ms,
+            "vision_model_used": res.get("vision_model_used") or cfg.get("vision_model", ""),
+            "prompt_source": prompt_source,
+            "message": f"已识别出 {len(questions)} 道题（测试结果未入库，AI 原文见下方）"}
 
 
 # ---------- 错因分类管理（2026-12-04 Tristan 定：可配，存在 error_types 表） ----------

@@ -387,6 +387,14 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <p class="muted">提示词就是发给 AI 的完整原文，一段，可改，保存即生效。改错了点“恢复默认”回到系统默认。</p>
       <div id="prompts-list"><p class="muted">加载中…</p></div>
       <p id="prompts-status" class="muted"></p>
+      <h4 style="margin:12px 0 4px">提示词测试（整页识别）</h4>
+      <p class="muted">改完提示词直接在这里测：选一张试卷图（不选就用语文示例图），按上面框里正在改的整页提示词跑一次识别。没保存也能测，测的是框里的文本。只显示结果、不入库、不留卡；AI 原文原样贴在下面，卡片格式、字段全不全一眼就能看。</p>
+      <input type="file" id="prompt-paper-test-file" accept="image/*">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+      <button class="ghost sm" id="prompt-paper-test-btn" onclick="testPaperPrompt(this,false)">上传并测一张图</button>
+      <button class="ghost sm" id="prompt-paper-test-sample-btn" onclick="testPaperPrompt(this,true)">用示例图测</button>
+      </div>
+      <div id="prompt-paper-test-result" style="margin-top:6px"></div>
     </div>
     <!-- 2026-12-03：只留收集 + 错题重练两条线，清理空题入口隐藏（接口和按钮代码留着） -->
     <div class="card" style="display:none"><h3>清理空题</h3>
@@ -781,11 +789,13 @@ function ansPair(q){ return `<div class="ans-pair"><div class="ans-box wrong"><l
 //     选项文本为准；只有 original_sliced=1 且 original_image 非空才显示，
 //     老行整张图绝不冒充）
 //   6 错解/正确答案并排（ansPair，审阅视图；做题视图提交后才出现）
-//   7 错因（errLine） 8 题目解析+题目知识点（explLine，2026-12-06 01:16
+//   7 错因（errLine） 8 题目解析+题目知识点（explLine，2026-12-06 10:59
 //     版提示词顺序：#错因 在 #批复 后、#题目解析、#题目知识点 在最后，
-//     #题目知识点 只在答错时填） 9 知识点标签（kpHtml）
-//   做对的卡（is_wrong=false/0，批复“全对”）7、8 里的题目知识点、9 全隐藏，
-//   只在做错/待判断的卡上显示（2026-12-06 Tristan 定）；题目解析照常显示。
+//     #题目知识点 每题都填） 9 知识点标签（kpHtml）
+//   做对的卡（is_wrong=false/0，批复“全对”）7 错因、9 知识点标签隐藏，
+//   只在做错/待判断的卡上显示（2026-12-06 Tristan 定）；8 里的题目知识点
+//   现在每题都显示（10:59 版提示词改成每题都填，做对的卡也要看知识点），
+//   题目解析照常显示。
 //   10 正确步骤（只在“看解析”展开区 / 提交后对照区，不默认展开）
 //   11 元信息行（metaLine）：学科 · 题型 · 错 N 次 · 第 N 档 · 下次复习 · 录入日期
 //   12 操作按钮
@@ -802,7 +812,8 @@ function fmtDate(s){ return String(s||'').slice(0,10); }
 // 归一化一次：数组原样，JSON 字符串解析，纯文本按行拆，其它一律 []。
 function normStrList(v){ if(Array.isArray(v)) return v.filter(x=>String(x).trim()); if(typeof v==='string'&&v.trim()){ try{ const p=JSON.parse(v); if(Array.isArray(p)) return p.filter(x=>String(x).trim()); }catch(e){} return v.split(/\r?\n/).map(s=>s.trim()).filter(Boolean); } return []; }
 // 2026-12-06 Tristan 定：做对的卡（is_wrong=false/0，批复“全对”）不显示错因相关：
-// 错因行、题目知识点、知识点标签都隐藏，只在做错/待判断的卡上显示。数据不动，只改显示。
+// 错因行、知识点标签隐藏，只在做错/待判断的卡上显示。数据不动，只改显示。
+// 题目知识点例外（10:59 版提示词改成每题都填）：做对的卡也要显示，不再隐藏。
 // is_wrong=null（待判断）不是做对，照常显示。
 function isCorrectCard(q){ return q.is_wrong===false||q.is_wrong===0; }
 function kpHtml(q){ if(isCorrectCard(q)) return '';
@@ -865,16 +876,20 @@ function kpPickerValue(prefix){ const box=$(prefix+'-box'); if(!box) return null
   return {ids, names, free:[...chips.querySelectorAll('[data-free]')].map(el=>el.dataset.free), changed:box.dataset.dirty==='1'}; }
 function errLine(q){ if(isCorrectCard(q)) return '';
   const r=(q.error_reason||'').trim(), t=(q.error_type||'').trim(), t2=(q.error_type_secondary||'').trim();
+  // 2026-12-06 Tristan 定：待判断是兜底、不是错因——有错因文字时只显示文字，
+  // 不在末尾拼“（待判断）”；“错因类型：待判断”只在没有错因文字时才出现。
+  // 待判断仍保留在编辑抽屉下拉框和管理页筛选里，不丢信息。
+  const tp=(t==='待判断')?'':t, tp2=tp?t2:'';
   if(!r&&!t) return '';
-  if(!r) return `<p class="err-line">错因类型：${esc(t)}${t2?`（次：${esc(t2)}）`:''}</p>`;
-  return `<p class="err-line">错因：${mathHtml(r)}${t?`（${esc(t)}${t2?`，次：${esc(t2)}`:''}）`:''}</p>`; }
+  if(!r) return `<p class="err-line">错因类型：${esc(t)}${tp2?`（次：${esc(tp2)}）`:''}</p>`;
+  return `<p class="err-line">错因：${mathHtml(r)}${tp?`（${esc(tp)}${tp2?`，次：${esc(tp2)}`:''}）`:''}</p>`; }
 // 题目解析行（2026-12-05 整页 # 格式新增字段）：题目解析、题目知识点、
 // 配图文字，有才显示、空的整行不显示；插进 qCard、showSteps（两处）、
 // 管理页卡片、testQCard。
 function explLine(q){ const e=(q.explanation||'').trim(), t=normStrList(q.topic_knowledge_points), f=(q.figure_text||'').trim();
   let s='';
   if(e) s+=`<div class="expl">题目解析：${mathHtml(e)}</div>`;
-  if(t.length&&!isCorrectCard(q)) s+=`<p class="muted">题目知识点：${t.map(esc).join('、')}</p>`;
+  if(t.length) s+=`<p class="muted">题目知识点：${t.map(esc).join('、')}</p>`;
   if(f) s+=`<div class="muted">配图：${mathHtml(f)}</div>`;
   return s; }
 function metaLine(q,o){ o=o||{}; const p=[];
@@ -1670,14 +1685,14 @@ async function testSettings(){ const btn=$('btn-test-settings'); const orig=btn?
 // 测试端口（设置页）：识别/拆卡测试只返回预览，不入库；
 // 确认入库才建成草稿。testPreview 存当前一份预览（识别或拆卡二选一）。
 let testPreview=[], testPreviewProfile=0, testPreviewSubject='数学';
-const MISS_LABELS={question_text:'题目内容',student_answer:'孩子答案',correct_answer:'正确答案',knowledge_points:'知识点'};
+const MISS_LABELS={question_text:'题目内容',student_answer:'孩子答案',correct_answer:'正确答案',knowledge_points:'知识点',explanation:'题目解析',topic_knowledge_points:'题目知识点',error_reason:'错因'};
 function testQCard(q,i,miss){ return `<div style="border-top:1px solid #EAECF0;padding:8px 0">
   <div><b>第 ${i+1} 道${q.card_no?' · 卡号 '+esc(q.card_no):''}${q.question_no?' · 题号 '+esc(q.question_no):''} · ${wrongText(q)}</b>${miss&&miss.length?` <span class="muted">缺失：${miss.map(m=>MISS_LABELS[m]||m).join('、')}</span>`:''}</div>
   <div class="nl">题干：${mathHtml(q.question_text||'（空）')}</div>
   <div class="nl muted">孩子答案：${mathHtml(q.student_answer||'（空）')}　|　正确答案：${mathHtml(q.correct_answer||'（空）')}</div>
-  ${!isCorrectCard(q)&&q.error_type?`<div class="nl muted">错因：${esc(q.error_type)}${q.error_reason?' · '+mathHtml(q.error_reason):''}</div>`:''}
+  ${!isCorrectCard(q)&&q.error_type?`<div class="nl muted">${(q.error_reason||'').trim()?(q.error_type==='待判断'?`错因：${mathHtml(q.error_reason)}`:`错因：${esc(q.error_type)} · ${mathHtml(q.error_reason)}`):`错因类型：${esc(q.error_type)}`}</div>`:''}
   ${q.explanation?`<div class="nl">题目解析：${mathHtml(q.explanation)}</div>`:''}
-  ${!isCorrectCard(q)&&normStrList(q.topic_knowledge_points).length?`<div class="nl muted">题目知识点：${normStrList(q.topic_knowledge_points).map(mathHtml).join('、')}</div>`:''}
+  ${normStrList(q.topic_knowledge_points).length?`<div class="nl muted">题目知识点：${normStrList(q.topic_knowledge_points).map(mathHtml).join('、')}</div>`:''}
   ${!isCorrectCard(q)&&normStrList(q.knowledge_points).length?`<div class="nl muted">知识点：${normStrList(q.knowledge_points).map(mathHtml).join('、')}</div>`:''}
   ${q.figure_text?`<div class="nl muted">配图：${mathHtml(q.figure_text)}</div>`:''}</div>`; }
 async function testLLMPanel(btn){ const box=$('llm-test-result'); if(box) box.innerHTML='<p class="muted">正在测试…（文本 + 视觉，最多约 30 秒）</p>';
@@ -1703,6 +1718,27 @@ async function testRecognize(btn){ const f=$('test-recog-file'); if(!f||!f.files
       tex(box);
       if(cb) cb.style.display=r.ok&&testPreview.length?'':'none';
     }catch(e){ if(box) box.innerHTML='<p class="muted">✗ 识别测试失败：'+esc(e.message||e)+'</p>'; } }); }
+// 提示词测试（2026-12-06 Tristan 定）：提示词设置页里，家长改完提示词直接测——
+// 按框里正在改的整页提示词（没保存也能测）跑一次整页识别，只显示结果、不入库。
+// 测完先贴 AI 原文（原样，不加工、不摘要），再贴解析后的卡片（只原样呈现，不评判缺不缺字段）。
+async function testPaperPrompt(btn,useSample){ const ta=$('prompt-paper'); if(!ta){ alert('整页提示词还没加载出来，稍等再试'); return; }
+  const f=$('prompt-paper-test-file');
+  if(!useSample&&(!f||!f.files.length)){ alert('请先选一张试卷图，或点“用示例图测”'); return; }
+  const box=$('prompt-paper-test-result'); if(box) box.innerHTML='<p class="muted">正在识别…（整页识别最多约 150 秒）</p>';
+  await withBtn(btn,async()=>{ const fd=new FormData();
+    fd.append('task_instruction',ta.value);
+    if(!useSample) fd.append('file',f.files[0]);
+    try{ const r=await api('/api/prompts/paper/test',{method:'POST',body:fd});
+      if(!r.ok){ if(box) box.innerHTML=`<p>✗ ${esc(r.message||'识别失败')}</p>`; return; }
+      const src=r.prompt_source==='edited'?'框里的提示词':'默认提示词';
+      if(box) box.innerHTML=`<p>${esc(r.message||'')}（本次按${src}，共 ${(r.elapsed_ms/1000).toFixed(1)} 秒，视觉模型 ${esc(r.vision_model_used||'')}）</p>`
+        +(r.recognition_warnings||[]).map(w=>`<p class="muted">提示：${esc(w)}</p>`).join('')
+        +`<details open style="margin-top:8px"><summary>AI 原文（原样，未加工）</summary><pre style="white-space:pre-wrap;word-break:break-word;margin:6px 0">${esc(r.ai_raw||'（AI 没回原文）')}</pre></details>`
+        +`<h4 style="margin:12px 0 4px">解析后的卡片（${r.count||0} 张，只作核对格式用，未入库）</h4>`
+        +(r.questions||[]).map((q,i)=>testQCard(q,i)).join('');
+      tex(box);
+    }catch(e){ if(box) box.innerHTML='<p class="muted">✗ 提示词测试失败：'+esc(e.message||e)+'</p>'; }
+    finally{ if(f) f.value=''; } }); }
 async function testTextSplit(btn){ const t=($('test-text-input').value||'').trim(); if(!t){ alert('请先粘贴 DeepSeek 答复文本'); return; }
   const box=$('text-test-result'); if(box) box.innerHTML='<p class="muted">正在拆卡…</p>';
   const cb=$('btn-confirm-text'); if(cb) cb.style.display='none';
@@ -2008,8 +2044,8 @@ function missingFieldNames(q){ const m={question_text:'题目内容',student_ans
 // 失败留原文），右上角“编辑”点开才进编辑态；编辑框仍是原始文本。
 // 展示字段顺序与审阅视图标准顺序一致：卡号 → 题目 → 选项 → 配图 →
 // 单题原图 → 孩子答案/正确答案 → 批复 → 错因 → 解析（含题目知识点，
-// 2026-12-06 01:16 版提示词顺序：#错因 在 #批复 后、#题目解析、
-// #题目知识点 在最后）→ 知识点 → 正确步骤。只看错题/全选/录入/取消录入逻辑不动。
+// 2026-12-06 10:59 版提示词顺序：#错因 在 #批复 后、#题目解析、
+// #题目知识点 在最后，每题都填）→ 知识点 → 正确步骤。只看错题/全选/录入/取消录入逻辑不动。
 // draftCache：卡片原始数据，取消编辑时整卡恢复、丢弃未保存的改动。
 let draftCache={};
 function textEntryViewHtml(q){ if(q.entry_source!=='text-entry') return '';

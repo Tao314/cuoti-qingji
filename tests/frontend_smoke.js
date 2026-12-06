@@ -395,24 +395,30 @@ const testCode = `
   assert(document.getElementById('review-view-box').innerHTML.indexOf('正确答案')!==-1,'correct-answer view should show');
   assert(reviewHintUsed===true,'viewing the correct answer should mark hint used');
   assert(document.getElementById('btn-review-hint').disabled===true,'hint button should grey out after viewing the answer');
-  // 16. 做对的卡不显示错因相关（2026-12-06 Tristan 定）：错因行、题目知识点、
-  // 知识点标签全隐藏，只在做错/待判断的卡上显示；题目解析照常显示。
+  // 16. 做对的卡不显示错因相关（2026-12-06 Tristan 定）：错因行、
+  // 知识点标签隐藏，只在做错/待判断的卡上显示；题目解析照常显示。
+  // 题目知识点例外（10:59 版提示词改成每题都填）：做对的卡也要显示。
   const correctQ={id:501,subject:'英语',question_text:'about',student_answer:'about',correct_answer:'about',is_wrong:false,error_type:'待判断',error_reason:'',topic_knowledge_points:['介词'],knowledge_points:['介词用法'],explanation:'解析照常显示',figure_text:''};
   const wrongQ=Object.assign({},correctQ,{id:502,is_wrong:true});
   const undQ=Object.assign({},correctQ,{id:503,is_wrong:null});
   assert(errLine(correctQ)==='','correct card must hide errLine, got '+errLine(correctQ));
   assert(errLine(wrongQ).includes('错因类型：待判断'),'wrong card must show errLine');
   assert(errLine(undQ).includes('错因类型：待判断'),'unjudged card must still show errLine');
-  assert(!explLine(correctQ).includes('题目知识点'),'correct card must hide topic knowledge points');
+  assert(explLine(correctQ).includes('题目知识点'),'correct card must show topic knowledge points (10:59 prompt fills them for every card)');
   assert(explLine(correctQ).includes('解析照常显示'),'correct card must still show explanation');
   assert(explLine(wrongQ).includes('题目知识点'),'wrong card must show topic knowledge points');
   assert(kpHtml(correctQ)==='','correct card must hide knowledge point tags');
   assert(kpHtml(wrongQ).includes('介词用法'),'wrong card must show knowledge point tags');
   const tc=testQCard(correctQ,11);
-  assert(!tc.includes('错因')&&!tc.includes('题目知识点')&&!tc.includes('知识点：'),'test preview correct card must hide error reason/topic/kp, got '+tc);
+  assert(!tc.includes('错因')&&tc.includes('>题目知识点：')&&!tc.includes('>知识点：'),'test preview correct card must hide error reason/kp tags but show topic knowledge points, got '+tc);
   assert(tc.includes('解析照常显示'),'test preview correct card must still show explanation');
   const tw=testQCard(wrongQ,11);
-  assert(tw.includes('错因：待判断')&&tw.includes('题目知识点')&&tw.includes('知识点：'),'test preview wrong card must show error reason/topic/kp');
+  assert(tw.includes('错因类型：待判断')&&tw.includes('题目知识点')&&tw.includes('知识点：'),'test preview wrong card must show error reason/topic/kp');
+  // 2026-12-06 Tristan 定：待判断是兜底不是错因——有错因文字时测试预览也只
+  // 显示文字，不拼“（待判断）”/“错因：待判断 · …”；没文字时才出现类型行。
+  const pendReasonQ=Object.assign({},correctQ,{id:504,is_wrong:true,error_reason:'介词使用错误。此处表达的是……'});
+  const tp=testQCard(pendReasonQ,11);
+  assert(tp.includes('错因：介词使用错误')&&!tp.includes('待判断'),'test preview pending card with reason must show only the reason, got '+tp);
   console.log('FRONTEND_SMOKE_PASS');
 })().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
 `;

@@ -121,7 +121,10 @@ def test_test_preview_cards_keep_line_breaks():
     配图七处都挂 .nl，换行按原文显示。"""
     assert '<div class="nl">题干：${mathHtml(q.question_text||' in HTML
     assert '<div class="nl muted">孩子答案：${mathHtml(q.student_answer||' in HTML
-    assert '<div class="nl muted">错因：${esc(q.error_type)}' in HTML
+    # 2026-12-06 待判断规则：有错因文字时只显示文字（错因：文字），没文字
+    # 时才显示类型行；div 仍挂 .nl，换行按原文显示。
+    assert '<div class="nl muted">${(q.error_reason||' in HTML
+    assert '错因：${esc(q.error_type)} · ${mathHtml(q.error_reason)}' in HTML
     assert '<div class="nl">题目解析：${mathHtml(q.explanation)}</div>' in HTML
     assert '<div class="nl muted">题目知识点：' in HTML
     assert '<div class="nl muted">知识点：' in HTML

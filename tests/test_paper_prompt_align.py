@@ -1,4 +1,4 @@
-"""整页提示词最终版（Tristan 2026-12-06 01:16 给的原文，一字不改）+ # 标记解析。
+"""整页提示词最终版（Tristan 2026-12-06 10:59 给的原文，一字不改）+ # 标记解析。
 
 - 发给 AI 的只有这一版原文：没有 system 消息、没有格式约束、没有错因清单、
   没有候选知识点、没有科目/年级后缀、没有示例（00:46 硬要求，回归测试锁死）。
@@ -23,26 +23,26 @@ from PIL import Image  # noqa: E402
 
 import llm as llm_mod  # noqa: E402
 
-# Tristan 2026-12-06 01:16 给的提示词原文，一字不改地锁在这里（取代 2026-12-06 00:44 那版）。
-TRISTAN_PAPER_PROMPT = """你是资深的中小学教师，获取图片上的所有文字图片信息并摘录，获取后，再次对照图片核查，如果有遗漏，将信息补全。然后识别孩子的答案，并给出每道题的正确答案，判断孩子的作业是否正确，并按照下方格式给每道题建立题卡，无论孩子的答案对错，都需要建卡，建卡的顺序要按照图片上的文字顺序来，题号必须和图片上的题号一致
+# Tristan 2026-12-06 10:59 给的提示词原文，一字不改地锁在这里（取代 2026-12-06 01:16 那版）。
+TRISTAN_PAPER_PROMPT = """你是资深的中小学教师，获取图片上的所有文字图片信息并摘录，获取后，再次对照图片核查，如果有遗漏，将信息补全。然后识别孩子的答案，并给出每道题的正确答案，判断孩子的作业是否正确，并按照下方格式给每道题建立题卡，无论孩子的答案对错，都需要建卡，建卡的顺序要按照图片上的文字顺序来，题号必须和图片上的题号一致，建卡的格式务必遵循下方格式。
 
 #卡号，这个是我们自己的编号，从1开始按顺序计数，每张卡一个号码
-#题目，务必包含题目编号前的描述性文字，以及本身的题目和所有候选项，包括本大题下所有的小题，此外，如果几道题目有关联性，那么它们算作一道题目，属于同一大题的不同小题都要放在一起，属于同一题卡。如果小题与小题之间没有（关联性），则无需把它们放在同一张卡里。同一题卡内的题目必须要有连贯性。
+#题目，务必包含题目编号前的描述性文字，以及本身的题目和所有候选项，包括本大题下所有的小题，此外，如果几道题目有关联性，那么它们算作一道题目，属于同一大题的不同小题都要放在一起，属于同一题卡。如果小题与小题之间没有，则无需把它们放在同一张卡里。同一题卡内的题目必须要有连贯性。
 #配图
 #孩子的手写答案
 #这道题的正确答案
 #批复，给出“正确”或者“做错了”，或者“没做”
 #错因，如果孩子答案错误，指出错误原因，如果正确，此处留空
-#题目解析
-#题目知识点，如果孩子答案错误，指出本题的相关知识点
+#题目解析，深入浅出的解析这道题目应该怎么做，要注意什么，有什么坑
+#题目知识点，指出本题的相关知识点，公式，句法语法
 
-建完卡后，再次核图片，统计题目数量，对比卡片数量，是否有遗漏，再次核对孩子的答案与正确答案，如有误判，按错题卡格式，用相同卡号再次创建卡片
+建完卡后，再次核图片，统计题目数量，对比卡片数量，是否有遗漏，再次核对孩子的答案与正确答案，再次核查卡片格式，还有题目如有误判，按错题卡格式，用相同卡号再次创建卡片
 
 最后，统计卡片数量，相同的题卡有更新的只算一张卡。"""
 
-# Tristan 发的 DeepSeek 语文卷子 AI 回复（# 文本，6 张卡精简版，按 01:16 版
+# Tristan 发的 DeepSeek 语文卷子 AI 回复（# 文本，6 张卡精简版，按 10:59 版
 # 新字段顺序改写：#错因 在 #批复 后、#题目解析、#题目知识点 在最后，#知识点头
-# 已删；6 张全对/没做，#题目知识点 只在答错时填，所以这里全空）：
+# 已删；10:59 版 #题目知识点 每题都填，卡 1 给了“多音字”，其余 AI 没给就留空）：
 # 题卡 1 批注 D/正确、题卡 2 注音/正确、题卡 3 圈蔬菜/没做、
 # 题卡 4 惯用语 ⑤①②/正确、题卡 5 心情卡仿写/正确/正确答案参考答案、
 # 题卡 6 成语 A-D + 选择 B/A/C/正确。
@@ -61,6 +61,7 @@ D
 #题目解析
 “批”的读音是 pī，“注”的读音是 zhù，选 D。
 #题目知识点
+多音字
 
 ---
 #题目
@@ -158,11 +159,20 @@ def test_paper_task_prompt_is_tristan_verbatim():
     assert "#题目解析" in llm_mod.PAPER_TASK_PROMPT
     assert "#题目知识点" in llm_mod.PAPER_TASK_PROMPT
     assert "指出错误原因，如果正确，此处留空" in llm_mod.PAPER_TASK_PROMPT
-    assert "#题目知识点，如果孩子答案错误，指出本题的相关知识点" in llm_mod.PAPER_TASK_PROMPT
-    # 01:16 新版三处变化都在：① #题目加了无关联小题分卡句、同一题卡内题目
-    # 必须有连贯性；② #错因 提前到 #批复 后、#题目解析、#题目知识点 在最后；
-    # ③ #知识点头没了（其内容由 #题目知识点 接过去，只在答错时填）
-    assert "如果小题与小题之间没有（关联性），则无需把它们放在同一张卡里" in llm_mod.PAPER_TASK_PROMPT
+    assert "#题目解析，深入浅出的解析这道题目应该怎么做，要注意什么，有什么坑" in llm_mod.PAPER_TASK_PROMPT
+    assert "#题目知识点，指出本题的相关知识点，公式，句法语法" in llm_mod.PAPER_TASK_PROMPT
+    # 10:59 新版四处变化都在：① 开头加“建卡的格式务必遵循下方格式”；
+    # ② #题目解析是“深入浅出……”那句；③ #题目知识点是“指出本题的相关
+    # 知识点，公式，句法语法”，每题都填，不再只在答错时填；④ 建完卡后加
+    # “再次核查卡片格式”。另：“如果小题与小题之间没有”去掉了（关联性）括号。
+    assert "建卡的格式务必遵循下方格式" in llm_mod.PAPER_TASK_PROMPT
+    assert "再次核查卡片格式" in llm_mod.PAPER_TASK_PROMPT
+    assert "还有题目如有误判" in llm_mod.PAPER_TASK_PROMPT
+    assert "如果小题与小题之间没有，则无需把它们放在同一张卡里" in llm_mod.PAPER_TASK_PROMPT
+    assert "如果小题与小题之间没有（关联性）" not in llm_mod.PAPER_TASK_PROMPT
+    assert "#题目知识点，如果孩子答案错误，指出本题的相关知识点" not in llm_mod.PAPER_TASK_PROMPT
+    # 01:16 版变化仍在：#错因 在 #批复 后、#题目解析、#题目知识点 在最后；
+    # #知识点头没了（其内容由 #题目知识点 接过去）
     assert "同一题卡内的题目必须要有连贯性" in llm_mod.PAPER_TASK_PROMPT
     assert llm_mod.PAPER_TASK_PROMPT.index("#错因") < llm_mod.PAPER_TASK_PROMPT.index("#题目解析") < llm_mod.PAPER_TASK_PROMPT.index("#题目知识点")
     assert "#知识点" not in llm_mod.PAPER_TASK_PROMPT
@@ -287,9 +297,9 @@ def test_paper_sends_original_image_once_no_strips(monkeypatch, tmp_path):
 
 def test_paper_hash_six_cards_yuwen(monkeypatch, tmp_path):
     """语文卷 6 张卡：8 个字段一字不差进卡；批复映射（正确→False、没做→None）；
-    题卡 3 没做也建了且错因/知识点留空；答对的错因/知识点留空；题目解析每张
-    都有；#题目知识点 只在答错时填（01:16 版），这 6 张全对/没做所以留空；
-    题卡 5 系统不重判（is_wrong 以 AI 给的 False 为准，即使孩子答案和参考
+    题卡 3 没做也建了且错因留空；答对的错因留空；题目解析每张
+    都有；#题目知识点 每题都填（10:59 版），卡 1 给了“多音字”，其余 AI
+    没给就留空；题卡 5 系统不重判（is_wrong 以 AI 给的 False 为准，即使孩子答案和参考
     答案文本不一样）。"""
     out, _ = _run_paper(monkeypatch, tmp_path, Yuwen_HASH_REPLY)
     qs = out["questions"]
@@ -303,7 +313,7 @@ def test_paper_hash_six_cards_yuwen(monkeypatch, tmp_path):
     assert c1["correct_answer"] == "D"
     assert c1["is_wrong"] is False
     assert c1["explanation"] == "“批”的读音是 pī，“注”的读音是 zhù，选 D。"
-    assert c1["topic_knowledge_points"] == []  # 01:16 版：全对不填 #题目知识点
+    assert c1["topic_knowledge_points"] == ["多音字"]  # 10:59 版：每题都填，做对的卡也有 #题目知识点
     assert c1["error_reason"] == "" and c1["knowledge_points"] == []
 
     # 题卡 2：注音 / 正确
@@ -347,10 +357,11 @@ def test_paper_hash_six_cards_yuwen(monkeypatch, tmp_path):
     assert c6["topic_knowledge_points"] == []
     assert c6["error_reason"] == "" and c6["knowledge_points"] == []
 
-    # 每张卡都有题目解析；#题目知识点 只在答错时填，全对/没做留空
+    # 每张卡都有题目解析；#题目知识点 每题都填，AI 没给的留空（卡 1 给了“多音字”）
     for q in qs:
         assert q["explanation"], q
-        assert q["topic_knowledge_points"] == [], q
+    assert qs[0]["topic_knowledge_points"] == ["多音字"]
+    assert all(q["topic_knowledge_points"] == [] for q in qs[1:]), qs
 
 
 def test_paper_items_pass_through_ungrouped(monkeypatch, tmp_path):
@@ -451,8 +462,8 @@ def test_paper_all_fail_raises(monkeypatch, tmp_path):
 
 # 同一卡号的纠正卡：卡 1 先判正确，核对后发现误判，同卡号 1 再建一张
 # （做错了）；卡 2 三种卡号写法都要认：#卡号 1 / #卡号：2 / 卡号 3（不带 #）。
-# 字段顺序按 01:16 版：#错因 在 #批复 后、#题目解析、#题目知识点 在最后；
-# #知识点头已删，纠正卡的知识点只走 #题目知识点（只在答错时填）。
+# 字段顺序按 10:59 版：#错因 在 #批复 后、#题目解析、#题目知识点 在最后；
+# #知识点头已删，纠正卡的知识点只走 #题目知识点（每题都填）。
 CORRECTION_HASH_REPLY = """#卡号 1
 #题目
 一、2+3=？
@@ -542,7 +553,7 @@ def test_paper_card_no_variants_and_correction_override(monkeypatch, tmp_path):
     assert c1["is_wrong"] is True
     assert c1["error_reason"] == "口算错误"
     assert c1["explanation"] == "2 加 3 等于 5，不是 4。"
-    assert c1["topic_knowledge_points"] == ["加法"]  # 01:16 版：答错才填 #题目知识点
+    assert c1["topic_knowledge_points"] == ["加法"]  # 10:59 版：每题都填 #题目知识点
     assert c1["knowledge_points"] == []  # #知识点头已删，新回复不再给 knowledge_points
     assert qs[1]["card_no"] == "2" and qs[1]["is_wrong"] is False
     assert qs[2]["card_no"] == "3" and qs[2]["is_wrong"] is False
