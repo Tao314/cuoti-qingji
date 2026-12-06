@@ -909,7 +909,10 @@ function metaLine(q,o){ o=o||{}; const p=[];
   if(q.wrong_count!=null) p.push(`错 ${q.wrong_count} 次`);
   if(o.stage&&q.collection_status==='collected') p.push(`第 ${(q.interval_stage||0)+1} 档`);
   if(o.stage&&q.collection_status==='collected'&&q.next_review_date) p.push(`下次 ${esc(q.next_review_date)}`);
-  if(o.created&&q.created_at) p.push(`录入 ${fmtDate(q.created_at)}`);
+  // 2026-12-06 Tristan 定：每道题记录入时间（collected_at，入库那一刻）：
+  // 有就显示录入日期；2026-12-06 之前已入库的老题没记过，不编造，退回建卡日期。
+  if(o.created&&q.collected_at) p.push(`录入 ${fmtDate(q.collected_at)}`);
+  else if(o.created&&q.created_at) p.push(`建卡 ${fmtDate(q.created_at)}`);
   (o.extra||[]).forEach(x=>{ if(x) p.push(x); });  // extra 里的项调用方先 esc 好
   return p.length?`<span class="muted">${p.join(' · ')}</span>`:'';
 }
@@ -1049,7 +1052,9 @@ async function markMastered(id,btn){ await withBtn(btn,async()=>{ await api(`/ap
 async function delQ(id,btn){ if(!confirm('确定删除这道错题？删后无法恢复。'))return;
   await withBtn(btn,async()=>{ await api(`/api/questions/${id}?profile=${pid}`,{method:'DELETE'}); clearBatchView(); loadHome(); loadSubject(curSubject); }); }
 // 2026-12-05 19:34 Tristan 定：卡上只留一个勾选框——“录入这道题”
-// （驱动 confirmSelected 一次批量入库）。上面那个“选这道题”旧框已撤：它只往
+// （驱动 confirmSelected 一次批量入库）。2026-12-06 23:58 补：卡右上角
+// 另有“录入”按钮（confirmSingle），只录当前一道；勾选框仍只驱动批量，
+// 两条路都走同一批 /batch-confirm，不新造接口。
 // 一个没人消费的集合里记 id，没有任何动作用它（批量删除已撤、录入只认录入框），
 // 点了什么用都没有，和录入框并排只会让人困惑。删改走卡片自己的删除按钮；
 // 管理页的批量勾选是另一套、真的能批量删，留着不动。
@@ -2087,7 +2092,9 @@ async function retryAnalysis(id,btn){ await withBtn(btn,async()=>{ const ts=awai
 function missingFieldNames(q){ const m={question_text:'题目内容',student_answer:'孩子答案',correct_answer:'正确答案',knowledge_points:'知识点'}; return (q.missing_fields||[]).map(f=>m[f]||f); }
 // 2026-12-05 Tristan 定：识别结果的错题卡默认展示态、编辑为辅——
 // 卡出来直接渲染好能看（题目/答案/批复等，$...$ 与 \(...\)/\[...\] 由 tex() 走 KaTeX 渲染，
-// 失败留原文），右上角“编辑”点开才进编辑态；编辑框仍是原始文本。
+// 失败留原文）；2026-12-06 23:58 Tristan 定：右上角是“录入”按钮（点一下只录
+// 当前这一道，见 confirmSingle），“编辑”以小按钮留在“录入”旁边，点开才进编
+// 辑态；编辑框仍是原始文本。
 // 展示字段顺序与审阅视图标准顺序一致：卡号 → 题目 → 选项 → 配图 →
 // 单题原图 → 孩子答案/正确答案 → 批复 → 错因 → 解析（含题目知识点，
 // 2026-12-06 10:59 版提示词顺序：#错因 在 #批复 后、#题目解析、
@@ -2105,7 +2112,7 @@ function draftViewHtml(q){ const id=q.id; const failed=q.recognition_status==='f
   const textRecognize=!q.original_image&&(q.question_text||'').trim()&&!(q.correct_answer||'').trim()&&!q.needs_manual_crop&&q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered';
   const imgRecognize=q.original_sliced&&q.original_image&&!q.needs_manual_crop&&q.recognition_status!=='confirmed'&&q.recognition_status!=='mastered';
   const opts=splitStemOptions(q).opts, steps=normStrList(q.solution_steps);
-  let s=`${gateHtml(q)}${q.created_at?`<span class="muted">录入 ${fmtDate(q.created_at)}</span>`:''}`;
+  let s=`${gateHtml(q)}${q.created_at?`<span class="muted">建卡 ${fmtDate(q.created_at)}</span>`:''}`;
   if(q.card_no) s+=` <span class="tag">卡号 ${esc(q.card_no)}</span>`;
   s+=`<div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div>`;
   if(opts.length) s+=`<div class="opts">${opts.map(o=>`<div>${mathHtml(o)}</div>`).join('')}</div>`;
@@ -2138,7 +2145,7 @@ function draftViewHtml(q){ const id=q.id; const failed=q.recognition_status==='f
   s+=`<input type="file" id="fig-${id}" accept="image/*" style="display:none" onchange="uploadFigure(${id},this)">`;
   s+=(q.source_image||q.original_image)?`<button class="ghost" onclick="toggleFigureCrop(${id},this,'${esc(q.source_image||q.original_image)}')">框选配图</button> <span class="muted">在整页图上拖出配图区域，点保存配图即可。</span><div id="figcrop-${id}"></div>`:'';
   return s; }
-// 编辑态开关：点右上角“编辑”进编辑态（展示区藏、编辑区显）；
+// 编辑态开关：点“录入”旁的小“编辑”进编辑态（展示区藏、编辑区显）；
 // 再点“完成编辑”回展示态，展示区按编辑框当前值重渲染；
 // “取消”整卡按 draftCache 恢复，丢弃本次改动。录入仍读编辑框的值
 // （confirmBodyFor 不动），展示态只是同一份数据的渲染。
@@ -2188,7 +2195,7 @@ function textEntryExtraHtml(q){ if(q.entry_source!=='text-entry') return '';
   const wtag=(wtxt==='做错了'||wtxt==='待判断')?`<span class="warn"> · ${wtxt}</span>`:`<span class="muted"> · ${wtxt}</span>`;
   const hasText=(q.question_text||'').trim()||(q.student_answer||'').trim();
   draftCache[id]=q;
-  return `<div class="card" id="draft-${id}" data-batch-wrong="${wrong?'1':'0'}"><div style="display:flex;gap:8px;justify-content:space-between;align-items:center"><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:#14532d;font-weight:700;flex:1"><input type="checkbox" class="draft-check" data-qid="${id}" ${wrong?'checked':''} ${hasText?'':'disabled'} onchange="updateConfirmBtn()" style="width:auto;margin:0"> 录入这道题（第 ${idx+1} 道）${wtag}</label><button class="ghost sm" id="draft-edit-btn-${id}" onclick="toggleDraftEdit(${id})">编辑</button></div>
+  return `<div class="card" id="draft-${id}" data-batch-wrong="${wrong?'1':'0'}"><div style="display:flex;gap:8px;justify-content:space-between;align-items:center"><label style="display:flex;gap:6px;align-items:center;font-size:14px;color:#14532d;font-weight:700;flex:1"><input type="checkbox" class="draft-check" data-qid="${id}" ${wrong?'checked':''} ${hasText?'':'disabled'} onchange="updateConfirmBtn()" style="width:auto;margin:0"> 录入这道题（第 ${idx+1} 道）${wtag}</label><span style="display:flex;gap:8px;align-items:center"><button onclick="confirmSingle(${id},this)">录入</button><button class="ghost sm" id="draft-edit-btn-${id}" onclick="toggleDraftEdit(${id})">编辑</button></span></div>
   <h3>${failed?'<span class="warn">AI 识别失败或未填 Key，请手动填</span>':q.needs_manual_crop?'待人工切题：还没切出单题原图':hasText?'未入库的卡，录入直接入库':'单题未入库卡（只有图，还没识别出文字）'}</h3>
   <div id="draft-view-${id}">${draftViewHtml(q)}</div>
   <div id="draft-edit-${id}" style="display:none">
@@ -2311,6 +2318,30 @@ async function manualAdd(btn){ const card=btn.closest('.card'); if(!card) return
   if(!q||!a){ alert('题目和正确答案都要填'); return; }
   await withBtn(btn,async()=>{ await api('/api/questions/manual',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,subject:curSubject,question_text:q,correct_answer:a})}).then(mq=>{ if(mq&&mq.id) setBatchView([mq.id]); else loadSubject(curSubject); });
   if(card) card.remove(); updateConfirmBtn(); }); }  // 手动录入的草稿只进本批视图
+// 单题录入（2026-12-06 23:58 Tristan 定）：识别卡右上角“录入”按钮，
+// 只录当前这一道，不动其他卡。不新造接口：和批量确认同一条路——
+// 先 GET 最新值、再用 confirmBodyFor 组装、一次调 /api/questions/batch-confirm
+//（单条 items，复用单条 /confirm 校验 + 录入时间 collected_at）。
+// 成功：反馈“已入库 1 道”，卡从本批视图消失（lastBatchIds 里去掉该 id、
+// 剩下的卡重拉后继续显示）；失败：alert 原因，卡保留，可改好再录。
+// 还没识别出文字的卡（题干和答案都空）不能直接录：先点“编辑”填好再录，
+// 和批量勾选“没文字不能勾”的关口一致。
+async function confirmSingle(id,btn){
+  await withBtn(btn,async()=>{
+    let fresh=null; try{ fresh=await api(`/api/questions/${id}?profile=${pid}`); }catch(e){ fresh=null; }
+    let body; try{ body={id,...confirmBodyFor(id,fresh)}; }catch(e){ alert('录入失败：'+(e.message||e)); return; }
+    if(!(body.question_text||'').trim()&&!(body.student_answer||'').trim()){ alert('这道题还没识别出文字，先点“编辑”填好题目再录入。'); return; }
+    let r; try{ r=await api('/api/questions/batch-confirm',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,items:[body]})}); }
+    catch(e){ alert('录入失败：'+(e.message||e)+'，已保留，可改好再录入。'); return; }
+    if(!(r.confirmed||[]).includes(id)){ const f=(r.failed||[])[0]; alert('录入失败：'+(f?(f.reason||f.msg||'未知原因'):'未知原因')+'，已保留，可改好再录入。'); return; }
+    const card=$('draft-'+id); if(card) card.remove();
+    if(lastBatchIds){ lastBatchIds=lastBatchIds.filter(x=>x!==id); if(!lastBatchIds.length) clearBatchView(); }
+    const el=$('subject-feedback');
+    const hints=[...(r.confirm_hints||[]),...(r.duplicate_warnings||[])];
+    if(el) el.insertAdjacentHTML('beforeend',`<div class="card"><p>已入库 1 道，科目：${esc(curSubject)}，孩子：${esc(entryChildName())}。${hints.length?'<br>'+hints.map(h=>esc(h)).join('<br>'):''}</p></div>`);
+    updateConfirmBtn();
+    loadHome(); loadSubject(curSubject); });
+}
 async function confirmSelected(){ const checked=[...document.querySelectorAll('.draft-check:checked')].map(x=>+x.dataset.qid);
   if(!checked.length) return; const btn=$('btn-confirm-selected'); if(btn) btn.disabled=true;
   let ok=0; const failed=[]; const hints=[]; let confirmedIds=[];

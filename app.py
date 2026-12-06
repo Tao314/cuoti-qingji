@@ -990,6 +990,7 @@ def _maybe_admit(c, qid):
     if q["parent_reviewed"] and not q["needs_manual_crop"] \
             and q["collection_status"] != "collected":
         c.execute("UPDATE questions SET collection_status='collected',"
+                  " collected_at=datetime('now','localtime'),"
                   " updated_at=datetime('now','localtime') WHERE id=?", (qid,))
         return True
     return False
@@ -1227,6 +1228,7 @@ CREATE TABLE IF NOT EXISTS questions (
   reviewed_at TEXT DEFAULT '',
   collection_status TEXT NOT NULL DEFAULT 'collected'
     CHECK (collection_status IN ('pending_collected','collected','not_collected')),
+  collected_at TEXT DEFAULT '',  /* 录入时间：collection_status 翻成 collected 的那一刻（2026-12-06 Tristan 定）；created_at 是识别/建卡时间，两码事 */
   analysis_status TEXT NOT NULL DEFAULT 'pending'
     CHECK (analysis_status IN ('pending','processing','success','failed')),
   answer_status TEXT NOT NULL DEFAULT 'uncertain'
@@ -1540,6 +1542,7 @@ def init_db():
                 ("needs_review", "ALTER TABLE questions ADD COLUMN needs_review INTEGER NOT NULL DEFAULT 0"),
                 ("reviewed_at", "ALTER TABLE questions ADD COLUMN reviewed_at TEXT DEFAULT ''"),
                 ("collection_status", "ALTER TABLE questions ADD COLUMN collection_status TEXT NOT NULL DEFAULT 'collected' CHECK (collection_status IN ('pending_collected','collected','not_collected'))"),
+                ("collected_at", "ALTER TABLE questions ADD COLUMN collected_at TEXT DEFAULT ''"),
                 ("analysis_status", "ALTER TABLE questions ADD COLUMN analysis_status TEXT NOT NULL DEFAULT 'pending' CHECK (analysis_status IN ('pending','processing','success','failed'))"),
                 ("answer_status", "ALTER TABLE questions ADD COLUMN answer_status TEXT NOT NULL DEFAULT 'uncertain' CHECK (answer_status IN ('confident','uncertain','not_applicable'))"),
                 ("bbox_status", "ALTER TABLE questions ADD COLUMN bbox_status TEXT NOT NULL DEFAULT 'uncertain' CHECK (bbox_status IN ('ok','uncertain','failed'))"),

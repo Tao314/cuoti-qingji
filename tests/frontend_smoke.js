@@ -144,6 +144,27 @@ const testCode = `
   await confirmSelected();
   assert(JSON.stringify(globalThis.__batchConfirmCalls)==='[[101]]', 'confirmSelected should batch-confirm even when options lack letters, got '+JSON.stringify(globalThis.__batchConfirmCalls));
   document.getElementById('d-opt-101').value='';
+  // 4c. 单题“录入”按钮（2026-12-06 23:58 Tristan 定）：只录当前一道，
+  // 走同一批 batch-confirm（单条 items），不调单条 /confirm；成功反馈
+  // “已入库 1 道”，该卡消失、其余卡留着；“编辑”入口还在卡上。
+  globalThis.__batchConfirmCalls = [];
+  globalThis.__confirmCalls = [];
+  setBatchView([101, 102]);
+  await new Promise(r=>setTimeout(r,100));
+  const listBefore=document.getElementById('subject-list').innerHTML;
+  assert(listBefore.includes('draft-check'), 'batch view should show cards before single entry');
+  assert(listBefore.includes('confirmSingle(101,this)') && listBefore.includes('>录入</button>'), 'draft card should have single entry button');
+  assert(listBefore.includes('id="draft-edit-btn-101"') && listBefore.includes('>编辑</button>'), 'draft card should keep edit button beside entry button');
+  await confirmSingle(101, document.getElementById('draft-single-btn-101'));
+  await new Promise(r=>setTimeout(r,100));
+  assert(JSON.stringify(globalThis.__batchConfirmCalls)==='[[101]]', 'confirmSingle should batch-confirm once with [101], got '+JSON.stringify(globalThis.__batchConfirmCalls));
+  assert(JSON.stringify(globalThis.__confirmCalls)==='[]', 'confirmSingle must not call single confirm, got '+JSON.stringify(globalThis.__confirmCalls));
+  assert(document.getElementById('draft-101')._removed===true, 'entered card should be removed from view');
+  assert(document.getElementById('draft-102')._removed!==true, 'other card should stay');
+  assert(document.getElementById('subject-feedback').innerHTML.includes('已入库 1 道'), 'single entry should give feedback');
+  const listAfter=document.getElementById('subject-list').innerHTML;
+  assert(listAfter.includes('未勾选题'), 'remaining card should stay in batch view, got '+listAfter);
+  assert(!listAfter.includes('测试题'), 'entered card should be gone from batch view');
   // 5. 提示词设置：2026-12-06 单提示词，只留建卡一套（整页识别），
   // 一段可编辑提示词、无输出格式块，有保存/恢复默认
   await loadPrompts();
