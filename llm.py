@@ -1950,7 +1950,16 @@ async def vision_recognize_paper_stream(image_path, subject="", grade="", config
                 model_used = payload
                 continue
             text += payload
-            starts = [m.start() for m in _HASH_CARD_START_RE.finditer(text)]
+            # 行首开卡标记没收全时不能认：SSE 块边界正好落在 "#题目解析" /
+            # "#题目知识点" 里的 "#题目" 后面时（match.end() == len(text)，
+            # 下一个字还没到），这行会被误认成新卡开头，上一张卡就被提前
+            # yield，#题目解析 / #题目知识点 永远丢了——收尾全量解析按
+            # yielded_raw 跳过已 yield 的卡，也补不回来（2026-12-06 实测：
+            # 同一份原文非流式 6 张全对，流式 1 字一块时 6 张解析全丢）。
+            # 只认后面至少还有一个字的开卡标记，没收全的行等下一块再判，
+            # 卡晚出一点，不丢字段。
+            starts = [m.start() for m in _HASH_CARD_START_RE.finditer(text)
+                      if m.end() < len(text)]
             if len(starts) < 2:
                 continue
             settled = text[:starts[-1]]

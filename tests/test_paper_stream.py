@@ -422,6 +422,103 @@ def test_vision_fallback_blank_content_tries_next_model(monkeypatch):
     assert "不是 JSON" not in str(ei.value)
 
 
+# ---------- 流式不丢 #题目解析 / #题目知识点（2026-12-06 根因） ----------
+# 生产整页走流式（Worker → vision_recognize_paper_stream），提示词测试走
+# 非流式（vision_recognize_paper）：同一份 AI 原文，非流式 6 张卡解析全对，
+# 流式按小块收时却丢解析——SSE 块边界正好落在 "#题目解析" / "#题目知识点"
+# 里的 "#题目" 后面时，这行被误认成新卡开头，上一张卡提前 yield，解析字段
+# 永远丢了（收尾全量解析按 yielded_raw 跳过已 yield 的卡，也补不回来）。
+
+HASH_EXPL_2CARDS = """#卡号 1
+#题目
+用滑轮组提升 50N 的物体，拉力是多少？
+#配图
+无
+#孩子的手写答案
+25N
+#这道题的正确答案
+25N
+#批复
+正确
+#错因
+
+#题目解析
+滑轮组省一半力，注意绳子段数是 2 段。
+#题目知识点
+滑轮组、省力杠杆
+
+---
+#卡号 2
+#题目
+定滑轮可以省力吗？
+#配图
+无
+#孩子的手写答案
+可以
+#这道题的正确答案
+不可以
+#批复
+做错了
+#错因
+定滑轮只改变方向，不省力。
+#题目解析
+定滑轮的实质是等臂杠杆，只改变力的方向。
+#题目知识点
+定滑轮
+"""
+
+
+def test_paper_stream_keeps_explanation_with_tiny_chunks(tmp_path, monkeypatch):
+    """1 字一块收流：两张卡的 #题目解析 / #题目知识点 都不能丢，
+    yield 出的卡和 done 里的一致（修前：6 张全丢，见探针）。"""
+    client, gen = _run_stream(monkeypatch, tmp_path, HASH_EXPL_2CARDS, chunk_size=1)
+    events = asyncio.run(_collect(gen))
+    assert [e[0] for e in events] == ["card", "card", "done"]
+    c1, c2 = events[0][1], events[1][1]
+    assert c1["explanation"] == "滑轮组省一半力，注意绳子段数是 2 段。"
+    assert c1["topic_knowledge_points"] == ["滑轮组", "省力杠杆"]
+    assert c2["explanation"] == "定滑轮的实质是等臂杠杆，只改变力的方向。"
+    assert c2["topic_knowledge_points"] == ["定滑轮"]
+    done = events[2][1]
+    assert [q["explanation"] for q in done["questions"]] == [
+        "滑轮组省一半力，注意绳子段数是 2 段。",
+        "定滑轮的实质是等臂杠杆，只改变力的方向。"]
+
+
+def test_paper_stream_split_right_after_hash_timu(tmp_path, monkeypatch):
+    """块边界精确落在第一张卡 "#题目解析" 里的 "#题目" 后面时，
+    这行不能被当成新卡开头，解析不能丢（修前：卡 1 解析、知识点全丢）。"""
+    cut = HASH_EXPL_2CARDS.index("#题目解析") + len("#题目")
+    segments = [HASH_EXPL_2CARDS[:cut], HASH_EXPL_2CARDS[cut:]]
+    lines = ["data: " + json.dumps(
+        {"choices": [{"delta": {"content": seg}}]}, ensure_ascii=False)
+        for seg in segments]
+    lines.append("data: [DONE]")
+    client = FakeStreamClient(lines)
+    monkeypatch.setattr(llm_mod.httpx, "AsyncClient", lambda timeout=None: client)
+    events = asyncio.run(_collect(
+        llm_mod.vision_recognize_paper_stream(_img(tmp_path), config=CFG)))
+    assert [e[0] for e in events] == ["card", "card", "done"]
+    assert events[0][1]["explanation"] == "滑轮组省一半力，注意绳子段数是 2 段。"
+    assert events[0][1]["topic_knowledge_points"] == ["滑轮组", "省力杠杆"]
+
+
+def test_paper_stream_matches_nonstream_on_explanations(tmp_path, monkeypatch):
+    """同一份原文，流式和非流式解析出的题目解析 / 题目知识点必须一致
+    （提示词测试走非流式能看到解析，生产走流式看不到，就是这条分叉）。"""
+    client = FakeClient([FakeResp(HASH_EXPL_2CARDS)])
+    monkeypatch.setattr(llm_mod.httpx, "AsyncClient", lambda timeout=None: client)
+    out = asyncio.run(llm_mod.vision_recognize_paper(_img(tmp_path), config=CFG))
+    nonstream = [(q["explanation"], q["topic_knowledge_points"])
+                 for q in out["questions"]]
+    client2, gen = _run_stream(monkeypatch, tmp_path, HASH_EXPL_2CARDS, chunk_size=7)
+    events = asyncio.run(_collect(gen))
+    streamed = [(q["explanation"], q["topic_knowledge_points"])
+                for q in events[-1][1]["questions"]]
+    assert streamed == nonstream
+    assert all(e for e, _ in streamed)
+
+
 def test_hash_parser_accepts_double_hash_markers():
     """容忍 markdown 二级标题写法："## 卡号：1" / "## 题目" 也认作字段标记；
     "## 一、…"这种章节标题仍跳过。"""
