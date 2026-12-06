@@ -2028,7 +2028,11 @@ function cropUp(e,key){ const d=cropDrag[key]; if(!d) return; cropDrag[key]=null
 function cropBbox(key){ const s=cropSel[key];
   if(!s||s[2]<20||s[3]<20){ alert('先在图上拖出这道题的区域（框太小切不出来）'); return null; } return s; }
 function replaceWithDraftCard(card,q){ if(!card) return; const tmp=document.createElement('div');
-  tmp.innerHTML=draftCard(q,0); card.replaceWith(tmp.firstElementChild); tex(tmp.firstElementChild); updateConfirmBtn(); }
+  tmp.innerHTML=draftCard(q,0); const el=tmp.firstElementChild; card.replaceWith(el); tex(el); updateConfirmBtn(); }
+// 注意：replaceWith 会把节点从 tmp 里移走，移完 tmp.firstElementChild 就是
+// null——之前这里写 tex(tmp.firstElementChild)，等于 tex(null) 静默跳过，
+// 加图/重识别后整卡公式全变原文（2026-12-06 17:10 Tristan 报，加图前好好的、
+// 加图后乱码，根因就是这行，不是 CDN）。先把节点取出来再换、再渲染。
 // 待人工切题的草稿卡：框选切出切片（/crop），切完卡片就地变成单题草稿。
 async function cropSave(key,id,btn){ const bbox=cropBbox(key); if(!bbox) return;
   await withBtn(btn,async()=>{ const q=await api(`/api/questions/${id}/crop`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({profile:pid,bbox})});

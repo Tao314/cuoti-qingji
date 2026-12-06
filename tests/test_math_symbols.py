@@ -248,9 +248,15 @@ def test_frontend_latex_preview_in_draft_card():
     assert "function syncMathPreview(ta,prevId)" in html
     # 编辑框本身仍是原始文本（textarea 里 esc 原文，不渲染）
     assert "<textarea id=\"d-q-${id}\" rows=\"2\"" in html
-    # 每次就地换草稿卡都走 replaceWithDraftCard，且它调 tex()；没有旁路
+    # 每次就地换草稿卡都走 replaceWithDraftCard，且它调 tex()；没有旁路。
+    # 注意（2026-12-06 17:10 真根因）：replaceWith 会把节点从 tmp 里移走，
+    # 移完 tmp.firstElementChild 就是 null，旧写法 tex(tmp.firstElementChild)
+    # 等于 tex(null) 静默跳过——加图/重识别后整卡公式全变原文，加图前好好的
+    # （初次渲染走 loadSubject 的 tex(box)）。所以这里断言修好的写法：
+    # 先取节点再换、再 tex(节点)，旧写法必须不存在。
     assert html.count("tmp.innerHTML=draftCard(q,0)") == 1
-    assert "tex(tmp.firstElementChild)" in html
+    assert "const el=tmp.firstElementChild; card.replaceWith(el); tex(el);" in html
+    assert "tex(tmp.firstElementChild);" not in html  # 旧写法（带分号的语句）必须不存在；注释里提到的不带分号，不算
     # 本批列表渲染后调 tex()（不只靠 loadSubject 兜底）
     assert "tex(box); updateConfirmBtn(); return;" in html
     # 设置页测试卡也走 mathHtml + tex()（之前是纯 esc、无 tex）
@@ -265,12 +271,42 @@ def test_frontend_latex_preview_in_draft_card():
 # 2026-12-06 16:28 Tristan 报：Q14 识别结果卡（矩形 ABCD）正确答案框
 # \(\frac{1}{5}\)（或 0.2）、题目解析整段 \(\triangle ABD\)、\(\sqrt{2^2+4^2}\)、
 # \(\frac{2}{\sqrt{5}}\) 全是 LaTeX 原文没渲染；题目知识点/错因/配图文字正常。
-# 根因（jsdom + 真 KaTeX 0.16.11 复现确认）：draftCard/ansPair/explLine 本来就走
-# mathHtml、renderSubjectList 后也调了 tex(box)，库进来时 7 处公式全渲染；
-# 库没进来时 tex() 静默跳过、整卡全是原文——而 KaTeX 只来自 jsdelivr CDN，
-# CDN 一次加载失败就全站遭殃。12-05 只补了 \(...\)/\[...\] 定界符，没动这个
-# 单点故障，所以同一道 Q14 又报一次。修法：KaTeX 本地化 + tex() 有界重试，
-# 不改解析/存储、不改 AI 文本。
+# 2026-12-06 17:10 他补关键线索：乱码是在添加图片以后产生的，添加之前是好的。
+# 真根因（jsdom + 真 KaTeX 0.16.11 复现确认）：不是 CDN——初次渲染走
+# loadSubject 的 tex(box)，一直是好的；加图后 replaceWithDraftCard 就地换卡，
+# 旧写法 card.replaceWith(tmp.firstElementChild) 把节点从 tmp 移走后又调
+# tex(tmp.firstElementChild)，此时 tmp 已空、取到 null，tex(null) 静默返回，
+# 整卡 7 处公式一个没渲染。修法：先取节点再换、再 tex(节点)
+# （tests/replace_with_katex_check.js 真渲染回归：修好 7 个 .katex，旧写法 0 个）。
+# KaTeX 本地化仍保留：CDN 一次加载失败就全站遭殃的单点故障是真的，
+# 只是它不是这次 Q14 的根因，本地化是纵深防御，不改解析/存储、不改 AI 文本。
+def test_replace_with_draft_card_renders_katex_after_figure_add():
+    """2026-12-06 17:10 真根因回归：加图后就地换卡，公式必须渲染。
+    跑 tests/replace_with_katex_check.js（jsdom + 真 KaTeX 0.16.11）：
+    修好的写法加图后 7 个 .katex、0 处原文残留，旧写法 0 个。
+    jsdom 没装时跳过（不阻塞全量），静态断言在上面已管住写法。"""
+    import shutil
+    import subprocess
+    if shutil.which("node") is None:
+        pytest.skip("node not available")
+    base = os.path.dirname(os.path.dirname(__file__))
+    node_paths = [p for p in (
+        os.environ.get("NODE_PATH", ""),
+        "/tmp/katex-repro/node_modules",
+    ) if p and os.path.isdir(p)]
+    env = dict(os.environ)
+    if node_paths:
+        env["NODE_PATH"] = os.pathsep.join(node_paths)
+    probe = subprocess.run(["node", "-e", "require.resolve('jsdom')"],
+                           capture_output=True, text=True, env=env, timeout=30)
+    if probe.returncode != 0:
+        pytest.skip("jsdom not installed (npm install jsdom to run this check)")
+    r = subprocess.run(["node", os.path.join(base, "tests/replace_with_katex_check.js"),
+                        os.path.join(base, "static/index.html")],
+                       capture_output=True, text=True, env=env, timeout=60)
+    assert r.returncode == 0, (r.stdout, r.stderr)
+
+
 def test_katex_is_vendored_locally_not_cdn():
     """KaTeX 不再走 CDN：index.html 只引本地 /static/katex/，jsdelivr 零引用；
      vendored 文件齐全（js/css/字体），css 引的 60 个字体文件一个不少；
