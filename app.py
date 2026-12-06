@@ -63,7 +63,7 @@ def _today_s():
 
 
 # ---------- 生命周期服务：复习结果唯一入口 ----------
-def apply_review_result(c, q, result, hint_used=False, session_id=None,
+def apply_review_result(c, q, result, session_id=None,
                         duration_seconds=0, idempotency_key=None, answer_text="",
                         strict=False, practice=False):
     """复习结果唯一入口：复习结果+阶段+下次时间+连续答错+掌握/归档同一事务提交，
@@ -88,7 +88,7 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                       (q["id"], q["profile_id"], today_s, result, max(0, duration_seconds),
                        idempotency_key, session_id, q["interval_stage"], q["interval_stage"],
-                       1 if hint_used else 0, 0, answer_text or "", _now_iso()))
+                       0, 0, answer_text or "", _now_iso()))
         review = dict(c.execute("SELECT * FROM reviews WHERE id=?", (cur.lastrowid,)).fetchone())
         return False, review, dict(q)
     if strict:
@@ -99,10 +99,11 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
     today_d = date.today()
     today_s = today_d.isoformat()
     stage_before = q["interval_stage"]
-    hint = 1 if hint_used else 0
-    if result == "correct" and not hint_used:
+    if result == "correct":
         # 独立答对：进一档；走完 6 档归档，mastery_status 仍 learning
         # （六阶段完成≠掌握，掌握留给第二步变式验证，不要混）。
+        # 2026-12-06 Tristan 定：重做页“提示”按钮去掉，“提示后答对不进档”
+        # 的逻辑随之不用——做对就进档。
         stage_after = min(stage_before + 1, len(INTERVALS))
         nxt = next_review_from(today_d, stage_after)
         mastered = stage_after >= len(INTERVALS)
@@ -115,13 +116,6 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
                    "archived" if mastered else "pending",
                    _now_iso() if mastered else (q["archived_at"] or ""), q["id"]))
         independent = 1
-    elif result == "correct":
-        # 提示后答对：result 记 correct，但不推进阶段、不清连续答错、不计 correct_count
-        stage_after = stage_before
-        c.execute("""UPDATE questions SET total_review_count=total_review_count+1,
-                     last_review_at=?, updated_at=datetime('now','localtime') WHERE id=?""",
-                  (_now_iso(), q["id"]))
-        independent = 0
     else:
         # 答错：回 0 阶段，次日再来；连续答错 3 次标记持续困难
         stage_after = 0
@@ -138,7 +132,7 @@ def apply_review_result(c, q, result, hint_used=False, session_id=None,
                      hint_used, independent_correct, answer_text, reviewed_at)
                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                   (q["id"], q["profile_id"], today_s, result, max(0, duration_seconds),
-                   idempotency_key, session_id, stage_before, stage_after, hint,
+                   idempotency_key, session_id, stage_before, stage_after, 0,
                    independent, answer_text or "", _now_iso()))
     review = dict(c.execute("SELECT * FROM reviews WHERE id=?", (cur.lastrowid,)).fetchone())
     if session_id:
@@ -1371,14 +1365,6 @@ CREATE TABLE IF NOT EXISTS question_relations (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   UNIQUE(question_id, related_question_id, relation_type)
 );
--- v1.0：复习提示记录（本场每题一次；提交时后端查它算 hint_used）
-CREATE TABLE IF NOT EXISTS review_hints (
-  id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL REFERENCES review_sessions(id),
-  question_id INTEGER NOT NULL REFERENCES questions(id),
-  profile_id INTEGER NOT NULL REFERENCES profiles(id),
-  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
-  UNIQUE(session_id, question_id)
-);
 -- 两段式提示词：第一段存独立表（不塞 settings），改一次写历史、版本号+1
 CREATE TABLE IF NOT EXISTS kp_library_meta (
   key TEXT PRIMARY KEY, value TEXT NOT NULL DEFAULT '',
@@ -1693,6 +1679,10 @@ def init_db():
                 ("reviewed_at", "ALTER TABLE reviews ADD COLUMN reviewed_at TEXT DEFAULT ''")):
             if col not in rcols:
                 c.execute(ddl)
+        # 2026-12-06 Tristan 定：重做页“提示”按钮去掉，review_hints 表一并清理
+        # （老库里已有的表在这里删掉；reviews.hint_used 列留着，老复习记录的
+        # “用过提示”还在管理详情里可见）。
+        c.execute("DROP TABLE IF EXISTS review_hints")
         # review_sessions 加本次题数列（2026-12-05：重做开始前可选本次做几道；NULL=全部）
         secols = {r[1] for r in c.execute("PRAGMA table_info(review_sessions)")}
         if "target_count" not in secols:
@@ -2718,7 +2708,6 @@ def delete_profile(pid: int, delete_questions: bool = False, _user=Depends(curre
         if delete_questions:
             # 彻底删除：先删该孩子的题（外键无级联，顺序：问答/复习/审校/附件/题）
             c.execute("DELETE FROM ai_qa WHERE profile_id=?", (pid,))
-            c.execute("DELETE FROM review_hints WHERE profile_id=?", (pid,))
             c.execute("DELETE FROM reviews WHERE profile_id=?", (pid,))
             c.execute("DELETE FROM review_sessions WHERE profile_id=?", (pid,))
             c.execute("DELETE FROM ai_tasks WHERE question_id IN (SELECT id FROM questions WHERE profile_id=?)", (pid,))
@@ -5844,43 +5833,14 @@ def review_answer(body: ReviewAnswerBody):
             # 已结束的场次再提交就重开，不锁死（2026-12-04 Tristan 定：去掉限制）
             _reopen_session(c, body.session_id)
             sess = _get_today_session(c, body.profile)
-        hint = c.execute("SELECT 1 FROM review_hints WHERE session_id=? AND question_id=?",
-                         (body.session_id, body.question_id)).fetchone()
         dup, review, q2 = apply_review_result(
-            c, q, body.result, hint_used=bool(hint), session_id=body.session_id,
+            c, q, body.result, session_id=body.session_id,
             duration_seconds=body.duration_seconds, idempotency_key=body.idempotency_key,
             answer_text=body.answer_text, strict=True, practice=bool(body.practice))
         out = row2dict(q2)
         out["review"] = review
         out["duplicate"] = dup
         return out
-
-
-class ReviewHintBody(BaseModel):
-    question_id: int
-    profile: int
-    session_id: int
-
-
-@app.post("/api/review/hint")
-def review_hint(body: ReviewHintBody):
-    """本场每道题可调一次提示：返回 solution_steps 第 1 步（不要给完整答案）。"""
-    with conn() as c:
-        q = get_question(c, body.question_id, body.profile)
-        row = c.execute("SELECT * FROM review_sessions WHERE id=?", (body.session_id,)).fetchone()
-        if not row:
-            raise HTTPException(404, "场次不存在")
-        if row["profile_id"] != body.profile or row["review_date"] != _today_s():
-            raise HTTPException(400, "不是该孩子今天的场次")
-        sess = _session_public(row)
-        if sess["status"] != "active":
-            # 已结束的场次再要提示就重开，不锁死（2026-12-04 Tristan 定：去掉限制）
-            _reopen_session(c, body.session_id)
-        c.execute("INSERT OR IGNORE INTO review_hints (session_id, question_id, profile_id) VALUES (?,?,?)",
-                  (body.session_id, body.question_id, body.profile))
-        steps = json.loads(q["solution_steps"] or "[]")
-        return {"question_id": body.question_id, "hint": steps[0] if steps else "",
-                "hint_used": True}
 
 
 @app.get("/api/review/overview")
@@ -6005,7 +5965,7 @@ def _unlink_orphan_files(rels):
 
 
 def _hard_delete_question(c, qid):
-    """彻底删一道题（含变式题、子表、任务、关联、知识点关联、提示记录）。"""
+    """彻底删一道题（含变式题、子表、任务、关联、知识点关联）。"""
     for vid in [r[0] for r in c.execute("SELECT id FROM questions WHERE variant_of=?", (qid,))]:
         _hard_delete_question(c, vid)
     for tbl in ("ai_qa", "reviews", "admin_reviews", "attachments", "question_edits"):
@@ -6013,7 +5973,6 @@ def _hard_delete_question(c, qid):
     c.execute("DELETE FROM ai_tasks WHERE question_id=?", (qid,))
     c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
     c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
-    c.execute("DELETE FROM review_hints WHERE question_id=?", (qid,))
     c.execute("DELETE FROM questions WHERE id=?", (qid,))
 
 

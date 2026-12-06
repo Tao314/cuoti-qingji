@@ -48,7 +48,7 @@ def _clean(profile):
     with appmod.conn() as c:
         qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
         for qid in qids:
-            for tbl in ("question_knowledge_points", "ai_tasks", "review_hints", "reviews",
+            for tbl in ("question_knowledge_points", "ai_tasks", "reviews",
                         "ai_qa", "admin_reviews", "attachments"):
                 c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
             c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
@@ -83,6 +83,8 @@ def _recognize_fake(captured=None, **fields):
            "options": ["A. 灵敏", "B. 迟钝"],
            "error_type": "概念不清", "error_reason": "复眼的作用没弄懂",
            "knowledge_points": ["易错字辨析", "不存在的知识点名", "阅读理解"],
+           "explanation": "复眼由许多小眼组成，每个小眼都能感光，所以作用灵敏。",
+           "topic_knowledge_points": ["昆虫的复眼"],
            "answer_status": "confident",
            "ai_raw_json": "{}", "vision_model_used": "deepseek-flash"}
     out.update(fields)
@@ -121,7 +123,9 @@ def test_recognize_prompt_not_in_settings_but_code_default_works():
     """2026-12-05 Tristan 定：提示词设置区只留建卡一套（paper），
     recognize 不在设置区（GET 里没有，PUT/restore 404）；但单题识别的
     代码默认还在，调用仍走 build_system_prompt("recognize")，任务说明
-    只认印的字、不猜错因、知识点只从候选里选，格式段固定含 9 个字段、不含 bbox。"""
+    只认印的字、不猜错因、知识点只从候选里选，格式段固定含以下字段、不含 bbox。
+    2026-12-06 Tristan 定：识别结果卡上要展示题目解析和题目知识点——
+    单题识别以前没要这两个字段，卡上永远显示不出来，这次一起补进提示词。"""
     stages = {s["prompt_key"]: s for s in client.get("/api/prompts").json()["stages"]}
     assert "recognize" not in stages
     assert set(stages) == {"paper"}
@@ -130,12 +134,13 @@ def test_recognize_prompt_not_in_settings_but_code_default_works():
     assert client.post("/api/prompts/recognize/restore").status_code == 404
     task = llm_mod.TASK_PROMPTS["recognize"]
     for frag in ("只认印的字", "不编造", "待判断", "只从给出的候选里选",
-                 "1 个主知识点", "最多 2 个辅助"):
+                 "1 个主知识点", "最多 2 个辅助", "题目解析", "题目知识点"):
         assert frag in task, frag
     fmt = llm_mod.OUTPUT_FORMATS["recognize"]
     assert fmt.startswith("以下输出格式为固定约束，优先级高于上面的任务说明")
     for f in ("question_text", "student_answer", "correct_answer", "is_wrong",
-              "options", "error_type", "error_reason", "knowledge_points", "answer_status"):
+              "options", "error_type", "error_reason", "knowledge_points", "answer_status",
+              "explanation", "topic_knowledge_points"):
         assert f in fmt, f
     assert "bbox" not in fmt
     assert task != llm_mod.TASK_PROMPTS["slice"]
@@ -153,6 +158,8 @@ def test_vision_recognize_card_uses_recognize_key(monkeypatch, tmp_path):
             "is_wrong": True, "options": ["A. 4", "B. 5"],
             "error_type": "瞎编的错因", "error_reason": "算错了",
             "knowledge_points": ["去括号与分配律", "分数运算", "比与比例", "多余的第四个"],
+            "explanation": "先算括号里的，再算乘法。",
+            "topic_knowledge_points": ["四则运算"],
             "answer_status": "confident"}, ensure_ascii=False), "x"
 
     monkeypatch.setattr(llm_mod, "_vision_with_fallback", fake_fallback)
@@ -166,8 +173,11 @@ def test_vision_recognize_card_uses_recognize_key(monkeypatch, tmp_path):
     assert out["question_text"] == "2+3=?"
     assert out["error_type"] == "待判断"  # 不在固定值里，不猜
     assert out["knowledge_points"] == ["去括号与分配律", "分数运算", "比与比例"]
+    assert out["explanation"] == "先算括号里的，再算乘法。"
+    assert out["topic_knowledge_points"] == ["四则运算"]
     system = captured[0][0]["content"]
     assert "只认印的字" in system and "error_type" in system
+    assert "题目解析" in system and "题目知识点" in system
     assert "只定位区域" not in system  # 切题的任务说明，不走
     assert "把图片里的每一道题识别出来" not in system  # 整图识别的任务说明，不走
     assert "bbox" not in system
@@ -176,7 +186,7 @@ def test_vision_recognize_card_uses_recognize_key(monkeypatch, tmp_path):
 # ---------- 卡片识别：写库 ----------
 def test_upload_then_recognize_card_fills_fields(monkeypatch):
     """新发一张单题图：上传先留 1 张空文本卡 → 点“识别错题” → 题干/选项/
-    孩子答案/正确答案/判对错/错因/知识点全写库；匹配不上标准库的知识点名
+    孩子答案/正确答案/判对错/错因/知识点/题目解析/题目知识点全写库；匹配不上标准库的知识点名
     丢掉；单题原图路径和文件字节都不动；调的是这张卡的单题原图。"""
     assert LOCAL_FIXTURE.exists()
     _clean(1)
@@ -201,6 +211,10 @@ def test_upload_then_recognize_card_fills_fields(monkeypatch):
     assert got["error_reason"] == "复眼的作用没弄懂"
     # “不存在的知识点名”丢掉，只留匹配上标准库的 2 个（1 主 + 1 辅）
     assert got["knowledge_points"] == ["易错字辨析", "阅读理解"]
+    # 2026-12-06 Tristan 定：识别结果卡上要展示题目解析和题目知识点——
+    # 单题识别也一起回这两个字段、写库，卡上 explLine 直接显示
+    assert got["explanation"] == "复眼由许多小眼组成，每个小眼都能感光，所以作用灵敏。"
+    assert got["topic_knowledge_points"] == ["昆虫的复眼"]
     assert got["kp_match_status"] == "matched"
     links = client.get(f"/api/questions/{q['id']}/knowledge-points",
                        params={"profile": 1}).json()["knowledge_points"]

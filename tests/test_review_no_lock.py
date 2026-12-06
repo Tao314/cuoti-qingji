@@ -1,6 +1,6 @@
 """重练去锁（2026-12-04 Tristan 定：去掉“今日已结束就锁死”的限制）：
 - 点过“结束”的场次再点开始直接重开，不锁死；
-- /next、/answer、/hint 对已结束场次也不拒绝；
+- /next、/answer 对已结束场次也不拒绝；
 - “今日复习已结束”文案全站删掉；
 - 到期题做完后可“再练一轮”（今天做过的题），这一轮只记记录、不推进阶段；
 - 刚确认入库的题当天就能练（草稿放久了才确认也不例外）。
@@ -29,7 +29,6 @@ def _clean():
             c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
             c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
             c.execute("DELETE FROM ai_tasks WHERE question_id=?", (qid,))
-            c.execute("DELETE FROM review_hints WHERE question_id=?", (qid,))
             c.execute("DELETE FROM reviews WHERE question_id=?", (qid,))
             c.execute("DELETE FROM ai_qa WHERE question_id=?", (qid,))
             c.execute("DELETE FROM admin_reviews WHERE question_id=?", (qid,))
@@ -75,17 +74,14 @@ def test_finished_session_restarts_not_locked():
     assert r.json()["question"]["id"] == qid
 
 
-def test_next_answer_hint_reopen_completed_session():
-    """已结束场次直接调 /next、/answer、/hint：重开，不报 400“本场已结束”。"""
+def test_next_answer_reopen_completed_session():
+    """已结束场次直接调 /next、/answer：重开，不报 400“本场已结束”。"""
     qid = _mk_confirmed("2+2=?")
     s = _start()
     client.post("/api/review/finish", json={"profile": PROFILE, "session_id": s["id"]})
     r = client.get(f"/api/review/next?profile={PROFILE}&session_id={s['id']}")
     assert r.status_code == 200, r.text
     assert r.json()["question"]["id"] == qid
-    r = client.post("/api/review/hint", json={
-        "question_id": qid, "profile": PROFILE, "session_id": s["id"]})
-    assert r.status_code == 200, r.text
     r = client.post("/api/review/answer", json={
         "question_id": qid, "profile": PROFILE, "session_id": s["id"],
         "result": "correct", "idempotency_key": "no-lock-1"})

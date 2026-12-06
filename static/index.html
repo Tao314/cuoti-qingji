@@ -483,9 +483,9 @@ function savedPid(){ try{ if(typeof localStorage==='undefined') return 0; return
 function savePid(){ try{ if(typeof localStorage==='undefined') return; localStorage.setItem('wq-profile',String(pid)); }catch(e){} }
 let curSubjects=['数学','语文','英语','科学'];
 // 复习场次状态（新版每日复习引擎）：刷新不重置，科目/顺序存在 sessionStorage 里恢复
-let reviewSession=null, reviewQ=null, reviewHintUsed=false, reviewQStart=0, reviewSubmitted=null, reviewSubject='', reviewOrder='created', reviewPractice=false, reviewPracticeRound=0;
+let reviewSession=null, reviewQ=null, reviewQStart=0, reviewSubmitted=null, reviewSubject='', reviewOrder='created', reviewPractice=false, reviewPracticeRound=0;
 // 重做题卡栈（2026-12-05 23:39 Tristan 定：上一题/下一题翻卡）：本轮出过的题按顺序记在这里，
-// 每项 {q, res, data, full, view, hintUsed}；res=null=还没判，data=提交后后端回的整包，
+// 每项 {q, res, data, full, view}；res=null=还没判，data=提交后后端回的整包，
 // full=点查看后取回的整题（含错解/正确答案），view=当前展开的查看项。
 let reviewStack=[], reviewStackIdx=-1, reviewFullQ=null;
 const SUBJECT_POOL=['数学','语文','英语','科学','物理','化学','生物','历史','地理'];
@@ -1239,7 +1239,7 @@ async function mgCleanupSummaryCards(btn){
 // 打印范围：勾选了就只印选中的，没勾选就印当前筛选列表（管理页列表一次最多
 // 50 道；想印更多先分批勾选，或收窄筛选分次印）。题目版只印题干 + 选项 +
 // 题目配图/配图文字，不含孩子错解、正确答案、解析、步骤、错因；答案版只印
-// 题号 + 正确答案 + 解析 + 正确步骤，按题号与题目版一一对应，不含题干全文、
+// 题号 + 正确答案 + 解析 + 题目知识点 + 正确步骤，按题号与题目版一一对应，不含题干全文、
 // 不含孩子错解——两份拿反了也对不上答案。单题原图含孩子手写解答，两份都不印。
 // LaTeX：卡片先经 tex() 走 KaTeX 渲染成行内公式再打印，打印样式与预览共用
 // 同一套 .print-card，预览看到的就是印出来的样子。
@@ -1259,7 +1259,8 @@ function printCardHtml(q,i,kind){
   }
   const steps=normStrList(q.solution_steps).map(s=>`<li>${mathHtml(s)}</li>`).join('');
   const expl=(q.explanation||'').trim();
-  return `<div class="print-card">${head}<div class="nl"><b>正确答案：</b>${mathHtml(q.correct_answer||'（无）')}</div>${expl?`<div class="nl" style="margin-top:6px"><b>解析：</b>${mathHtml(expl)}</div>`:''}${steps?`<ol class="print-steps">${steps}</ol>`:''}</div>`;
+  const tps=normStrList(q.topic_knowledge_points);
+  return `<div class="print-card">${head}<div class="nl"><b>正确答案：</b>${mathHtml(q.correct_answer||'（无）')}</div>${expl?`<div class="nl" style="margin-top:6px"><b>解析：</b>${mathHtml(expl)}</div>`:''}${tps.length?`<div class="nl muted"><b>题目知识点：</b>${tps.map(esc).join('、')}</div>`:''}${steps?`<ol class="print-steps">${steps}</ol>`:''}</div>`;
 }
 function printSheetHtml(kind,qs){
   const title=kind==='questions'?'错题打印 · 题目':'错题打印 · 答案';
@@ -1441,7 +1442,7 @@ async function mgKpDeleteConfirm(kid,btn){
 // 刷新恢复场次时接着用，不重置场次。旧 today/reviews 接口本页不再调用。
 // （2026-12-05 23:41 Tristan 定：到期概念去掉，优先级 P0-P3 的到期文案也不再显示，
 // 只留第 N 档；阶段/下次复习日数据在后端留着不动，以后要加回来还能加。）
-function resetReviewState(){ reviewSession=null; reviewQ=null; reviewHintUsed=false; reviewSubmitted=null; reviewStack=[]; reviewStackIdx=-1; reviewFullQ=null; const r=$('round'); if(r) r.innerHTML=''; }
+function resetReviewState(){ reviewSession=null; reviewQ=null; reviewSubmitted=null; reviewStack=[]; reviewStackIdx=-1; reviewFullQ=null; const r=$('round'); if(r) r.innerHTML=''; }
 function reviewSetButtons(state){ const pk=$('review-picker'); if(pk) pk.style.display=state==='active'?'none':''; }
 function reviewNextUrl(){ let u=`/api/review/next?profile=${pid}&session_id=${reviewSession.id}&order=${encodeURIComponent(reviewOrder||'created')}`; if(reviewSubject) u+=`&subject=${encodeURIComponent(reviewSubject)}`; if(reviewPractice) u+=`&practice=1&practice_round=${reviewPracticeRound}`; return u; }
 async function loadReview(){
@@ -1487,29 +1488,33 @@ async function startReview(mode,btn){ // 2026-12-05 17:40 Tristan 定：随机�
     catch(e){ reviewSetButtons('ready'); const r=$('round'); if(r) r.innerHTML='<p class="warn">开始失败：'+esc(e.message||e)+'</p>'; return; }
     reviewSession=s; const st=$('review-status-line'); if(st) st.textContent=`复习进行中：${reviewSubject||'全部科目'} · ${reviewOrder==='random'?'随机顺序':'按录入顺序'}${cnt?` · 本次 ${cnt} 道`:' · 全部'} · 刷新不重置场次。`; await fetchNextReview(); }); }
 async function fetchNextReview(){ if(!reviewSession) return;
-  reviewSubmitted=null; reviewQ=null; reviewHintUsed=false;
+  reviewSubmitted=null; reviewQ=null;
   let d; try{ d=await api(reviewNextUrl()); }catch(e){ const r=$('round'); if(r) r.innerHTML='<p class="warn">取题失败：'+esc(e.message||e)+'</p>'; return; }
   if(!d.question){ renderReviewDone(d.practice?'practice-done':'done', d); return; }
-  reviewStack.push({q:d.question,res:null,data:null,full:null,view:null,hintUsed:false});
+  reviewStack.push({q:d.question,res:null,data:null,full:null,view:null});
   reviewStackIdx=reviewStack.length-1;
   renderReviewQuestion(d.question); }
 // 做题视图（提交前）：只出识别出的题干文本 + 选项文本（cleanHtml：印刷选项 +
 // 题目配图）；单题原图不显示（2026-12-03 Tristan 定：原图只在审阅视图核对
 // 用，不在做题视图当题目出）；错解、正确答案、错因、步骤全隐去。
-// 按钮分三行（2026-12-05 23:39 Tristan 定）：上行查看（提示/录入时的错误答案/
-// 正确答案，点开看对照，不算答题）、中行判定（做对/做错，按原有逻辑）、下行
-// 翻卡（上一题/下一题/退出）。判定行和查看行、翻卡行不混在一起。
-function renderReviewQuestion(q){ reviewQ=q; reviewQStart=Date.now(); reviewHintUsed=false; reviewSubmitted=null;
+// 按钮分三行（2026-12-05 23:39 Tristan 定）：上行查看（错误答案以及错误原因/
+// 正确答案/题目解析/题目知识点，点开看对照，不算答题）、中行判定（做对/做错，
+// 按原有逻辑）、下行翻卡（上一题/下一题/退出）。判定行和查看行、翻卡行不混在一起。
+// 2026-12-06 15:43 Tristan 定：去掉“提示”按钮；15:44 改“录入时的错误答案”为
+// “错误答案以及错误原因”，点开同时显示错误答案和错误原因；15:45 再加“题目解析”
+// 和“题目知识点”两个按钮，第一行共四个。
+function renderReviewQuestion(q){ reviewQ=q; reviewQStart=Date.now(); reviewSubmitted=null;
   const r=$('round'); if(!r) return;
   const _sp=splitStemOptions(q);
   r.innerHTML=`<div class="card"><div class="muted">${esc(q.subject||'')} · 第 ${(q.interval_stage||0)+1} 档${(q.consecutive_wrong||0)?` · 连续答错 ${q.consecutive_wrong} 次`:''}</div>
   <div class="qtext">${mathHtml(_sp.stem||'(无题干)')}</div>
   ${cleanHtml(q)}
-  <div id="review-hint-box"></div><div id="review-view-box"></div><div id="review-result"></div>
+  <div id="review-view-box"></div><div id="review-result"></div>
   <div id="review-view-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
-  <button class="ghost" id="btn-review-hint" onclick="reviewHint(${q.id},this)">提示</button>
-  <button class="ghost" onclick="reviewShowWrong(${q.id},this)">录入时的错误答案</button>
-  <button class="ghost" onclick="reviewShowAnswer(${q.id},this)">正确答案</button></div>
+  <button class="ghost" onclick="reviewShowWrong(${q.id},this)">错误答案以及错误原因</button>
+  <button class="ghost" onclick="reviewShowAnswer(${q.id},this)">正确答案</button>
+  <button class="ghost" onclick="reviewShowExplanation(${q.id},this)">题目解析</button>
+  <button class="ghost" onclick="reviewShowKnowledge(${q.id},this)">题目知识点</button></div>
   <div id="review-judge-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
   <button onclick="submitReview(${q.id},'correct',this)">做对 ✓</button>
   <button class="ghost" onclick="submitReview(${q.id},'wrong',this)">做错 ✗</button></div>
@@ -1531,7 +1536,6 @@ function reviewNext(){ if(reviewStackIdx<reviewStack.length-1){ reviewStackIdx++
 function reviewShowEntry(en){ if(!en) return;
   renderReviewQuestion(en.q);
   if(en.full) reviewFullQ=en.full;
-  if(en.hintUsed){ reviewHintUsed=true; const hb=$('btn-review-hint'); if(hb) hb.disabled=true; }
   if(en.view) reviewRenderView(en.view);
   if(en.res){ reviewSubmitted=en.data; renderReviewResult(en.data,en.res); } }
 // 查看整题（含错解/正确答案）：提交前题干接口只给题干，点查看时才另调一次
@@ -1541,11 +1545,23 @@ async function reviewFullQuestion(id,btn){ if(reviewFullQ&&reviewFullQ.id===id) 
   await withBtn(btn,async()=>{ try{ q=await api(`/api/questions/${id}?profile=${pid}`); }catch(e){ alert(e.message); } });
   if(q){ reviewFullQ=q; const en=reviewStack[reviewStackIdx]; if(en) en.full=q; }
   return q; }
+// 错因行（只给“错误答案以及错误原因”展开用）：和 errLine 同口径，但不显示
+// “待判断”占位——没有错因文字、错因类型也不是实指时整段不显示（2026-12-06
+// 15:44 Tristan 定：做对的卡没有错因，只显示错误答案）。
+function reviewErrLine(q){ if(isCorrectCard(q)) return '';
+  const r=(q.error_reason||'').trim(), t=(q.error_type||'').trim(), t2=(q.error_type_secondary||'').trim();
+  const tp=(t==='待判断')?'':t, tp2=tp?t2:'';
+  if(!r&&!tp) return '';
+  if(!r) return `<p class="err-line">错因类型：${esc(tp)}${tp2?`（次：${esc(tp2)}）`:''}</p>`;
+  return `<p class="err-line">错因：${mathHtml(r)}${tp?`（${esc(tp)}${tp2?`，次：${esc(tp2)}`:''}）`:''}</p>`; }
 function reviewRenderView(kind){ const en=reviewStack[reviewStackIdx]; const box=$('review-view-box'); if(!box||!en||!en.full) return;
   const q=en.full;
-  box.innerHTML=kind==='wrong'
-    ?`<div class="ans-box wrong"><label>录入时的错误答案</label><div>${mathHtml(q.student_answer||'（无）')}</div></div>`
-    :`<div class="ans-box right"><label>正确答案</label><div>${mathHtml(q.correct_answer||'（无）')}</div></div>`;
+  if(kind==='wrong'){ box.innerHTML=`<div class="ans-box wrong"><label>错误答案以及错误原因</label><div>${mathHtml(q.student_answer||'（无）')}</div></div>${reviewErrLine(q)}`; }
+  else if(kind==='answer'){ box.innerHTML=`<div class="ans-box right"><label>正确答案</label><div>${mathHtml(q.correct_answer||'（无）')}</div></div>`; }
+  else if(kind==='expl'){ const e=(q.explanation||'').trim();
+    box.innerHTML=e?`<div class="expl">题目解析：${mathHtml(e)}</div>`:'<p class="muted">暂无题目解析</p>'; }
+  else if(kind==='kp'){ const t=normStrList(q.topic_knowledge_points);
+    box.innerHTML=t.length?`<p class="muted">题目知识点：${t.map(esc).join('、')}</p>`:'<p class="muted">暂无题目知识点</p>'; }
   tex(box); }
 async function reviewShowWrong(id,btn){ const en=reviewStack[reviewStackIdx];
   if(en&&en.view==='wrong'){ en.view=null; const box=$('review-view-box'); if(box) box.innerHTML=''; return; }
@@ -1555,27 +1571,29 @@ async function reviewShowWrong(id,btn){ const en=reviewStack[reviewStackIdx];
 async function reviewShowAnswer(id,btn){ const en=reviewStack[reviewStackIdx];
   if(en&&en.view==='answer'){ en.view=null; const box=$('review-view-box'); if(box) box.innerHTML=''; return; }
   const q=await reviewFullQuestion(id,btn); if(!q) return;
-  // 看正确答案算用过提示：和点“提示”一样记进 review_hints，之后做对不进档；
-  // 只记一次（后端 INSERT OR IGNORE），不建复习记录；提示按钮跟着灰掉。
-  if(!reviewHintUsed){ try{ await api('/api/review/hint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question_id:id,profile:pid,session_id:reviewSession.id})}); }catch(e){} reviewHintUsed=true; const hb=$('btn-review-hint'); if(hb) hb.disabled=true; }
-  if(en){ en.view='answer'; en.hintUsed=true; }
+  if(en) en.view='answer';
   reviewRenderView('answer'); }
-async function reviewHint(id,btn){ if(reviewHintUsed||!reviewSession) return; if(btn) btn.disabled=true;
-  try{ const r=await api('/api/review/hint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question_id:id,profile:pid,session_id:reviewSession.id})});
-    reviewHintUsed=true; const en=reviewStack[reviewStackIdx]; if(en) en.hintUsed=true;
-    const box=$('review-hint-box'); if(box){ box.innerHTML=`<p class="muted">提示（第 1 步）：${mathHtml(r.hint||'暂无提示')}</p>`; tex(box); }
-  }catch(e){ if(btn) btn.disabled=false; alert(e.message); } }
+async function reviewShowExplanation(id,btn){ const en=reviewStack[reviewStackIdx];
+  if(en&&en.view==='expl'){ en.view=null; const box=$('review-view-box'); if(box) box.innerHTML=''; return; }
+  const q=await reviewFullQuestion(id,btn); if(!q) return;
+  if(en) en.view='expl';
+  reviewRenderView('expl'); }
+async function reviewShowKnowledge(id,btn){ const en=reviewStack[reviewStackIdx];
+  if(en&&en.view==='kp'){ en.view=null; const box=$('review-view-box'); if(box) box.innerHTML=''; return; }
+  const q=await reviewFullQuestion(id,btn); if(!q) return;
+  if(en) en.view='kp';
+  reviewRenderView('kp'); }
 async function submitReview(id,res,btn){ if(!reviewSession||reviewSubmitted) return;
   const dur=Math.max(0,Math.round((Date.now()-reviewQStart)/1000));
   await withBtn(btn,async()=>{ let d;
     try{ d=await api('/api/review/answer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question_id:id,profile:pid,session_id:reviewSession.id,result:res,duration_seconds:dur,idempotency_key:(reviewPractice?`practice-${reviewPracticeRound}-`:'')+crypto.randomUUID(),answer_text:'',practice:reviewPractice})}); }
     catch(e){ alert(e.message); return; }
     reviewSubmitted=d;
-    const en=reviewStack[reviewStackIdx]; if(en){ en.res=res; en.data=d; en.hintUsed=reviewHintUsed; en.view=null; }
+    const en=reviewStack[reviewStackIdx]; if(en){ en.res=res; en.data=d; en.view=null; }
     renderReviewResult(d,res); reviewUpdateNav(); }); }
 function renderReviewResult(d,res){ const box=$('review-result'); if(!box) return;
-  const rv=d.review||{}; const hinted=rv.hint_used?1:0;
-  const note=reviewPractice?'再练一轮：只记一次，不推进阶段、不改下次复习时间。':(res==='correct' ? (hinted?'提示后答对：不进档、不清连续答错，不算独立掌握。':(rv.independent_correct?'独立答对：进一档。':'答对了。')) : '答错：回第 1 档，明天再来。');
+  const rv=d.review||{};
+  const note=reviewPractice?'再练一轮：只记一次，不推进阶段、不改下次复习时间。':(res==='correct' ? (rv.independent_correct?'独立答对：进一档。':'答对了。') : '答错：回第 1 档，明天再来。');
   const diff=d.difficult?'<p class="warn">连续答错 3 次，已标记持续困难，暂停机械重复。</p>':'';
   // 判完：判定行、查看行都藏起来（对照已在下面 ansPair 里，不重复显示）；
   // 翻卡行留着，下一题走翻卡行的按钮，不再另起一个。

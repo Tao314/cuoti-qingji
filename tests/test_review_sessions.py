@@ -27,7 +27,6 @@ def _clean(profile):
             c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
             c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
             c.execute("DELETE FROM ai_tasks WHERE question_id=?", (qid,))
-            c.execute("DELETE FROM review_hints WHERE question_id=?", (qid,))
             c.execute("DELETE FROM reviews WHERE question_id=?", (qid,))
             c.execute("DELETE FROM ai_qa WHERE question_id=?", (qid,))
             c.execute("DELETE FROM admin_reviews WHERE question_id=?", (qid,))
@@ -190,17 +189,15 @@ def test_wrong_once_reappears_at_most_once(monkeypatch):
     assert _next(profile=1, session_id=sess["id"])["question"] is None
 
 
-def test_hint_idempotent_same_first_step(monkeypatch):
-    """提示：本场每道题调一次，多次调返回同一个第 1 步（不给完整答案）。"""
+def test_review_hint_endpoint_removed(monkeypatch):
+    """2026-12-06 Tristan 定：重做页“提示”按钮去掉，/api/review/hint 已删。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     q = _mk(text="提示题：2(x+3)=14，x=?")
     sess = _start(profile=1)
     body = {"question_id": q["id"], "profile": 1, "session_id": sess["id"]}
-    r1 = client.post("/api/review/hint", json=body)
-    r2 = client.post("/api/review/hint", json=body)
-    assert r1.status_code == 200 and r2.status_code == 200
-    assert r1.json()["hint"] == r2.json()["hint"] == "2x+6=14"
+    r = client.post("/api/review/hint", json=body)
+    assert r.status_code == 404, r.text
 
 
 def test_overview_counts_completed_and_due(monkeypatch):

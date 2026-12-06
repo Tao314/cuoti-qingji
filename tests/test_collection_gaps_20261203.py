@@ -36,7 +36,7 @@ def _clean(profile):
     with appmod.conn() as c:
         qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
         for qid in qids:
-            for tbl in ("question_knowledge_points", "ai_tasks", "review_hints", "reviews",
+            for tbl in ("question_knowledge_points", "ai_tasks", "reviews",
                         "ai_qa", "admin_reviews", "attachments"):
                 c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
             c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
@@ -306,6 +306,8 @@ def test_frontend_only_collection_and_review_entries():
     assert 'style="display:none"><h3>清理空题</h3>' in html
     assert 'data-page="review"' in html and 'data-page="reviewq"' not in html
     assert "提示词设置" in html and "系统设置 · LLM" in html
-    # 孩子管理已恢复：卡片不再 display:none，进设置页调 loadKids
-    assert '<div class="card" id="kids-card">' in html
+    # 孩子管理已恢复：进设置页调 loadKids；2026-12-04 起设置页改二级菜单，
+    # 卡片默认 display:none，点菜单“孩子管理”才显示（showSettingsPage('kids')）。
+    assert 'id="kids-card"' in html
+    assert "showSettingsPage('kids')" in html
     assert "loadPrompts(); loadKids();" in html

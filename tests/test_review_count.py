@@ -29,7 +29,6 @@ def _clean(profile):
             c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
             c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
             c.execute("DELETE FROM ai_tasks WHERE question_id=?", (qid,))
-            c.execute("DELETE FROM review_hints WHERE question_id=?", (qid,))
             c.execute("DELETE FROM reviews WHERE question_id=?", (qid,))
             c.execute("DELETE FROM ai_qa WHERE question_id=?", (qid,))
             c.execute("DELETE FROM admin_reviews WHERE question_id=?", (qid,))

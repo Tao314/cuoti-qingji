@@ -129,7 +129,9 @@ SLICE_SYSTEM_PROMPT = SLICE_TASK_PROMPT + "\n" + SLICE_FORMAT_PROMPT
 # 单题识别提示词（2026-12-03 Tristan 定，两步录入第二步：卡片上“识别错题”，
 # 拿单题切片图再识别一次）：只认这一道题——题干/选项只认印的字、孩子答案
 # 原样录、给简洁正确答案、判对错、错因从当前可配分类清单里选一个预填（不猜）、
-# 知识点只从候选里选（1 主最多 2 辅）。第一段任务说明家长可在设置页改；第二段
+# 知识点只从候选里选（1 主最多 2 辅）、题目解析和题目知识点也一起给
+# （2026-12-06 Tristan 定：识别结果卡上要展示题目解析和题目知识点，单题
+# 识别以前没要这两个字段，卡上永远显示不出来）。第一段任务说明家长可在设置页改；第二段
 # 输出格式固定只读。错因清单属于任务说明段：build_system_prompt 在拼接时
 # 把当前清单（含每类解释）动态缀在任务说明后面、格式段前面，不写死进格式段、
 # 不存进提示词配置表；清单改了提示词跟着变。prompt_key="recognize"，
@@ -138,7 +140,8 @@ RECOGNIZE_TASK_PROMPT = """识别这张单题切片图里的这一道题，只�
 题干和选项只认印的字（含印的拼音），手写不进题干和选项；孩子答案原样录（含手写拼音），认不准写空。
 给出简洁正确答案（不写步骤），不确定留空、不编造；请判断孩子答案是否正确，没判断出来就写 null。
 错因只从错因分类清单里选一个最贴合的预填，选不出来写待判断，不猜；知识点只从给出的候选里选，1 个主知识点、最多 2 个辅助，选不到留空，不要编新词。
-还要给出这道题的错因分析：主错因就是上面的错因；次错因是清单里和主错因不同的另一类，推不出来留空、不猜；正确解题步骤最多 3 步，每步一句话，只按题目和正确答案推导，推不出来留空、不编造。"""
+还要给出这道题的错因分析：主错因就是上面的错因；次错因是清单里和主错因不同的另一类，推不出来留空、不猜；正确解题步骤最多 3 步，每步一句话，只按题目和正确答案推导，推不出来留空、不编造。
+还要给出题目解析（深入浅出地解析这道题目应该怎么做，要注意什么，有什么坑）和题目知识点（指出本题的相关知识点，最多 3 个）。"""
 
 # 错因清单默认 10 类 + 待判断（ChatGPT 推荐清单，2026-12-04 Tristan 定，取代旧 7 类；
 # 不要用“粗心/不认真”这类贴标签的词）。清单真正来源是数据库 error_types 表，
@@ -200,8 +203,8 @@ def error_types_task_line(error_types=None):
 # （清单属于任务说明段，由 build_system_prompt 动态拼在任务说明后面；
 # 清单改了提示词跟着变，不用改格式段、不用改提示词配置表）。
 RECOGNIZE_FORMAT_PROMPT = """以下输出格式为固定约束，优先级高于上面的任务说明。
-只输出合法 JSON，不输出其他内容：{"question_text": "...", "student_answer": "...", "correct_answer": "...", "is_wrong": true/false/null, "options": [...], "error_type": "...", "error_type_secondary": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...], "answer_status": "confident / uncertain / not_applicable"}。
-error_type 只能从错因分类清单里选一个最贴合的，选不出来写“待判断”；error_type_secondary 只能是清单里除“待判断”外的另一类、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，每步一句话，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []。"""
+只输出合法 JSON，不输出其他内容：{"question_text": "...", "student_answer": "...", "correct_answer": "...", "is_wrong": true/false/null, "options": [...], "error_type": "...", "error_type_secondary": "...", "error_reason": "...", "knowledge_points": [...], "solution_steps": [...], "explanation": "...", "topic_knowledge_points": [...], "answer_status": "confident / uncertain / not_applicable"}。
+error_type 只能从错因分类清单里选一个最贴合的，选不出来写“待判断”；error_type_secondary 只能是清单里除“待判断”外的另一类、且不能和主错因相同，推不出来写空字符串；solution_steps 最多 3 步，每步一句话，推不出来写空数组；knowledge_points 最多 3 个（第 1 个是主知识点）；options 是印刷选项，每个元素必须带编号，如 "A. xxx"，无就 []。explanation 是深入浅出的题目解析；topic_knowledge_points 是本题的相关知识点，最多 3 个。"""
 
 RECOGNIZE_SYSTEM_PROMPT = RECOGNIZE_TASK_PROMPT + "\n" + RECOGNIZE_FORMAT_PROMPT
 

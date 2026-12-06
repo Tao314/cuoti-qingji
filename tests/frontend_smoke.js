@@ -88,6 +88,10 @@ globalThis.fetch = async (url, opts) => {
   if (u.includes('/api/admin/review-queue')) return ok([]);
   if (u.includes('/api/prompts')) return ok({ output_format_version: 1, stages: [
     { prompt_key: 'paper', prompt_name: '整页识别', task_instruction: '建卡提示词原文', default_instruction: '建卡提示词原文', format_prompt: '', version: 1, is_custom: false }] });
+  if (u.match(/\/api\/questions\/402/)) return ok({ id: 402, subject: '数学', question_text: '第二题',
+    student_answer: 'x=5', correct_answer: 'x=4', is_wrong: true, error_reason: '去括号漏乘 3',
+    error_type: '计算失误', error_type_secondary: '', explanation: '移项要变号',
+    topic_knowledge_points: ['一元一次方程'], solution_steps: [] });
   if (u.includes('/api/questions?')) {
     if (u.includes('subject=%E7%A7%91%E5%AD%A6')) return ok([]);
     return ok([draftQ]);
@@ -366,20 +370,23 @@ const testCode = `
   assert(roundHtml2.indexOf('<table class="md-table">') !== -1, 'review stem table should render as a real table');
   assert(roundHtml2.indexOf('| 实验次数 |') === -1, 'review stem must not show raw pipe text');
   // 15. 重做题卡三行按钮 + 翻卡（2026-12-05 23:39 Tristan 定）：查看行/判定行/翻卡行；
-  // 上一题/下一题走栈；没判完且已是最后一张时下一题灰掉；查看按需取整题，
-  // 看正确答案算用过提示。
+  // 上一题/下一题走栈；没判完且已是最后一张时下一题灰掉；查看按需取整题。
+  // 2026-12-06 15:43 Tristan 定：“提示”按钮去掉；15:44 “录入时的错误答案”改成
+  // “错误答案以及错误原因”，点开同时显示错误答案和错误原因（做对的卡没有错因，
+  // 只显示错误答案，不显示“待判断”占位）；15:45 第一行再加“题目解析”和“题目知识点”。
   reviewStack=[]; reviewStackIdx=-1; reviewFullQ=null;
   const qA={id:401,subject:'数学',question_text:'第一题',interval_stage:0,consecutive_wrong:0,options:[],figure_images:[]};
   const qB={id:402,subject:'数学',question_text:'第二题',interval_stage:0,consecutive_wrong:0,options:[],figure_images:[]};
-  reviewStack.push({q:qA,res:'correct',data:{review:{hint_used:false,independent_correct:true,stage_before:0,stage_after:1}},full:null,view:null,hintUsed:false});
-  reviewStack.push({q:qB,res:null,data:null,full:null,view:null,hintUsed:false});
+  reviewStack.push({q:qA,res:'correct',data:{review:{independent_correct:true,stage_before:0,stage_after:1}},full:null,view:null});
+  reviewStack.push({q:qB,res:null,data:null,full:null,view:null});
   reviewStackIdx=1;
   renderReviewQuestion(qB);
   const navHtml=document.getElementById('round').innerHTML;
   assert(navHtml.indexOf('id="review-view-row"')!==-1,'card should have view row');
   assert(navHtml.indexOf('id="review-judge-row"')!==-1,'card should have judge row');
   assert(navHtml.indexOf('id="review-nav-row"')!==-1,'card should have nav row');
-  assert(navHtml.indexOf('录入时的错误答案')!==-1 && navHtml.indexOf('正确答案')!==-1,'view row should have the two view buttons');
+  assert(navHtml.indexOf('错误答案以及错误原因')!==-1 && navHtml.indexOf('正确答案')!==-1 && navHtml.indexOf('题目解析')!==-1 && navHtml.indexOf('题目知识点')!==-1,'view row should have the four view buttons');
+  assert(navHtml.indexOf('btn-review-hint')===-1 && navHtml.indexOf('>提示</button>')===-1,'hint button must be gone');
   assert(navHtml.indexOf('上一题')!==-1 && navHtml.indexOf('下一题')!==-1 && navHtml.indexOf('退出')!==-1,'nav row should have prev/next/exit');
   assert(document.getElementById('btn-review-next').disabled===true,'next should be disabled on unanswered last card');
   assert(document.getElementById('btn-review-prev').disabled===false,'prev should be enabled when there is a previous card');
@@ -388,13 +395,25 @@ const testCode = `
   assert(document.getElementById('btn-review-next').disabled===false,'next should be enabled after going back');
   reviewNext();
   assert(document.getElementById('round').innerHTML.indexOf('第二题')!==-1,'next should return to the current card');
-  reviewSession={id:1};
   await reviewShowWrong(402);
-  assert(document.getElementById('review-view-box').innerHTML.indexOf('录入时的错误答案')!==-1,'wrong-answer view should show');
+  let vb=document.getElementById('review-view-box').innerHTML;
+  assert(vb.indexOf('错误答案以及错误原因')!==-1,'wrong-answer view should show');
+  assert(vb.indexOf('x=5')!==-1 && vb.indexOf('去括号漏乘 3')!==-1,'wrong-answer view should show both the wrong answer and the error reason');
   await reviewShowAnswer(402);
-  assert(document.getElementById('review-view-box').innerHTML.indexOf('正确答案')!==-1,'correct-answer view should show');
-  assert(reviewHintUsed===true,'viewing the correct answer should mark hint used');
-  assert(document.getElementById('btn-review-hint').disabled===true,'hint button should grey out after viewing the answer');
+  vb=document.getElementById('review-view-box').innerHTML;
+  assert(vb.indexOf('正确答案')!==-1 && vb.indexOf('x=4')!==-1,'correct-answer view should show');
+  await reviewShowExplanation(402);
+  vb=document.getElementById('review-view-box').innerHTML;
+  assert(vb.indexOf('题目解析')!==-1 && vb.indexOf('移项要变号')!==-1,'explanation view should show');
+  await reviewShowKnowledge(402);
+  vb=document.getElementById('review-view-box').innerHTML;
+  assert(vb.indexOf('题目知识点')!==-1 && vb.indexOf('一元一次方程')!==-1,'knowledge view should show');
+  await reviewShowKnowledge(402);
+  assert(document.getElementById('review-view-box').innerHTML==='','clicking the same view button again should hide it');
+  // 错因行不给占位：做对的卡、没错因文字的待判断卡都不显示错因部分
+  assert(reviewErrLine({is_wrong:false,error_reason:'',error_type:'待判断'})==='','correct card must not show an error-reason part');
+  assert(reviewErrLine({is_wrong:null,error_reason:'',error_type:'待判断'})==='','unjudged card without reason text must not show a 待判断 placeholder');
+  assert(reviewErrLine({is_wrong:true,error_reason:'去括号漏乘',error_type:'计算失误'}).indexOf('去括号漏乘')!==-1,'wrong card with reason must show it');
   // 16. 做对的卡不显示错因相关（2026-12-06 Tristan 定）：错因行、
   // 知识点标签隐藏，只在做错/待判断的卡上显示；题目解析照常显示。
   // 题目知识点例外（10:59 版提示词改成每题都填）：做对的卡也要显示。
@@ -419,6 +438,20 @@ const testCode = `
   const pendReasonQ=Object.assign({},correctQ,{id:504,is_wrong:true,error_reason:'介词使用错误。此处表达的是……'});
   const tp=testQCard(pendReasonQ,11);
   assert(tp.includes('错因：介词使用错误')&&!tp.includes('待判断'),'test preview pending card with reason must show only the reason, got '+tp);
+  // 17. 识别结果卡直接展示题目解析和题目知识点（2026-12-06 15:49 Tristan 定）：
+  // 有就显示，空就不显示（和重做页“题目解析 / 题目知识点”按钮点开显示不同，
+  // 这里是卡上直接展示）
+  const explQ=Object.assign({},correctQ,{id:505,is_wrong:true,error_reason:'没通分直接加了',
+    explanation:'先通分再相加，注意约分。',topic_knowledge_points:['分数加法','约分']});
+  const dc2=draftCard(explQ,4);
+  assert(dc2.indexOf('题目解析：')!==-1 && dc2.indexOf('先通分再相加')!==-1,'recognition card should show explanation directly');
+  assert(dc2.indexOf('题目知识点：')!==-1 && dc2.indexOf('分数加法')!==-1,'recognition card should show topic knowledge points directly');
+  const dc3=draftCard(Object.assign({},correctQ,{id:506,explanation:'',topic_knowledge_points:[]}),5);
+  assert(dc3.indexOf('题目解析：')===-1 && dc3.indexOf('题目知识点：')===-1,'recognition card without explanation/KPs must not show empty placeholders');
+  // 打印答案版也印题目知识点（解析本来就有，知识点是这次补上的）
+  const pc=printCardHtml(explQ,0,'answers');
+  assert(pc.indexOf('题目知识点：')!==-1 && pc.indexOf('分数加法')!==-1,'print answers card should show topic knowledge points');
+  assert(printCardHtml(explQ,0,'questions').indexOf('题目知识点：')===-1,'print questions card must not show answers');
   console.log('FRONTEND_SMOKE_PASS');
 })().catch(e=>{ console.error('FRONTEND_SMOKE_FAIL', e && e.stack || e); process.exit(1); });
 `;

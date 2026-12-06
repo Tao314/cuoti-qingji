@@ -1,10 +1,14 @@
 """重做页题卡按钮分行 + 到期概念去掉 + 复习历史卡片去掉
 （2026-12-05 23:39/23:41/23:43/23:44/23:45/23:46 Tristan 定）。
 
-- 题卡按钮分三行：上行查看（提示/录入时的错误答案/正确答案）、中行判定
-  （做对/做错）、下行翻卡（上一题/下一题/退出）；判定不和查看/翻卡混在一起。
-- 查看按钮点开看对照、不算答题：错解、正确答案按需取整题；看正确答案算用过
-  提示（记 review_hints，之后做对不进档），和点“提示”一个规则。
+- 题卡按钮分三行：上行查看（错误答案以及错误原因/正确答案/题目解析/
+  题目知识点）、中行判定（做对/做错）、下行翻卡（上一题/下一题/退出）；
+  判定不和查看/翻卡混在一起。
+- 查看按钮点开看对照、不算答题：错解、正确答案、题目解析、题目知识点按需取整题；
+  “错误答案以及错误原因”点开同时显示错误答案和错误原因，做对的卡没有错因、
+  只显示错误答案（不显示“待判断”占位）。
+- 2026-12-06 15:43 Tristan 定：“提示”按钮去掉，看正确答案不再记用过提示，
+  做对就进档。
 - 上一题/下一题只在栈里翻卡；没判完、且已是最后一张时下一题灰掉。
 - 到期概念去掉：重做页不再有“今日复习”“全部到期题”“待复习（到期）”、
   “结束今日复习”、P1 逾期/P3 即将到期；阶段/下次复习日数据在后端留着不动。
@@ -41,19 +45,21 @@ def test_picker_two_rows():
 
 
 def test_question_card_three_button_rows():
-    """题卡三行按钮：查看行/判定行/翻卡行，六个按钮齐全、判定单独一行。"""
+    """题卡三行按钮：查看行/判定行/翻卡行，七个按钮齐全、判定单独一行。"""
     q = _fn("renderReviewQuestion")
     assert 'id="review-view-row"' in q
     assert 'id="review-judge-row"' in q
     assert 'id="review-nav-row"' in q
-    for label in ("提示", "录入时的错误答案", "正确答案", "做对 ✓", "做错 ✗",
-                  "上一题", "下一题", "退出"):
+    for label in ("错误答案以及错误原因", "正确答案", "题目解析", "题目知识点",
+                  "做对 ✓", "做错 ✗", "上一题", "下一题", "退出"):
         assert label in q, label
+    assert "提示" not in q and "reviewHint" not in q
     view = q.index('id="review-view-row"')
     judge = q.index('id="review-judge-row"')
     nav = q.index('id="review-nav-row"')
     assert view < judge < nav
-    assert q.index("录入时的错误答案") < judge and q.index("正确答案") < judge
+    assert q.index("错误答案以及错误原因") < judge and q.index("正确答案") < judge
+    assert q.index("题目解析") < judge and q.index("题目知识点") < judge
     assert q.index("做对 ✓") > judge and q.index("做对 ✓") < nav
     assert q.index("上一题") > nav
     # 判完：判定行、查看行藏起来，翻卡行留着；结果里不再另起一个下一题按钮
@@ -62,16 +68,16 @@ def test_question_card_three_button_rows():
     assert "fetchNextReview()" not in r
 
 
-def test_view_buttons_fetch_on_demand_and_answer_marks_hint():
+def test_view_buttons_fetch_on_demand():
     """查看按需取整题：提交前题干接口只给题干，点查看才调 /api/questions/{id}；
-    看正确答案调 /api/review/hint 记一次（之后做对不进档），看错解不记。"""
-    w = _fn("reviewShowWrong")
-    assert "reviewFullQuestion(id,btn)" in w
-    assert "/api/review/hint" not in w
-    a = _fn("reviewShowAnswer")
-    assert "reviewFullQuestion(id,btn)" in a
-    assert "/api/review/hint" in a
-    assert "reviewHintUsed=true" in a
+    四个查看按钮（错误答案以及错误原因/正确答案/题目解析/题目知识点）都不调
+    /api/review/hint——看正确答案不再记用过提示，做对就进档。"""
+    for fn in ("reviewShowWrong", "reviewShowAnswer", "reviewShowExplanation",
+               "reviewShowKnowledge"):
+        b = _fn(fn)
+        assert "reviewFullQuestion(id,btn)" in b, fn
+        assert "/api/review/hint" not in b, fn
+    assert "reviewHint" not in HTML and "/api/review/hint" not in HTML
     # 取整题只在一处：提交前题干接口只给题干，点查看才调 /api/questions/{id}
     f = _fn("reviewFullQuestion")
     assert "/api/questions/${id}?profile=${pid}" in f
@@ -79,6 +85,21 @@ def test_view_buttons_fetch_on_demand_and_answer_marks_hint():
     q = _fn("renderReviewQuestion")
     assert "ansPair" not in q
     assert "correct_answer" not in q and "student_answer" not in q
+    # “错误答案以及错误原因”展开同时显示错因：做对的卡/没错因文字的待判断卡
+    # 不显示错因部分（不拼“待判断”占位）
+    v = _fn("reviewRenderView")
+    assert "reviewErrLine(q)" in v
+    assert "题目解析" in v and "题目知识点" in v
+    e = _fn("reviewErrLine")
+    assert "isCorrectCard(q)" in e and "待判断" in e
+    r = _fn("renderReviewResult")
+    assert "提示后答对" not in r and "独立答对" in r
+
+
+def test_view_wrong_shows_reason_and_correct_card_hides_it():
+    """“错误答案以及错误原因”展开：错因行只在有实在错因时出现。"""
+    e = _fn("reviewErrLine")
+    assert "if(!r&&!tp) return '';" in e  # 没错因文字、类型也不是实指就不显示
 
 
 def test_prev_next_stack_navigation():

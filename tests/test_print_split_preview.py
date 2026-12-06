@@ -1,7 +1,7 @@
 """分开打印 + 打印预览（2026-12-05 21:46 Tristan 定）。
 
 - 打印分两份：题目版只印题目（题干 + 选项 + 题目配图/配图文字），不带答案；
-  答案版只印答案（正确答案 + 解析 + 正确步骤），按题号与题目版一一对应，
+  答案版只印答案（正确答案 + 解析 + 题目知识点 + 正确步骤），按题号与题目版一一对应，
   不含题干全文、不含孩子错解；单题原图含手写解答，两份都不印。
 - 管理页两个打印按钮（“打印题目”“打印答案”）；没勾选印当前筛选列表，
   勾选了只印选中的；空列表点打印先提示，不出空白预览。
@@ -58,11 +58,12 @@ def test_questions_sheet_has_no_answers():
 
 
 def test_answers_sheet_has_no_question_text():
-    """答案版：正确答案 + 解析 + 步骤，按题号对应；不含题干全文、不含错解。"""
+    """答案版：正确答案 + 解析 + 题目知识点 + 步骤，按题号对应；不含题干全文、不含错解。"""
     fn = _fn("printCardHtml")
     apart = fn[fn.index("const steps="):]
     assert "correct_answer" in apart
     assert "explanation" in apart
+    assert "topic_knowledge_points" in apart
     assert "solution_steps" in apart
     assert "question_text" not in apart
     assert "student_answer" not in apart

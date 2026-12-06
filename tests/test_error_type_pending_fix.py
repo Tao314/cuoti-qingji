@@ -33,7 +33,7 @@ def _clean(profile):
         qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
         for qid in qids:
             for tbl in ("question_knowledge_points", "question_relations", "ai_tasks",
-                        "review_hints", "reviews", "ai_qa", "admin_reviews", "attachments"):
+                        "reviews", "ai_qa", "admin_reviews", "attachments"):
                 c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
         c.execute("DELETE FROM questions WHERE variant_of IN (SELECT id FROM questions WHERE profile_id=?)", (profile,))
         c.execute("DELETE FROM questions WHERE profile_id=?", (profile,))

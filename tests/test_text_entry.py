@@ -35,7 +35,7 @@ def _clean(profile):
     with appmod.conn() as c:
         qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
         for qid in qids:
-            for tbl in ("question_knowledge_points", "ai_tasks", "review_hints", "reviews",
+            for tbl in ("question_knowledge_points", "ai_tasks", "reviews",
                         "ai_qa", "admin_reviews", "attachments"):
                 c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
             c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))

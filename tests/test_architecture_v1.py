@@ -31,7 +31,6 @@ def _clean(profile):
             c.execute("DELETE FROM question_knowledge_points WHERE question_id=?", (qid,))
             c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
             c.execute("DELETE FROM ai_tasks WHERE question_id=?", (qid,))
-            c.execute("DELETE FROM review_hints WHERE question_id=?", (qid,))
             c.execute("DELETE FROM reviews WHERE question_id=?", (qid,))
             c.execute("DELETE FROM ai_qa WHERE question_id=?", (qid,))
             c.execute("DELETE FROM admin_reviews WHERE question_id=?", (qid,))
@@ -100,7 +99,7 @@ def _start(profile=1):
     return r.json()
 
 
-def _answer(qid, profile, session_id, result, key, hint=False):
+def _answer(qid, profile, session_id, result, key):
     return client.post("/api/review/answer", json={
         "question_id": qid, "profile": profile, "session_id": session_id,
         "result": result, "idempotency_key": key})
@@ -390,8 +389,9 @@ def test_independent_correct_advances(monkeypatch):
     assert d["review"]["stage_before"] == 0 and d["review"]["stage_after"] == 1
 
 
-def test_hint_correct_does_not_advance(monkeypatch):
-    """提示后答对不推进：result 记 correct，但不进档、不清连续答错、不计 correct_count。"""
+def test_review_hint_endpoint_removed(monkeypatch):
+    """2026-12-06 Tristan 定：重做页“提示”按钮去掉，后端 /api/review/hint
+    一并清理；“提示后答对不进档”的逻辑随之不用，做对就进档。"""
     _clean(1)
     monkeypatch.setattr(appmod.llm_mod, "analyze_question", _good_analyze)
     q = _mk(profile=1)
@@ -399,14 +399,13 @@ def test_hint_correct_does_not_advance(monkeypatch):
     sess = _start(profile=1)
     r = client.post("/api/review/hint", json={
         "question_id": q["id"], "profile": 1, "session_id": sess["id"]})
-    assert r.status_code == 200, r.text
-    assert r.json()["hint"] == "2x+6=14"  # 只给第 1 步，不给完整答案
-    r = _answer(q["id"], 1, sess["id"], "correct", "hint-1")
+    assert r.status_code == 404, r.text
+    r = _answer(q["id"], 1, sess["id"], "correct", "no-hint-1")
     assert r.status_code == 200, r.text
     d = r.json()
-    assert d["interval_stage"] == 0 and d["correct_count"] == 0
-    assert d["review"]["independent_correct"] == 0
-    assert d["review"]["hint_used"] == 1
+    assert d["interval_stage"] == 1 and d["correct_count"] == 1
+    assert d["review"]["independent_correct"] == 1
+    assert d["review"]["hint_used"] == 0
 
 
 def test_wrong_back_to_zero(monkeypatch):

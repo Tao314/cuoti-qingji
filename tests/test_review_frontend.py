@@ -32,7 +32,7 @@ def _clean(profile):
         qids = [r[0] for r in c.execute("SELECT id FROM questions WHERE profile_id=?", (profile,))]
         for qid in qids:
             for tbl in ("question_knowledge_points", "question_relations", "ai_tasks",
-                        "review_hints", "reviews", "ai_qa", "admin_reviews", "attachments"):
+                        "reviews", "ai_qa", "admin_reviews", "attachments"):
                 c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,)) if tbl != "question_relations" else \
                     c.execute("DELETE FROM question_relations WHERE question_id=? OR related_question_id=?", (qid, qid))
         c.execute("DELETE FROM questions WHERE variant_of IN (SELECT id FROM questions WHERE profile_id=?)", (profile,))
@@ -204,7 +204,7 @@ def test_next_never_leaks_answers_before_submit(monkeypatch):
 # ---------- 前端静态：复习页只走新引擎 ----------
 def test_review_page_uses_only_new_engine_apis():
     for fn in ("loadReview", "startReview", "fetchNextReview", "submitReview",
-               "reviewHint", "finishReview"):
+               "finishReview"):
         body = _fn(fn)
         assert "/api/today" not in body, f"{fn} 还在调旧 /api/today"
         assert "/api/reviews" not in body, f"{fn} 还在调旧 /api/reviews"
@@ -212,7 +212,8 @@ def test_review_page_uses_only_new_engine_apis():
     assert "/api/review/next" in _fn("reviewNextUrl")
     assert "reviewNextUrl()" in _fn("fetchNextReview")
     assert "/api/review/answer" in _fn("submitReview")
-    assert "/api/review/hint" in _fn("reviewHint")
+    # 2026-12-06 Tristan 定：重做页“提示”按钮去掉，/api/review/hint 已删
+    assert "reviewHint" not in HTML and "/api/review/hint" not in HTML
     assert "/api/review/finish" in _fn("finishReview")
     # 2026-12-05 23:41/23:43：到期总览和复习历史卡片都去掉——loadReview 不再拉
     # overview（只拉 session），历史只留后端接口、不再有前端 loader。
@@ -249,7 +250,8 @@ def test_review_question_hides_answer_before_submit():
     assert "cleanHtml(q)" in q_body  # 印刷选项/配图可以见
     r_body = _fn("renderReviewResult")
     assert "ansPair(d)" in r_body and "solution_steps" in r_body
-    assert "提示后答对" in r_body and "独立答对" in r_body
+    # 2026-12-06 Tristan 定：“提示”按钮去掉，“提示后答对不进档”随之不用
+    assert "提示后答对" not in r_body and "独立答对" in r_body
 
 
 def test_hidden_entries_not_reachable():
