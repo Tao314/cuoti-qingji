@@ -171,6 +171,15 @@ def test_pending_cannot_rename_or_delete():
 # ---------- 删在用分类：无接收分类被拒，有接收分类批量迁移 ----------
 def test_delete_used_requires_reassign_then_moves():
     _clean(1)
+    # 共享测试库里别的档案可能留有同错因的题，先清掉，保证“2 道在用”计数准
+    with appmod.conn() as c:
+        qids = [r[0] for r in c.execute(
+            "SELECT id FROM questions WHERE error_type='计算操作错误'")]
+        for qid in qids:
+            for tbl in ("question_knowledge_points", "question_relations", "ai_tasks",
+                        "reviews", "ai_qa", "admin_reviews", "attachments"):
+                c.execute(f"DELETE FROM {tbl} WHERE question_id=?", (qid,))
+        c.execute("DELETE FROM questions WHERE error_type='计算操作错误'")
     q1 = _mk_q("计算操作错误")
     q2 = _mk_q("计算操作错误", secondary="审题理解错误")
     tid = _by_name("计算操作错误")["id"]

@@ -1333,6 +1333,8 @@ CREATE TABLE IF NOT EXISTS users (
   password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'user'
     CHECK (role IN ('admin','user')),
   active INTEGER NOT NULL DEFAULT 1,
+  profile_id INTEGER REFERENCES profiles(id),  -- 绑定的孩子档案；NULL=家长/管理员，看全部
+  must_change_password INTEGER NOT NULL DEFAULT 0,  -- 1=首次登录必须先改密码
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -1751,6 +1753,18 @@ def init_db():
                       (json.dumps(default_subjects_for_grade("初三"), ensure_ascii=False),))
             c.execute("INSERT INTO profiles (name, grade, subjects) VALUES ('四年级孩子','小学四年级',?)",
                       (json.dumps(default_subjects_for_grade("小学四年级"), ensure_ascii=False),))
+        # 孩子账号（2026-12-13 Tristan 定）：users 加 profile_id（绑定孩子，
+        # NULL=家长看全部）+ must_change_password（首次登录强制改密），幂等加列。
+        ucols = {r[1] for r in c.execute("PRAGMA table_info(users)")}
+        for col, ddl in (
+                ("profile_id", "ALTER TABLE users ADD COLUMN profile_id INTEGER REFERENCES profiles(id)"),
+                ("must_change_password", "ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")):
+            if col not in ucols:
+                c.execute(ddl)
+        # 预置两个孩子账号（不存在才建、不覆盖已改密码）；hash_password 在
+        # init_db 首次执行时还没定义，模块加载后另行补跑一次（见登录鉴权段）。
+        if "hash_password" in globals():
+            _seed_child_accounts(c)
         _seed_prompt_configs(c)
         _seed_kp_library(c)
         _migrate_error_types_legacy(c)
@@ -1982,6 +1996,29 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+# 预置孩子账号（2026-12-13 Tristan 定）：彤彤/tong 绑档案 1、灿灿/can 绑档案 2，
+# 首次登录强制改密。幂等：用户名已存在就跳过，绝不覆盖孩子已改的密码；
+# 只在已有家长账号时预置（全新库先让家长注册管理员，免得注册入口被孩子账号占掉，
+# 家长注册后下次启动/部署重启即自动补建）；档案不存在的那一个跳过。
+CHILD_ACCOUNT_SEED = (("彤彤", "tong", 1), ("灿灿", "can", 2))
+
+
+def _seed_child_accounts(c):
+    if not c.execute("SELECT 1 FROM users WHERE profile_id IS NULL").fetchone():
+        return
+    for username, password, pid in CHILD_ACCOUNT_SEED:
+        if not c.execute("SELECT 1 FROM profiles WHERE id=?", (pid,)).fetchone():
+            continue
+        c.execute(
+            "INSERT OR IGNORE INTO users (username, password_hash, role, profile_id,"
+            " must_change_password) VALUES (?,?, 'user', ?, 1)",
+            (username, hash_password(password), pid))
+
+
+with conn() as _c:  # 部署重启即生效：老库已有家长账号时补建孩子账号（幂等）
+    _seed_child_accounts(_c)
+
+
 def _utcnow():
     return datetime.now(timezone.utc)
 
@@ -2000,7 +2037,8 @@ def _session_user(token: str | None):
         return None
     with conn() as c:
         row = c.execute(
-            """SELECT u.id, u.username, u.role, u.active, u.created_at FROM sessions s
+            """SELECT u.id, u.username, u.role, u.active, u.created_at,
+                      u.profile_id, u.must_change_password FROM sessions s
                JOIN users u ON u.id=s.user_id
                WHERE s.token=? AND s.expires_at>? AND u.active=1""",
             (token, _utcnow().isoformat())).fetchone()
@@ -2008,8 +2046,11 @@ def _session_user(token: str | None):
 
 
 def user_public(u) -> dict:
+    pid = u.get("profile_id")
     return {"id": u["id"], "username": u["username"], "role": u["role"],
-            "active": bool(u["active"]), "created_at": u.get("created_at", "")}
+            "active": bool(u["active"]), "created_at": u.get("created_at", ""),
+            "profile_id": pid, "is_child": pid is not None,
+            "must_change_password": bool(u.get("must_change_password"))}
 
 
 def current_user(request: Request):
@@ -2023,6 +2064,87 @@ def current_user(request: Request):
 PUBLIC_PATHS = {"/api/health", "/api/auth/login", "/api/auth/register",
                 "/api/auth/status", "/login"}
 
+# 孩子账号（profile_id 非空）只能走的白名单：看自己的错题/重做/统计 +
+# 错因分类、知识点只读。录入识别、编辑、删除、设置、用户管理、批卷入口
+# 一律不在名单里（默认拒绝，新接口不会漏给孩子）。家长账号不受此限。
+_CHILD_GET_EXACT = {
+    "/", "/change-password", "/api/auth/me", "/api/profiles", "/api/subjects", "/api/stats",
+    "/api/today", "/api/weekly", "/api/weak-points", "/api/questions",
+    "/api/review/session", "/api/review/next", "/api/review/overview",
+    "/api/review/history", "/api/error-types", "/api/knowledge-points",
+    "/api/knowledge-points/trends", "/api/knowledge-points/unclassified",
+    "/api/knowledge-points/library", "/api/knowledge-points/library/meta",
+    "/api/admin/manage/overview", "/api/admin/manage/questions",
+    "/api/admin/manage/stats", "/api/admin/manage/knowledge-points",
+}
+_CHILD_GET_PATTERNS = (
+    re.compile(r"^/static/.+"),
+    re.compile(r"^/api/questions/\d+$"),
+    re.compile(r"^/api/questions/\d+/(qa|knowledge-points|duplicate-check)$"),
+    re.compile(r"^/api/knowledge-points/[^/]+(/prerequisites)?$"),
+    re.compile(r"^/api/admin/manage/questions/\d+$"),
+)
+_CHILD_POST_EXACT = {
+    "/api/auth/logout", "/api/auth/change-password", "/api/reviews",
+    "/api/review/start", "/api/review/finish", "/api/review/answer",
+}
+_CHILD_POST_PATTERNS = (re.compile(r"^/api/questions/\d+/ask$"),)
+# 首次登录未改密时只能走的路径
+_MUST_CHANGE_ALLOWED = {"/change-password", "/api/auth/change-password",
+                        "/api/auth/me", "/api/auth/logout"}
+
+
+def _child_path_allowed(method: str, path: str, pid: int) -> bool:
+    if method == "GET":
+        if path in _CHILD_GET_EXACT:
+            return True
+        if path.startswith("/uploads/"):  # 图片按档案目录存，只放自己的
+            return path.startswith(f"/uploads/{pid}/")
+        return any(p.match(path) for p in _CHILD_GET_PATTERNS)
+    if method == "POST":
+        return path in _CHILD_POST_EXACT or any(
+            p.match(path) for p in _CHILD_POST_PATTERNS)
+    return False
+
+
+async def _child_scope_ok(request: Request, pid: int) -> bool:
+    """孩子账号的档案范围校验：查询串/JSON 体里的 profile/profile_id 必须
+    是自己（profile=all 也不行）；路径里的题号必须属于自己；体里的
+    question_id 同理。没带档案参数的接口由处理器按自己过滤/注入。"""
+    for key in ("profile", "profile_id"):
+        v = request.query_params.get(key)
+        if v is not None and v != str(pid):
+            return False
+    m = re.search(r"/questions/(\d+)", request.url.path)
+    qids = [int(m.group(1))] if m else []
+    if request.method == "POST" and "application/json" in (
+            request.headers.get("content-type") or ""):
+        try:
+            body = json.loads(await request.body() or b"{}")
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            body = {}
+        if isinstance(body, dict):
+            for key in ("profile", "profile_id"):
+                if body.get(key) is not None and body[key] != pid:
+                    return False
+            if isinstance(body.get("question_id"), int):
+                qids.append(body["question_id"])
+            if isinstance(body.get("session_id"), int):
+                with conn() as c:
+                    row = c.execute(
+                        "SELECT profile_id FROM review_sessions WHERE id=?",
+                        (body["session_id"],)).fetchone()
+                if row and row[0] != pid:
+                    return False
+    if qids:
+        with conn() as c:
+            for qid in qids:
+                row = c.execute("SELECT profile_id FROM questions WHERE id=?",
+                                (qid,)).fetchone()
+                if row and row[0] != pid:
+                    return False
+    return True
+
 
 @app.middleware("http")
 async def auth_middleware(request: Request, call_next):
@@ -2035,6 +2157,25 @@ async def auth_middleware(request: Request, call_next):
             return JSONResponse({"detail": "请先登录"}, status_code=401)
         return RedirectResponse("/login", status_code=302)
     request.state.user = user
+    # 首次登录强制改密：改完之前只能进改密页/改密接口（家长孩子都一样）
+    if user.get("must_change_password") and path not in _MUST_CHANGE_ALLOWED:
+        if path.startswith("/api/"):
+            return JSONResponse(
+                {"detail": "首次登录请先修改密码", "must_change_password": True},
+                status_code=403)
+        return RedirectResponse("/change-password", status_code=302)
+    # 孩子账号：白名单 + 只能碰自己档案的数据
+    pid = user.get("profile_id")
+    if pid is not None:
+        if not _child_path_allowed(request.method, path, pid) or \
+                not await _child_scope_ok(request, pid):
+            return JSONResponse({"detail": "只能查看自己的内容"}, status_code=403)
+        # 没带 profile 的聚合接口注入自己，免得汇总到全部孩子
+        if path in ("/api/subjects", "/api/admin/manage/knowledge-points") \
+                and "profile" not in request.query_params:
+            qs = request.scope.get("query_string", b"").decode()
+            request.scope["query_string"] = (
+                (qs + "&" if qs else "") + f"profile={pid}").encode()
     return await call_next(request)
 
 
@@ -2157,7 +2298,7 @@ async function login(){ const b=$('btn-login'); b.disabled=true; $('err').textCo
   try{ const r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({username:$('u').value.trim(),password:$('p').value})});
     const t=await r.json(); if(!r.ok) throw new Error(t.detail||'登录失败');
-    location.href='/'; }catch(e){ $('err').textContent=e.message; }finally{ b.disabled=false; } }
+    location.href=t.must_change_password?'/change-password':'/'; }catch(e){ $('err').textContent=e.message; }finally{ b.disabled=false; } }
 async function register(){ const b=$('btn-reg'); b.disabled=true; $('err').textContent='';
   try{ const r=await fetch('/api/auth/register',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({username:$('u').value.trim(),password:$('p').value})});
@@ -2244,12 +2385,81 @@ def logout(request: Request):
 def me(request: Request):
     return user_public(current_user(request))
 
+CHANGE_PASSWORD_HTML = """<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>错题轻记 · 修改密码</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.6 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#344054;background:#F7F5EE;display:flex;min-height:100vh;align-items:center;justify-content:center}
+.card{background:#fff;border:1px solid #E7E5D9;border-radius:12px;padding:28px 24px;width:340px;box-shadow:0 1px 2px rgba(20,83,45,.06)}
+h1{margin:0 0 4px;font-size:20px;color:#14532d}
+p{color:#667085;font-size:13px;margin:0 0 16px}
+label{font-size:12px;color:#667085}
+input{width:100%;padding:9px 10px;border:1px solid #D0D5DD;border-radius:8px;margin:4px 0 10px;font:inherit}
+button{width:100%;background:#15803d;color:#fff;border:0;border-radius:8px;padding:10px;cursor:pointer;font-size:15px;min-height:44px}
+button:hover{background:#166534}
+button:disabled{opacity:.45;cursor:default}
+.err{color:#B42318;min-height:20px;font-size:13px}
+</style></head><body>
+<div class="card">
+  <h1>📗 错题轻记</h1>
+  <p>首次登录，请先把初始密码改成你自己的密码。</p>
+  <div class="err" id="err"></div>
+  <label>旧密码（初始密码）</label><input id="old" type="password" autocomplete="current-password">
+  <label>新密码（至少 6 位）</label><input id="new" type="password" autocomplete="new-password">
+  <label>再输一次新密码</label><input id="new2" type="password" autocomplete="new-password" onkeydown="if(event.key==='Enter')change()">
+  <button id="btn-change" onclick="change()">改密码并进入</button>
+</div>
+<script>
+const $=id=>document.getElementById(id);
+async function change(){ const b=$('btn-change'); b.disabled=true; $('err').textContent='';
+  if($('new').value!==$('new2').value){ $('err').textContent='两次新密码不一致'; b.disabled=false; return; }
+  try{ const r=await fetch('/api/auth/change-password',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({old_password:$('old').value,new_password:$('new').value})});
+    const t=await r.json(); if(!r.ok) throw new Error(t.detail||'改密码失败');
+    location.href='/'; }catch(e){ $('err').textContent=e.message; }finally{ b.disabled=false; } }
+</script></body></html>"""
 
-# ---------- 管用户（2026-12-05 18:19 Tristan 定：不分权限，任何登录账号都能管用户） ----------
+
+@app.get("/change-password", response_class=HTMLResponse)
+def change_password_page():
+    return CHANGE_PASSWORD_HTML
+
+
+class ChangePasswordBody(BaseModel):
+    old_password: str
+    new_password: str
+
+
+@app.post("/api/auth/change-password")
+def change_password(body: ChangePasswordBody, request: Request):
+    """改自己的密码：校验旧密码、新密码至少 6 位；改完清首次改密标志。"""
+    user = current_user(request)
+    if len(body.new_password or "") < 6:
+        raise HTTPException(400, "新密码至少 6 位")
+    with conn() as c:
+        row = c.execute("SELECT password_hash FROM users WHERE id=?",
+                        (user["id"],)).fetchone()
+        if not row or not verify_password(body.old_password, row["password_hash"]):
+            raise HTTPException(400, "旧密码不对")
+        c.execute("UPDATE users SET password_hash=?, must_change_password=0 WHERE id=?",
+                  (hash_password(body.new_password), user["id"]))
+        fresh = dict(c.execute("SELECT * FROM users WHERE id=?",
+                               (user["id"],)).fetchone())
+    return user_public(fresh)
+
+
+
+# ---------- 管用户（家长账号都能管；孩子账号被中间件挡在白名单外） ----------
+# profile_id 绑定孩子档案=孩子账号（只看自己）；不绑=家长账号（看全部）。
+# 建孩子账号默认 must_change_password=1（首次登录强制改密），可显式关。
 class AdminUserCreate(BaseModel):
     username: str
     password: str
     role: str = "user"
+    profile_id: int | None = None
+    must_change_password: bool | None = None
 
 
 @app.get("/api/admin/users")
@@ -2267,8 +2477,16 @@ def create_user(body: AdminUserCreate, _user=Depends(current_user)):
     with conn() as c:
         if c.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
             raise HTTPException(400, "用户名已存在")
-        cur = c.execute("INSERT INTO users (username, password_hash, role) VALUES (?,?,?)",
-                        (username, hash_password(body.password), body.role))
+        if body.profile_id is not None:
+            get_profile_any(c, body.profile_id)  # 绑的孩子档案必须存在
+        must_change = body.must_change_password
+        if must_change is None:
+            must_change = body.profile_id is not None
+        cur = c.execute(
+            "INSERT INTO users (username, password_hash, role, profile_id,"
+            " must_change_password) VALUES (?,?,?,?,?)",
+            (username, hash_password(body.password), body.role, body.profile_id,
+             1 if must_change else 0))
         user = dict(c.execute("SELECT * FROM users WHERE id=?", (cur.lastrowid,)).fetchone())
     return user_public(user)
 
@@ -2277,6 +2495,8 @@ class AdminUserUpdate(BaseModel):
     password: str | None = None
     role: str | None = None
     active: bool | None = None
+    profile_id: int | None = None  # 给了才改绑定；显式 null=解绑成家长账号
+    must_change_password: bool | None = None
 
 
 @app.put("/api/admin/users/{uid}")
@@ -2294,6 +2514,13 @@ def update_user(uid: int, body: AdminUserUpdate, _user=Depends(current_user)):
             sets.append("password_hash=?"); args.append(hash_password(body.password))
         if body.role is not None:
             sets.append("role=?"); args.append(body.role)
+        if "profile_id" in body.model_fields_set:
+            if body.profile_id is not None:
+                get_profile_any(c, body.profile_id)
+            sets.append("profile_id=?"); args.append(body.profile_id)
+        if body.must_change_password is not None:
+            sets.append("must_change_password=?")
+            args.append(1 if body.must_change_password else 0)
         if body.active is not None:
             sets.append("active=?"); args.append(1 if body.active else 0)
             if not body.active:
@@ -2677,8 +2904,12 @@ def test_self_check(profile: int = Query(...), _user=Depends(current_user)):
 # delete_questions=true，那时才连该孩子的错题/复习/问答一起删。
 @app.get("/api/profiles")
 def list_profiles(request: Request, include_inactive: bool = False):
+    user = getattr(request.state, "user", None) or {}
     with conn() as c:
-        if include_inactive:
+        if user.get("profile_id") is not None:  # 孩子账号只看到自己的档案
+            rows = c.execute("SELECT * FROM profiles WHERE id=? AND active=1",
+                             (user["profile_id"],))
+        elif include_inactive:
             rows = c.execute("SELECT * FROM profiles ORDER BY id")
         else:
             rows = c.execute("SELECT * FROM profiles WHERE active=1 ORDER BY id")
@@ -5315,6 +5546,38 @@ async def recognize_card(qid: int, profile: int = Query(...), _user=Depends(curr
     return d
 
 
+async def _read_image_upload(file, label="配图"):
+    """编辑图片上传的统一校验（新增/替换配图、来源图、单题原图同一口径）：
+    只支持 JPG/PNG/WebP/HEIC、≤5MB，HEIC 转 JPEG（_decode_upload_image）。
+    返回 (bytes, ext)。"""
+    filename = (file.filename or "").lower()
+    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")):
+        raise HTTPException(400, f"{label}只支持 JPG/PNG/WebP/HEIC 图片")
+    raw = await file.read()
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 5MB")
+    return _decode_upload_image(raw, filename)
+
+
+def _editor_name(user):
+    return (user or {}).get("username", "") if isinstance(user, dict) else ""
+
+
+def _sync_attachment_path(c, qid, file_type, old, new):
+    """attachments 同步：旧路径那一行改成新路径（只改一行，同题同类型还有
+    其他图——如整页多张 source——不动）；没有对应行就补插一行。"""
+    if old:
+        row = c.execute(
+            """SELECT id FROM attachments
+               WHERE question_id=? AND file_type=? AND file_path=?
+               ORDER BY id LIMIT 1""", (qid, file_type, old)).fetchone()
+        if row:
+            c.execute("UPDATE attachments SET file_path=? WHERE id=?", (new, row["id"]))
+            return
+    c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,?)",
+              (qid, new, file_type))
+
+
 @app.post("/api/questions/{qid}/figure")
 async def upload_figure(qid: int, profile: int = Query(...),
                         file: UploadFile = File(...), _user=Depends(current_user)):
@@ -5322,28 +5585,62 @@ async def upload_figure(qid: int, profile: int = Query(...),
     或截得不对时，家长自己传一张该题的配图（截图），补到这道题上；一道题可
     配多张，新传的追加到已有配图后面，不覆盖、不删旧图（只留一张是旧口径，
     已改）。不走 AI、不改文本和审核状态。只支持 JPG/PNG/WebP、≤5MB，
-    和其他图片入口同一口径。已掌握的题不改。"""
+    和其他图片入口同一口径。已入库（含已掌握）的题也能改图，记编辑留痕。"""
     with conn() as c:
-        q = get_question(c, qid, profile)
-    if q["recognition_status"] == "mastered":
-        raise HTTPException(400, "已掌握的题不用再改配图")
-    filename = (file.filename or "").lower()
-    if not filename.endswith((".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif")):
-        raise HTTPException(400, "配图只支持 JPG/PNG/WebP/HEIC 图片")
-    raw = await file.read()
-    if len(raw) > 5 * 1024 * 1024:
-        raise HTTPException(400, "文件超过 5MB")
-    raw, _ext = _decode_upload_image(raw, filename)
+        get_question(c, qid, profile)
+    raw, _ext = await _read_image_upload(file, "配图")
     sub, name, rel, _orient = _direct_entry_save_image(
         profile, raw, _ext)
     with conn() as c:
-        old = json.loads(q["figure_images"] or "[]")
+        q = get_question(c, qid, profile)
+        old = _json_str_list(q["figure_images"])
         new = old + [rel] if rel not in old else old
         c.execute("UPDATE questions SET figure_images=?, updated_at=datetime('now','localtime') WHERE id=?",
                   (json.dumps(new, ensure_ascii=False), qid))
         c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'figure')",
                   (qid, rel))
+        _log_edit(c, qid, profile, "figure_images",
+                  json.dumps(old, ensure_ascii=False),
+                  json.dumps(new, ensure_ascii=False), _editor_name(_user))
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    d["recognition_warnings"] = []
+    return _with_analysis_block(d)
+
+
+@app.post("/api/questions/{qid}/figure/replace")
+async def replace_figure(qid: int, profile: int = Query(...),
+                         file: str = Query(...),
+                         upload: UploadFile = File(..., alias="file"),
+                         _user=Depends(current_user)):
+    """替换一张已有配图：file 是旧配图相对路径（figure_images 里那一项，
+    不在列表里 404），multipart 的 file 是新图；新图占旧图原来的位置，
+    attachments 同步、记编辑留痕。旧文件在 DB 提交后走 _unlink_orphan_files
+    清理——其他题还在共用同一文件时不删。已掌握的题也能换。"""
+    with conn() as c:
+        q = get_question(c, qid, profile)
+    if file not in _json_str_list(q["figure_images"]):
+        raise HTTPException(404, "这张配图不在这道题上")
+    raw, _ext = await _read_image_upload(upload, "配图")
+    sub, name, rel, _orient = _direct_entry_save_image(profile, raw, _ext)
+    try:
+        with conn() as c:
+            q = get_question(c, qid, profile)
+            old = _json_str_list(q["figure_images"])
+            if file not in old:
+                raise HTTPException(404, "这张配图不在这道题上")
+            new = list(old)
+            new[new.index(file)] = rel  # 只换这一处，位置不变
+            c.execute("UPDATE questions SET figure_images=?, updated_at=datetime('now','localtime') WHERE id=?",
+                      (json.dumps(new, ensure_ascii=False), qid))
+            _sync_attachment_path(c, qid, "figure", file, rel)
+            _log_edit(c, qid, profile, "figure_images",
+                      json.dumps(old, ensure_ascii=False),
+                      json.dumps(new, ensure_ascii=False), _editor_name(_user))
+            d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    except Exception:
+        _unlink_orphan_files([rel])  # 没写进库的新图不留孤儿文件
+        raise
+    _unlink_orphan_files([file])  # 提交后再清：共用图还有引用时它会保留
     d["recognition_warnings"] = []
     return _with_analysis_block(d)
 
@@ -5352,24 +5649,105 @@ async def upload_figure(qid: int, profile: int = Query(...),
 def delete_figure(qid: int, profile: int = Query(...), file: str = Query(...),
                   _user=Depends(current_user)):
     """逐张删配图（2026-12-05 Tristan 定）：多张配图里删掉不要的那一张，
-    只删这一张的记录和文件，不影响其他配图和题目文本。file 是配图相对路径
-    （figure_images 里那一项）；不在列表里 404。已掌握的题不改。"""
+    只删这一张的记录，不影响其他配图和题目文本。file 是配图相对路径
+    （figure_images 里那一项）；不在列表里 404。文件在 DB 提交后走
+    _unlink_orphan_files 清理，其他题共用同一文件时不误删。已掌握的题
+    也能删，记编辑留痕。"""
     with conn() as c:
         q = get_question(c, qid, profile)
-    if q["recognition_status"] == "mastered":
-        raise HTTPException(400, "已掌握的题不用再改配图")
-    figs = json.loads(q["figure_images"] or "[]")
-    if file not in figs:
-        raise HTTPException(404, "这张配图不在这道题上")
-    rest = [f for f in figs if f != file]
-    with conn() as c:
+        figs = _json_str_list(q["figure_images"])
+        if file not in figs:
+            raise HTTPException(404, "这张配图不在这道题上")
+        rest = [f for f in figs if f != file]
         c.execute("UPDATE questions SET figure_images=?, updated_at=datetime('now','localtime') WHERE id=?",
                   (json.dumps(rest, ensure_ascii=False), qid))
         c.execute("DELETE FROM attachments WHERE question_id=? AND file_type='figure' AND file_path=?",
                   (qid, file))
-    (UPLOAD_DIR / file).unlink(missing_ok=True)
-    with conn() as c:
+        _log_edit(c, qid, profile, "figure_images",
+                  json.dumps(figs, ensure_ascii=False),
+                  json.dumps(rest, ensure_ascii=False), _editor_name(_user))
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    _unlink_orphan_files([file])
+    d["recognition_warnings"] = []
+    return _with_analysis_block(d)
+
+
+# 来源图 / 单题原图编辑：kind=source → source_image，kind=original →
+# original_image；attachments 里 file_type 同名。替换/新增走 POST、清空走
+# DELETE，旧文件都走 _unlink_orphan_files（共用图不误删），都记编辑留痕。
+_IMAGE_KINDS = {"source": ("source_image", "来源图"),
+                "original": ("original_image", "单题原图")}
+
+
+def _image_kind_field(kind):
+    if kind not in _IMAGE_KINDS:
+        raise HTTPException(400, "kind 只能是 source（来源图）或 original（单题原图）")
+    return _IMAGE_KINDS[kind]
+
+
+@app.post("/api/questions/{qid}/image")
+async def replace_question_image(qid: int, profile: int = Query(...),
+                                 kind: str = Query(...),
+                                 file: UploadFile = File(...),
+                                 _user=Depends(current_user)):
+    """替换或新增设置来源图/单题原图：原来有图就换掉（旧文件 orphan 清理，
+    共用不删），原来没有就直接设置。attachments 对应行更新或插入，记留痕。
+    设置单题原图时 original_sliced 置 1（这就是单题图，卡片上能显示）；
+    needs_manual_crop 不动。已掌握的题也能改。"""
+    field, label = _image_kind_field(kind)
+    with conn() as c:
+        get_question(c, qid, profile)
+    raw, _ext = await _read_image_upload(file, label)
+    sub, name, rel, _orient = _direct_entry_save_image(profile, raw, _ext)
+    old = ""
+    try:
+        with conn() as c:
+            q = get_question(c, qid, profile)
+            old = q[field] or ""
+            if kind == "original":
+                c.execute("""UPDATE questions SET original_image=?, original_sliced=1,
+                             updated_at=datetime('now','localtime') WHERE id=?""",
+                          (rel, qid))
+            else:
+                c.execute(f"""UPDATE questions SET {field}=?,
+                              updated_at=datetime('now','localtime') WHERE id=?""",
+                          (rel, qid))
+            _sync_attachment_path(c, qid, kind, old, rel)
+            _log_edit(c, qid, profile, field, old, rel, _editor_name(_user))
+            d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    except Exception:
+        _unlink_orphan_files([rel])
+        raise
+    if old:
+        _unlink_orphan_files([old])
+    d["recognition_warnings"] = []
+    return _with_analysis_block(d)
+
+
+@app.delete("/api/questions/{qid}/image")
+def delete_question_image(qid: int, profile: int = Query(...),
+                          kind: str = Query(...),
+                          _user=Depends(current_user)):
+    """清空来源图/单题原图：字段置空、attachments 对应行删除、文件 orphan
+    清理（共用不删）、记编辑留痕。清单题原图时 original_sliced 置 0，
+    needs_manual_crop 不动。原来就没有图时直接回当前题（幂等）。"""
+    field, _label = _image_kind_field(kind)
+    with conn() as c:
+        q = get_question(c, qid, profile)
+        old = q[field] or ""
+        if old:
+            if kind == "original":
+                c.execute("""UPDATE questions SET original_image='', original_sliced=0,
+                             updated_at=datetime('now','localtime') WHERE id=?""", (qid,))
+            else:
+                c.execute(f"""UPDATE questions SET {field}='',
+                              updated_at=datetime('now','localtime') WHERE id=?""", (qid,))
+            c.execute("DELETE FROM attachments WHERE question_id=? AND file_type=? AND file_path=?",
+                      (qid, kind, old))
+            _log_edit(c, qid, profile, field, old, "", _editor_name(_user))
+        d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
+    if old:
+        _unlink_orphan_files([old])
     d["recognition_warnings"] = []
     return _with_analysis_block(d)
 
@@ -5423,11 +5801,9 @@ def figure_crop(qid: int, body: CropBody, _user=Depends(current_user)):
     图上拖出一个框，点保存，后端按框裁剪、保存为该题的配图；一道题可配多张，
     新框出来的追加到已有配图后面，不覆盖、不删旧图。不走 AI、不改文本和审核
     状态。源图只取该题自己存的 source_image/original_image，不接受前端传路径；
-    框选不合法/裁剪失败 400。已掌握的题不改。"""
+    框选不合法/裁剪失败 400。已掌握的题也能改，记编辑留痕。"""
     with conn() as c:
         q = get_question(c, qid, body.profile)
-    if q["recognition_status"] == "mastered":
-        raise HTTPException(400, "已掌握的题不用再改配图")
     src = q["source_image"] or q["original_image"]
     if not src:
         raise HTTPException(400, "这道题没有可框选的原图，请先传配图")
@@ -5443,12 +5819,16 @@ def figure_crop(qid: int, body: CropBody, _user=Depends(current_user)):
         raise HTTPException(400, "裁剪失败，请重新框选")
     rel = f"{q['profile_id']}/{fig_path.name}"
     with conn() as c:
-        old = json.loads(q["figure_images"] or "[]")
+        q = get_question(c, qid, body.profile)
+        old = _json_str_list(q["figure_images"])
         new = old + [rel] if rel not in old else old
         c.execute("UPDATE questions SET figure_images=?, updated_at=datetime('now','localtime') WHERE id=?",
                   (json.dumps(new, ensure_ascii=False), qid))
         c.execute("INSERT INTO attachments (question_id, file_path, file_type) VALUES (?,?,'figure')",
                   (qid, rel))
+        _log_edit(c, qid, body.profile, "figure_images",
+                  json.dumps(old, ensure_ascii=False),
+                  json.dumps(new, ensure_ascii=False), _editor_name(_user))
         d = row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone())
     d["recognition_warnings"] = []
     return _with_analysis_block(d)
@@ -6046,6 +6426,9 @@ def get_one(qid: int, profile: int = Query(...)):
 
 
 class QuestionUpdate(BaseModel):
+    # 孩子归属：给了且与当前不同就把题挪到新孩子名下（学科须在新孩子
+    # 学科范围内，图片文件不搬家、相对路径继续有效）。
+    profile_id: int | None = None
     subject: str | None = None
     question_text: str | None = None
     student_answer: str | None = None
@@ -6077,10 +6460,19 @@ class QuestionUpdate(BaseModel):
 def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _user=Depends(current_user)):
     with conn() as c:
         q = get_question(c, qid, profile)
-        if body.subject is not None:
-            prof = get_profile(c, profile)
-            if body.subject not in profile_subjects(prof):
-                raise HTTPException(400, f"科目不在该孩子学科范围：{body.subject}")
+        # 改孩子归属：新孩子须存在（get_profile 404），题目学科（本次传的
+        # subject，没传就现学科）须在新孩子学科范围内，否则 400 整单不改。
+        new_profile = body.profile_id if body.profile_id is not None else profile
+        profile_changed = new_profile != profile
+        subject_changed = body.subject is not None and body.subject != q["subject"]
+        effective_subject = body.subject if body.subject is not None else q["subject"]
+        if profile_changed or body.subject is not None:
+            prof = get_profile(c, new_profile)
+            if effective_subject not in profile_subjects(prof):
+                raise HTTPException(400, f"科目不在该孩子学科范围：{effective_subject}")
+        old_kp_ids = [r[0] for r in c.execute(
+            "SELECT knowledge_point_id FROM question_knowledge_points WHERE question_id=?",
+            (qid,))]
         if body.screen_status is not None and body.screen_status not in ("include", "defer", "exclude"):
             raise HTTPException(400, "screen_status 只能是 include/defer/exclude")
         if body.difficulty is not None and body.difficulty not in DIFFICULTY_LABELS:
@@ -6094,6 +6486,8 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
         if body.options is not None:
             body.options = llm_mod._normalize_options(body.options)
         sets, args = [], []
+        if profile_changed:
+            sets.append("profile_id=?"); args.append(new_profile)
         for f in ("subject", "question_text", "student_answer", "correct_answer",
                   "observed_error", "error_reason", "difficulty", "next_review_date",
                   "mastery_status", "error_type", "error_type_secondary",
@@ -6130,6 +6524,10 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
         # 再写库；复习记录不走这里（reviews 表系统自动记，不允许直接改）。
         _by = (_user or {}).get("username", "") if isinstance(_user, dict) else ""
         _old = dict(q)
+        # 本次留痕记在新孩子名下（没换孩子时就是原孩子）；旧留痕在下面
+        # 一并同步到新孩子，编辑历史跟着题走、不留在旧孩子名下。
+        if profile_changed:
+            _log_edit(c, qid, new_profile, "profile_id", profile, new_profile, _by)
         for f in ("subject", "question_text", "student_answer", "correct_answer",
                   "observed_error", "error_reason", "difficulty", "next_review_date",
                   "mastery_status", "error_type", "error_type_secondary",
@@ -6137,21 +6535,25 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
                   "user_note", "card_no"):
             v = getattr(body, f)
             if v is not None:
-                _log_edit(c, qid, profile, f, _old.get(f) or "", v, _by)
+                _log_edit(c, qid, new_profile, f, _old.get(f) or "", v, _by)
         for f in ("knowledge_points", "solution_steps", "options",
                   "topic_knowledge_points"):
             v = getattr(body, f)
             if v is not None:
-                _log_edit(c, qid, profile, f, _old.get(f) or "[]",
+                _log_edit(c, qid, new_profile, f, _old.get(f) or "[]",
                           json.dumps(v, ensure_ascii=False), _by)
         if body.is_wrong is not None:
-            _log_edit(c, qid, profile, "is_wrong", bool(_old.get("is_wrong")),
+            _log_edit(c, qid, new_profile, "is_wrong", bool(_old.get("is_wrong")),
                       bool(body.is_wrong), _by)
         sets.append("updated_at=datetime('now','localtime')")
         c.execute(f"UPDATE questions SET {', '.join(sets)} WHERE id=?", (*args, qid))
         if body.knowledge_point_ids is not None:
             # 编辑抽屉从知识库挑了条目：按 ID 建关联（空列表=清掉全部关联）；
-            # 名字里没链上库的自由文本保留；留痕记新名。
+            # 名字里没链上库的自由文本保留；留痕记新名。换了孩子/学科时
+            # 先按新孩子年级+新学科校验挑的条目，还适用就按 ID 建；不适用
+            # （旧学科/旧年级的点）不整单报错，改按知识点名字在新孩子
+            # 年级/学科下重同步（_sync_question_kps），匹配不上的名字保留
+            # 为自由文本待归类。
             _q2 = c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()
             _extra = body.knowledge_points if body.knowledge_points is not None else None
             if _extra is None:
@@ -6159,17 +6561,32 @@ def update_question(qid: int, body: QuestionUpdate, profile: int = Query(...), _
                     _extra = json.loads(_q2["knowledge_points"] or "[]")
                 except (json.JSONDecodeError, TypeError):
                     _extra = []
-            _new_names = _set_question_kps_validated(
-                c, _q2, get_profile(c, profile), body.knowledge_point_ids,
-                extra_names=_extra)
-            if body.knowledge_points is None:
-                # 上面字段留痕循环只在传了 knowledge_points 时记；没传名字时这里补记。
-                _log_edit(c, qid, profile, "knowledge_points", _old.get("knowledge_points") or "[]",
-                          json.dumps(_new_names, ensure_ascii=False), _by)
-            c.execute("UPDATE questions SET kp_match_status=? WHERE id=?",
-                      ("matched" if body.knowledge_point_ids else "unmatched", qid))
+            try:
+                _new_names = _set_question_kps_validated(
+                    c, _q2, get_profile(c, new_profile), body.knowledge_point_ids,
+                    extra_names=_extra)
+            except HTTPException:
+                if not (profile_changed or subject_changed):
+                    raise
+                _sync_question_kps(c, qid)
+            else:
+                if body.knowledge_points is None:
+                    # 上面字段留痕循环只在传了 knowledge_points 时记；没传名字时这里补记。
+                    _log_edit(c, qid, new_profile, "knowledge_points", _old.get("knowledge_points") or "[]",
+                              json.dumps(_new_names, ensure_ascii=False), _by)
+                c.execute("UPDATE questions SET kp_match_status=? WHERE id=?",
+                          ("matched" if body.knowledge_point_ids else "unmatched", qid))
         else:
             _sync_question_kps(c, qid)
+        # 知识点统计刷新：旧关联的点在（新）孩子名下重算；换了孩子时旧
+        # 孩子名下也要重算（这道题已经不在他名下了）。
+        for kid in set(old_kp_ids):
+            _refresh_kp_stats(c, new_profile, kid)
+            if profile_changed:
+                _refresh_kp_stats(c, profile, kid)
+        if profile_changed:
+            c.execute("UPDATE question_edits SET profile_id=? WHERE question_id=?",
+                      (new_profile, qid))
         return _attach_kp_links(c, row2dict(c.execute("SELECT * FROM questions WHERE id=?", (qid,)).fetchone()))
 
 
@@ -7153,9 +7570,15 @@ def _error_type_used_count(c, name):
         " AND (error_type=? OR error_type_secondary=?)", (name, name)).fetchone()[0]
 
 
-def _error_type_out(c, row):
+def _error_type_out(c, row, profile_id=None):
     d = dict(row)
-    d["used_count"] = _error_type_used_count(c, row["name"])
+    if profile_id is None:
+        d["used_count"] = _error_type_used_count(c, row["name"])
+    else:  # 孩子账号只数自己的题，不露别人的题量
+        d["used_count"] = c.execute(
+            "SELECT COUNT(*) FROM questions WHERE deleted_at IS NULL AND profile_id=?"
+            " AND (error_type=? OR error_type_secondary=?)",
+            (profile_id, row["name"], row["name"])).fetchone()[0]
     return d
 
 
@@ -7167,9 +7590,10 @@ def _fix_secondary_equals_primary(c):
 
 @app.get("/api/error-types")
 def list_error_types(_user=Depends(current_user)):
-    """错因分类列表（下拉、筛选、提示词清单都读这一份）：含解释、案例、在用题数。"""
+    """错因分类列表（下拉、筛选、提示词清单都读这一份）：含解释、案例、在用题数。
+    孩子账号在用题数只算自己的。"""
     with conn() as c:
-        return [_error_type_out(c, r) for r in
+        return [_error_type_out(c, r, _user.get("profile_id")) for r in
                 c.execute("SELECT * FROM error_types ORDER BY sort_order, id").fetchall()]
 
 

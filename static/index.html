@@ -166,6 +166,7 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   .qtext,.formula{overflow-wrap:anywhere}
   button{min-height:44px}
 }
+body.child-mode [onclick*="openEdit"],body.child-mode [onclick*="mgDel"],body.child-mode [onclick*="mgBatch"],body.child-mode [onclick*="openPrintPreview"],body.child-mode [onclick*="toggleDraftEdit"],body.child-mode [onchange*="mgToggle"],body.child-mode #mg-batch-all,body.child-mode #mg-batch-count{display:none!important}
 </style></head><body>
 <aside>
 <div class="aside-head">
@@ -239,9 +240,14 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
     <div class="card"><p class="muted">录入在首页「错题录入」做；已入库的错题在错题管理查看。</p>
     <p><button class="ghost" onclick="show('home')">去错题录入</button> <button class="ghost" onclick="show('manage')">去错题管理</button></p></div>
     <div class="card" id="edit-card" style="display:none"><h3>编辑错题</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <label style="width:auto">孩子 <select id="e-profile" style="width:auto;display:inline-block" onchange="editChildChanged()"></select></label>
+        <label style="width:auto">学科 <select id="e-subject" style="width:auto;display:inline-block" onchange="editSubjectChanged()"></select></label>
+      </div>
       <label>卡号（整页识别的 #卡号，可空）</label><input id="e-no">
       <label>题目</label><textarea id="e-q" rows="2"></textarea>
       <label>选项（印刷选项，每行一个，带 A. B. C. D. 编号）</label><textarea id="e-opt" rows="2"></textarea>
+      <label>题目图片（配图 / 来源图 / 单题原图）</label><div id="e-images"></div>
       <div class="ans-pair"><div class="ans-box wrong"><label>孩子错解</label><textarea id="e-s" rows="2"></textarea></div><div class="ans-box right"><label>正确答案</label><textarea id="e-a" rows="2"></textarea></div></div>
       <label>判题</label><select id="e-wrong"><option value="1">做错了</option><option value="0">全对/没做</option><option value="">待判断</option></select>
       <label>看到的错</label><input id="e-o">
@@ -421,11 +427,12 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
       <label style="display:block;margin-top:8px"><input type="checkbox" id="k-del-questions" style="width:auto"> 删除时同时彻底删除该孩子的所有错题（默认不勾=只停用，错题保留）</label>
     </div>
     <div class="card" id="settings-card-users" style="display:none"><h3>用户管理</h3>
-      <p class="muted">建账号、改密码、停用/启用。任何登录账号都能用；角色只作标识，不作权限区分。</p>
+      <p class="muted">建账号、改密码、停用/启用。绑定孩子的账号只能看到自己的错题和重做，首次登录要改密码；不绑定的家长账号看全部。</p>
       <div id="users-list"></div>
       <label>用户名</label><input id="u-name" placeholder="如：妈妈">
       <label>密码</label><input id="u-pass" type="password" placeholder="至少 6 位">
       <label>角色</label><select id="u-role"><option value="user">普通用户</option><option value="admin">管理员</option></select>
+      <label>绑定孩子（孩子账号选，家长账号不选）</label><select id="u-profile"><option value="">不绑定（家长账号）</option></select>
       <button id="btn-add-user" onclick="addUser()">新增用户</button>
     </div>
     <div class="card" id="settings-card-errortypes" style="display:none"><h3>错因分类</h3>
@@ -675,7 +682,8 @@ function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'�
   setSec('sec-subject','block'); setTitle(sub);
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
   loadSubject(sub); window.scrollTo(0,0); }
-function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
+function show(s){ if(window.ME&&window.ME.profile_id&&(s==='home'||s==='settings')) s='review';
+  if(curSubjects.includes(s)){ showSubject(s); return; }
   closeSubjectDrop(); closeProfileDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent='学科 ▾'; _sb.classList.remove('on'); }
   setAddBtn(false);
   // 2026-12-05：未确认草稿只在学科页本次录入视图里出现（本批新卡），
@@ -691,6 +699,12 @@ function show(s){ if(curSubjects.includes(s)){ showSubject(s); return; }
   if(s==='settings'){ showSettingsMenu(); loadSettings(); } window.scrollTo(0,0); }
 async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
   $('me-name').textContent=me.username;
+  if(me.must_change_password){ location.href='/change-password'; return; }
+  if(me.profile_id){ document.body.classList.add('child-mode');
+    document.querySelectorAll('aside nav a').forEach(a=>{
+      if(a.dataset.page==='home'||a.dataset.page==='settings') a.style.display='none';
+      if(a.dataset.page==='manage') a.textContent='我的错题'; });
+    show('review'); }
   // 2026-12-03 Tristan 定：设置页只留 LLM 设置 + 提示词设置；孩子管理入口
   // 曾隐藏（卡片和 loadKids/saveKid 等函数都留着；2026-12-03 23:13 Tristan
   // 让找回来：卡片恢复显示，loadSettings 里调 loadKids；用户管理入口
@@ -698,11 +712,14 @@ async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
   }  // 用户管理入口在系统设置菜单里
 async function logout(){ await api('/api/auth/logout',{method:'POST'}); location.href='/login'; }
 async function loadUsers(){ const us=await api('/api/admin/users');
-  $('users-list').innerHTML=us.map(u=>`<div class="kv"><span>${esc(u.username)} · ${u.role==='admin'?'管理员':'普通用户'} · ${u.active?'启用':'已停用'}</span>
+  const _pn=id=>{ const pr=profiles.find(x=>x.id===id); return pr?pr.name:('档案'+id); };
+  $('u-profile').innerHTML='<option value="">不绑定（家长账号）</option>'+profiles.map(pr=>`<option value="${pr.id}">${esc(pr.name)}（${esc(pr.grade)}）</option>`).join('');
+  $('users-list').innerHTML=us.map(u=>`<div class="kv"><span>${esc(u.username)} · ${u.role==='admin'?'管理员':'普通用户'}${u.profile_id?' · 孩子账号（'+esc(_pn(u.profile_id))+'）':' · 家长账号'}${u.must_change_password?' · 待首次改密':''} · ${u.active?'启用':'已停用'}</span>
   <span><input id="pw-${u.id}" type="password" placeholder="新密码" style="width:110px;margin:0 4px;padding:4px 6px">
   <button class="ghost sm" onclick="setUserPass(${u.id},this)">改密码</button>
   <button class="ghost sm" onclick="toggleUser(${u.id},${u.active?0:1},this)">${u.active?'停用':'启用'}</button></span></div>`).join(''); }
 async function addUser(){ const b={username:$('u-name').value.trim(),password:$('u-pass').value,role:$('u-role').value};
+  if($('u-profile').value) b.profile_id=+$('u-profile').value;
   await withBtn($('btn-add-user'),async()=>{ await api('/api/admin/users',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
   $('u-name').value=''; $('u-pass').value=''; loadUsers(); }); }
 async function setUserPass(id,btn){ const v=$('pw-'+id).value; if(!v) return;
@@ -835,7 +852,7 @@ function kpHtml(q){ if(isCorrectCard(q)) return '';
 // 没链上库的自由文本老数据以“未关联标准库”显示，可删、可替换成库条目。
 const KP_MAX_LINKS=5;
 let kpLibCache={};
-async function kpLibFor(subject){ const g=(profiles.find(x=>x.id===pid)||{}).grade||'';
+async function kpLibFor(subject,profileId){ const g=(profiles.find(x=>x.id===+(profileId||pid))||{}).grade||'';
   const key=subject+'|'+g;
   if(!kpLibCache[key]) kpLibCache[key]=await api(`/api/knowledge-points/library?subject=${encodeURIComponent(subject)}&grade=${encodeURIComponent(g)}`);
   return kpLibCache[key]; }
@@ -855,7 +872,7 @@ function kpPickerHtml(q,prefix){
 function kpHideSugg(prefix){ setTimeout(()=>{ const s=$(prefix+'-sugg'); if(s) s.style.display='none'; },150); }
 async function kpSearch(prefix,kw){ const box=$(prefix+'-box'); const sugg=$(prefix+'-sugg'); if(!box||!sugg) return;
   const token=Date.now(); box.dataset.searchToken=token;
-  let lib=[]; try{ lib=await kpLibFor(box.dataset.subject||curSubject); }catch(e){ if(sugg) sugg.style.display='none'; return; }
+  let lib=[]; try{ lib=await kpLibFor(box.dataset.subject||curSubject,box.dataset.profileId); }catch(e){ if(sugg) sugg.style.display='none'; return; }
   if(box.dataset.searchToken!=token) return;
   const q=(kw||'').trim();
   const cur=new Set([...box.querySelectorAll('#'+prefix+'-chips [data-kid]')].map(el=>el.dataset.kid));
@@ -1074,6 +1091,67 @@ async function loadSubject(sub){ curSubject=sub; const [s,qs]=await Promise.all(
 async function loadMath(){ return loadSubject(curSubject); }
 // 编辑错题：prof 是题所属孩子（管理页“全部孩子”视图下可能不是当前孩子），
 // 有就先把全局孩子切过去再取题、再保存，否则取题/保存都会因档案不符报 403。
+// 编辑卡里可改孩子归属和学科：换孩子时学科下拉按新孩子学科刷新，知识点
+// 搜索也跟着新孩子年级+新学科走；保存带 profile_id+subject，保存后刷新到
+// 对应孩子/学科页，不把人丢在旧孩子页。
+function editSubjectsFor(profileId){ const p=(profiles||[]).find(x=>x.id===+profileId);
+  return (p&&p.subjects&&p.subjects.length)?p.subjects:curSubjects; }
+function fillEditSubjects(profileId,subject){ const sel=$('e-subject'); if(!sel) return;
+  const subs=editSubjectsFor(profileId);
+  const list=(subject&&!subs.includes(subject))?[subject,...subs]:subs;
+  sel.innerHTML=list.map(s=>`<option value="${esc(s)}"${s===subject?' selected':''}>${esc(s)}</option>`).join(''); }
+function fillEditChildSubject(q){ const ep=$('e-profile');
+  // 题所属孩子不在当前列表里（已停用等）时补一个当前项，不静默挪到别人名下
+  const _cur=(profiles||[]).some(p=>p.id===q.profile_id)?'':`<option value="${q.profile_id}" selected>当前孩子</option>`;
+  if(ep) ep.innerHTML=_cur+(profiles||[]).map(p=>`<option value="${p.id}"${p.id===q.profile_id?' selected':''}>${esc(p.name)}（${esc(p.grade)}）</option>`).join('');
+  fillEditSubjects(q.profile_id,q.subject); editKpSync(); }
+function editKpSync(){ const box=$('e-box'); if(!box) return;
+  const sub=$('e-subject'), prof=$('e-profile');
+  if(sub&&sub.value) box.dataset.subject=sub.value;
+  if(prof&&prof.value) box.dataset.profileId=prof.value; }
+function editChildChanged(){ const prof=+$('e-profile').value, cur=$('e-subject').value;
+  const subs=editSubjectsFor(prof);
+  fillEditSubjects(prof,subs.includes(cur)?cur:subs[0]); editKpSync(); }
+function editSubjectChanged(){ editKpSync(); }
+// 编辑卡图片区：配图逐张替换/删除 + 新增配图，来源图/单题原图有则显示
+// +替换+删除、没有可上传设置。图片操作即时调接口、只就地刷新图片区，
+// 编辑卡里未保存的文字改动不受影响。图片接口按题当前所属孩子
+// （editProfile）调：孩子下拉改了还没保存时题还在旧孩子名下，保存挪题
+// 后图片相对路径继续有效。
+let editImages=null;
+function renderEditImages(q){ editImages={figure_images:normStrList(q.figure_images),
+    source_image:q.source_image||'',original_image:q.original_image||''};
+  const box=$('e-images'); if(!box) return;
+  const figs=editImages.figure_images.map((f,i)=>`<div style="display:inline-block;vertical-align:top;margin:0 8px 8px 0;max-width:240px"><img src="/uploads/${esc(f)}" alt="题目配图" style="max-width:100%;height:auto;display:block"><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button class="ghost sm" onclick="document.getElementById('e-fig-replace-${i}').click()">替换</button><input type="file" id="e-fig-replace-${i}" accept="image/*,.heic,.heif" style="display:none" onchange="editReplaceFigure(this,'${encodeURIComponent(f)}')"><button class="ghost danger sm" onclick="editDeleteFigure('${encodeURIComponent(f)}',this)">删除</button></div></div>`).join('');
+  const one=(kind,label,rel)=>rel
+    ? `<div style="margin:0 0 8px"><div class="muted">${label}</div><img src="/uploads/${esc(rel)}" alt="${label}" style="max-width:min(360px,100%);height:auto;display:block"><div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"><button class="ghost sm" onclick="document.getElementById('e-img-${kind}').click()">替换</button><input type="file" id="e-img-${kind}" accept="image/*,.heic,.heif" style="display:none" onchange="editUploadImage('${kind}',this)"><button class="ghost danger sm" onclick="editDeleteImage('${kind}',this)">删除</button></div></div>`
+    : `<div style="margin:0 0 8px"><span class="muted">${label}：无</span> <button class="ghost sm" onclick="document.getElementById('e-img-${kind}').click()">上传${label}</button><input type="file" id="e-img-${kind}" accept="image/*,.heic,.heif" style="display:none" onchange="editUploadImage('${kind}',this)"></div>`;
+  box.innerHTML=`<div class="muted">配图</div>${figs||'<p class="muted">暂无配图。</p>'}<div style="margin:4px 0 8px"><button class="ghost sm" onclick="document.getElementById('e-fig-add').click()">新增配图</button><input type="file" id="e-fig-add" accept="image/*,.heic,.heif" style="display:none" onchange="editAddFigure(this)"></div>${one('source','来源图',editImages.source_image)}${one('original','单题原图',editImages.original_image)}<p class="muted">图片改动即时保存，不用等下面的“保存修改”；文字、孩子、学科改动仍要点保存。</p>`; }
+async function editAddFigure(input){ const f=input&&input.files?input.files[0]:null; if(!f) return;
+  const btn=input.previousElementSibling;
+  await withBtn(btn,async()=>{ const fd=new FormData(); fd.append('file',f);
+    const q=await api(`/api/questions/${editId}/figure?profile=${editProfile||pid}`,{method:'POST',body:fd});
+    renderEditImages(q); });
+  input.value=''; }
+async function editReplaceFigure(input,encOld){ const f=input&&input.files?input.files[0]:null; if(!f) return;
+  const btn=input.previousElementSibling;
+  await withBtn(btn,async()=>{ const fd=new FormData(); fd.append('file',f);
+    const q=await api(`/api/questions/${editId}/figure/replace?profile=${editProfile||pid}&file=${encOld}`,{method:'POST',body:fd});
+    renderEditImages(q); });
+  input.value=''; }
+async function editDeleteFigure(encFile,btn){ if(!confirm('确定删除这张配图吗？只删这一张，其他图片和题目不受影响。'))return;
+  await withBtn(btn,async()=>{ const q=await api(`/api/questions/${editId}/figure?profile=${editProfile||pid}&file=${encFile}`,{method:'DELETE'});
+    renderEditImages(q); }); }
+async function editUploadImage(kind,input){ const f=input&&input.files?input.files[0]:null; if(!f) return;
+  const btn=input.previousElementSibling;
+  await withBtn(btn,async()=>{ const fd=new FormData(); fd.append('file',f);
+    const q=await api(`/api/questions/${editId}/image?profile=${editProfile||pid}&kind=${kind}`,{method:'POST',body:fd});
+    renderEditImages(q); });
+  input.value=''; }
+async function editDeleteImage(kind,btn){ const label=kind==='source'?'来源图':'单题原图';
+  if(!confirm(`确定删除这道题的${label}吗？题目文字和其他图片不受影响。`))return;
+  await withBtn(btn,async()=>{ const q=await api(`/api/questions/${editId}/image?profile=${editProfile||pid}&kind=${kind}`,{method:'DELETE'});
+    renderEditImages(q); }); }
 async function openEdit(id,prof){
   const p=prof||pid;
   if(p!==pid){ pid=p; savePid(); await refreshSubjects(); }
@@ -1085,9 +1163,12 @@ async function openEdit(id,prof){
   $('e-et').innerHTML=errOpts(q.error_type||'',true); $('e-et2').innerHTML=errOpts(q.error_type_secondary||'',false);
   $('e-steps').value=(q.solution_steps||[]).join('\n'); $('e-next').value=q.next_review_date||'';
   $('e-expl').value=q.explanation||''; $('e-tkp').value=normStrList(q.topic_knowledge_points).join('、'); $('e-note').value=q.user_note||'';
+  fillEditChildSubject(q); renderEditImages(q);
   const ec=$('edit-card'); if(ec){ ec.style.display='block'; ec.scrollIntoView({behavior:'smooth'}); } showSubject(q.subject||curSubject); }
 async function saveEdit(){ const _ekp=kpPickerValue('e')||{ids:[],names:[]};
-  const b={card_no:$('e-no').value.trim(),question_text:$('e-q').value,student_answer:$('e-s').value,correct_answer:$('e-a').value,
+  const b={profile_id:+($('e-profile')?$('e-profile').value:0)||editProfile||pid,
+  subject:($('e-subject')?$('e-subject').value:'')||undefined,
+  card_no:$('e-no').value.trim(),question_text:$('e-q').value,student_answer:$('e-s').value,correct_answer:$('e-a').value,
   observed_error:$('e-o').value,error_reason:$('e-e').value,
   error_type:$('e-et').value,error_type_secondary:$('e-et2').value,
   knowledge_points:_ekp.names,
@@ -1099,8 +1180,13 @@ async function saveEdit(){ const _ekp=kpPickerValue('e')||{ids:[],names:[]};
   topic_knowledge_points:$('e-tkp').value.split(/[、，,\n]/).map(s=>s.trim()).filter(Boolean),
   user_note:$('e-note').value,
   next_review_date:$('e-next').value||undefined};
-  await withBtn($('btn-save-edit'),async()=>{ await api(`/api/questions/${editId}?profile=${editProfile||pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
-  const ec=$('edit-card'); if(ec) ec.style.display='none'; loadSubject(curSubject); }); }
+  await withBtn($('btn-save-edit'),async()=>{ const saved=await api(`/api/questions/${editId}?profile=${editProfile||pid}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});
+  const ec=$('edit-card'); if(ec) ec.style.display='none';
+  // 换了孩子/学科就刷新到对应孩子/学科页（全局孩子跟着题走），不留在旧页
+  const newPid=(saved&&saved.profile_id)||b.profile_id, newSub=(saved&&saved.subject)||b.subject||curSubject;
+  editProfile=newPid;
+  if(newPid&&newPid!==pid){ pid=newPid; savePid(); updateProfileBtn(); await refreshSubjects(); }
+  showSubject(newSub); }); }
 // 取消编辑（2026-12-05 修：原来取消按钮是内联写法，把可选链写在
 // 赋值左边，点一次抛一次 SyntaxError，编辑卡关不掉。现在走命名函数）：
 // 关编辑卡、清编辑状态、输入框清空（放弃未保存的修改，下次 openEdit
@@ -1108,9 +1194,10 @@ async function saveEdit(){ const _ekp=kpPickerValue('e')||{ids:[],names:[]};
 let editReturn=null;
 function cancelEdit(){
   const ec=$('edit-card'); if(ec) ec.style.display='none';
-  editId=null; editProfile=null;
-  for(const f of ['e-no','e-q','e-s','e-a','e-o','e-e','e-opt','e-wrong','e-et','e-et2','e-steps','e-expl','e-tkp','e-note','e-next']){ const el=$(f); if(el) el.value=''; }
+  editId=null; editProfile=null; editImages=null;
+  for(const f of ['e-profile','e-subject','e-no','e-q','e-s','e-a','e-o','e-e','e-opt','e-wrong','e-et','e-et2','e-steps','e-expl','e-tkp','e-note','e-next']){ const el=$(f); if(el) el.value=''; }
   const kp=$('e-kp'); if(kp) kp.innerHTML='';
+  const imgs=$('e-images'); if(imgs) imgs.innerHTML='';
   const r=editReturn; editReturn=null;
   if(r==='manage-detail'){ mgShowDetail(mgDetailId); return; }
   if(r && r!=='subject') show(r); }
@@ -1210,7 +1297,7 @@ async function loadManageList(){
     mgKpLib=await api('/api/knowledge-points/library'+(sub?`?subject=${encodeURIComponent(sub)}`:''));
     $('mg-b-kp').innerHTML='<option value="">知识点不变</option>'+mgKpLib.map(k=>`<option value="${esc(k.id)}">${esc(k.subject)} · ${esc(k.name)}</option>`).join('');
     $('mg-list').innerHTML=mgQs.map(q=>{
-      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div>${errLine(q)}${explLine(q)}${kpHtml(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id},${q.profile_id})">编辑</button><button class="ghost" onclick="mgGoReview(${q.id})">去重练</button><button class="ghost danger" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||'<p class="muted">没有符合条件的错题。</p>';
+      return `<div class="card"><label style="display:flex;align-items:center;gap:4px;margin-bottom:4px"><input type="checkbox" style="width:auto" ${mgSel.has(q.id)?'checked':''} onchange="mgToggle(${q.id},this.checked)"> <span class="muted">选这道题</span></label><div class="qtext">${mathHtml(splitStemOptions(q).stem||'(无题干)')}</div><div style="max-width:220px">${figsHtml(q)}</div>${errLine(q)}${explLine(q)}${kpHtml(q)}${metaLine(q,{stage:true,created:true,extra:[MG_STATUS_LABEL[q.manage_status]||'',MG_DIFF_LABEL[q.difficulty]||'']})}<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="ghost" onclick="mgShowDetail(${q.id})">详情</button><button class="ghost" onclick="openEdit(${q.id},${q.profile_id})">编辑</button><button class="ghost" onclick="mgGoReview(${q.id})">去重练</button><button class="ghost danger" onclick="mgDelQ(${q.id},this)">删除</button></div></div>`; }).join('')||'<p class="muted">没有符合条件的错题。</p>';
     mgUpdateBatchBar(); tex($('sec-manage'));
   }catch(e){ $('mg-list').innerHTML='<p class="muted">列表加载失败：'+esc(e.message||e)+'</p>'; }
 }
@@ -1354,7 +1441,7 @@ async function mgShowDetail(id){
     const _q=(mgQs||[]).find(x=>x.id===id);
     const _prof=_q?_q.profile_id:pid; mgDetailProfile=_prof;
     const d=await api(`/api/admin/manage/questions/${id}?profile=${_prof}`);
-    page.innerHTML=`<div class="card"><h3>详情 · 第 ${d.id} 题</h3><div class="qtext">${mathHtml(splitStemOptions(d).stem||'(无题干)')}</div>${optsHtml(d)}${ansPair(d)}${errLine(d)}${explLine(d)}${kpHtml(d)}<ol class="steps">${(d.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${d.user_note?`<div class="nl">备注：${esc(d.user_note)}</div>`:''}${metaLine(d,{stage:true,created:true,extra:[MG_STATUS_LABEL[d.manage_status]||'',MG_DIFF_LABEL[d.difficulty]||'']})}
+    page.innerHTML=`<div class="card"><h3>详情 · 第 ${d.id} 题</h3><div class="qtext">${mathHtml(splitStemOptions(d).stem||'(无题干)')}</div>${optsHtml(d)}${figsHtml(d)}${labeledImageHtml('来源图',d.source_image)}${labeledImageHtml('单题原图',d.original_image!==d.source_image?d.original_image:'')}${ansPair(d)}${errLine(d)}${explLine(d)}${kpHtml(d)}<ol class="steps">${(d.solution_steps||[]).map(s=>`<li>${mathHtml(s)}</li>`).join('')}</ol>${d.user_note?`<div class="nl">备注：${esc(d.user_note)}</div>`:''}${metaLine(d,{stage:true,created:true,extra:[MG_STATUS_LABEL[d.manage_status]||'',MG_DIFF_LABEL[d.difficulty]||'']})}
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0"><label style="width:auto">难度 <select id="mg-d-diff" style="width:auto;display:inline-block">${Object.entries(MG_DIFF_LABEL).map(([v,l])=>`<option value="${v}" ${v===d.difficulty?'selected':''}>${l}</option>`).join('')}</select></label><label style="width:auto">复习状态 <select id="mg-d-status" style="width:auto;display:inline-block">${Object.entries(MG_STATUS_LABEL).map(([v,l])=>`<option value="${v}" ${v===d.manage_status?'selected':''}>${l}</option>`).join('')}</select></label><button onclick="mgSaveQuick(${d.id},this)">保存难度/状态</button><button class="ghost" onclick="openEdit(${d.id},${d.profile_id})">去学科页编辑全文</button></div>
     <div style="margin:8px 0"><label>备注（自己填，重做页不显示）</label><textarea id="mg-d-note" rows="2">${esc(d.user_note||'')}</textarea><div style="margin-top:6px"><button onclick="mgSaveNote(${d.id},this)">保存备注</button></div></div>
     <h3>复习记录（只读，系统自动记）</h3>${(d.reviews||[]).map(r=>`<div class="kv"><span>${esc(r.review_date||'')} · 第 ${(r.stage_before??0)+1} 档 → 第 ${(r.stage_after??0)+1} 档${r.hint_used?' · 用过提示':''}</span><span>${r.result==='correct'?'做对':'做错'}</span></div>`).join('')||'<p class="muted">暂无复习记录。</p>'}
@@ -1975,6 +2062,9 @@ function gateHtml(q){ const p=q.parent_reviewed?1:0; let s='';
 function figsHtml(q,delFig){ const _figs=normStrList(q.figure_images);
   if(!_figs.length) return '';
   return `<div class="figs">${_figs.map(f=>`<span style="display:inline-block;position:relative"><img src="/uploads/${esc(f)}" alt="题目配图">${delFig?` <button class="ghost sm" style="position:absolute;top:2px;right:2px" onclick="delFigure(${q.id},'${esc(f)}',this)">删除</button>`:''}</span>`).join('')}</div>`; }
+// 带标签的单张图（管理详情的来源图/单题原图）：有才显示、空的整块不显示。
+function labeledImageHtml(label,rel){ if(!rel) return '';
+  return `<div style="margin:8px 0"><div class="muted">${label}</div><img src="/uploads/${esc(rel)}" alt="${label}" style="max-width:min(480px,100%);height:auto;display:block"></div>`; }
 function cleanHtml(q,delFig){ let s=''; const _sp=splitStemOptions(q), _figs=normStrList(q.figure_images);
   if(_sp.opts.length) s+=`<div class="opts">${_sp.opts.map(o=>`<div>${mathHtml(o)}</div>`).join('')}</div>`;
   s+=figsHtml(q,delFig);
