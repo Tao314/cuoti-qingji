@@ -1,0 +1,3339 @@
+{
+ "profiles": {
+  "1": {
+   "library": [
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "see → seen（过去分词）",
+     "payload": {
+      "id": "see-seen",
+      "title": "see → seen（过去分词）",
+      "detail": "意思：看见\nsee 的三态：see – saw（过去式）– seen（过去分词）。have/has 后面必须用过去分词 seen；单独说过去某时看见，用 saw。",
+      "example": "I have seen this film.（我看过这部电影。）/ I saw him yesterday.（我昨天看见他了。）",
+      "contrast": "",
+      "mistake": "写成 have saw：have 后面误用了过去式 saw，应为 have seen。"
+     },
+     "seed_key": "tong-英语-concepts-see-seen"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "grow → grown（过去分词）",
+     "payload": {
+      "id": "grow-grown",
+      "title": "grow → grown（过去分词）",
+      "detail": "意思：生长；长大；种植\ngrow 的三态：grow – grew（过去式）– grown（过去分词）。have/has 后面用 grown；过去某时生长用 grew。",
+      "example": "The tree has grown tall.（这棵树已经长高了。）/ It grew fast last year.（它去年长得很快。）",
+      "contrast": "",
+      "mistake": "写成 have grew：have 后面误用了过去式 grew，应为 have grown。"
+     },
+     "seed_key": "tong-英语-concepts-grow-grown"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "cinema → cinemas（复数）",
+     "payload": {
+      "id": "cinema-cinemas",
+      "title": "cinema → cinemas（复数）",
+      "detail": "意思：电影院\ncinema 是可数名词。并列列举多个场所（markets, restaurants and …）时，前后单复数要一致，都用复数 cinemas；只有一个时用 a cinema。",
+      "example": "There are markets, restaurants and cinemas near my home.（我家附近有市场、餐馆和电影院。）",
+      "contrast": "",
+      "mistake": "并列句里漏了复数，写成 cinema，应与 markets、restaurants 一致用 cinemas。"
+     },
+     "seed_key": "tong-英语-concepts-cinema-cinemas"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "litter → litter（不可数，不加 s）",
+     "payload": {
+      "id": "litter",
+      "title": "litter → litter（不可数，不加 s）",
+      "detail": "意思：垃圾（尤指随手乱扔的）\nlitter 是不可数名词，不能加 s，也不能说 a litter（表示“垃圾”时）。数量多用 much litter / a lot of litter，不用 many。",
+      "example": "Don't throw litter on the ground.（不要乱扔垃圾。）/ There is much litter in the park.（公园里有很多垃圾。）",
+      "contrast": "",
+      "mistake": "误加复数写成 litters；不可数名词永远不加 s。"
+     },
+     "seed_key": "tong-英语-concepts-litter"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "snow → snows（第三人称单数）",
+     "payload": {
+      "id": "snow-snows",
+      "title": "snow → snows（第三人称单数）",
+      "detail": "意思：下雪（动词）；雪（名词）\n说天气“下雪”用 it 作主语：一般现在时 it snows（第三人称单数加 -s）；过去下雪用 it snowed。snowed 只用于过去时，不能用在一般现在时里。",
+      "example": "It often snows in winter here.（这里冬天经常下雪。）/ It snowed heavily last night.（昨晚下了大雪。）",
+      "contrast": "",
+      "mistake": "一般现在时里写成 it snowed，应为 it snows。"
+     },
+     "seed_key": "tong-英语-concepts-snow-snows"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "hundred → hundreds of（数以百计）",
+     "payload": {
+      "id": "hundred-hundreds",
+      "title": "hundred → hundreds of（数以百计）",
+      "detail": "意思：百\nhundreds of 表示“数以百计的、成百上千的”，hundred 要加 s 且后面跟 of。但前面有具体数字时不加 s：two hundred students（两百名学生）。",
+      "example": "Hundreds of people came.（成百上千的人来了。）/ Two hundred people came.（来了两百人。）",
+      "contrast": "",
+      "mistake": "hundreds of 里漏了 s，写成 hundred of。"
+     },
+     "seed_key": "tong-英语-concepts-hundred-hundreds"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "human being → human beings（复数）",
+     "payload": {
+      "id": "human-being",
+      "title": "human being → human beings（复数）",
+      "detail": "意思：人类；人\nhuman being 是可数名词，泛指“人类”用复数 human beings；指一个人用 a human being。复数只在 being 后加 s，human 不变。",
+      "example": "Human beings need water to live.（人类需要水才能生存。）",
+      "contrast": "",
+      "mistake": "泛指人类时漏了复数，写成 human being，应为 human beings。"
+     },
+     "seed_key": "tong-英语-concepts-human-being"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "fall → falls（第三人称单数）",
+     "payload": {
+      "id": "fall-falls",
+      "title": "fall → falls（第三人称单数）",
+      "detail": "意思：落下；跌倒；进入某种状态\nfall asleep 是固定搭配“入睡”。主语是第三人称单数（she/he/it）且是一般现在时，fall 要加 -s：she falls asleep。过去时用 fell asleep。",
+      "example": "She falls asleep quickly every night.（她每晚很快入睡。）/ She fell asleep at once.（她立刻睡着了。）",
+      "contrast": "",
+      "mistake": "主语是 she 时写成 fall asleep，漏了第三人称单数的 -s，应为 falls asleep。"
+     },
+     "seed_key": "tong-英语-concepts-fall-falls"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "cancel → was cancelled（被取消）",
+     "payload": {
+      "id": "cancel-cancelled",
+      "title": "cancel → was cancelled（被取消）",
+      "detail": "意思：取消\ncancel 的过去式和过去分词都是 cancelled（双写 l）。“会议被取消”是被动语态：was cancelled，不能只写 cancelled。主动说“他们取消了会议”才用 They cancelled …。",
+      "example": "The meeting was cancelled yesterday.（会议昨天被取消了。）/ They cancelled the meeting.（他们取消了会议。）",
+      "contrast": "",
+      "mistake": "被动语态漏了 was，只写 cancelled；记住 cancelled 双写 l，前面还要有 be 动词。"
+     },
+     "seed_key": "tong-英语-concepts-cancel-cancelled"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "publish → published（过去分词）",
+     "payload": {
+      "id": "publish-published",
+      "title": "publish → published（过去分词）",
+      "detail": "意思：出版；发表；发布\npublish 的过去式和过去分词都是 published。“能被出版”是情态动词被动：can be published（can + be + 过去分词）。主动过去时用 They published …。",
+      "example": "The story can be published in a magazine.（这个故事可以发表在杂志上。）",
+      "contrast": "",
+      "mistake": "can be 后面写成 publish 原形，应为过去分词 published。"
+     },
+     "seed_key": "tong-英语-concepts-publish-published"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "require → requires（动词，第三人称单数）",
+     "payload": {
+      "id": "require-requires",
+      "title": "require → requires（动词，第三人称单数）",
+      "detail": "意思：需要；要求\nrequire 是动词“需要”，requirement 是名词“要求、条件”。句子缺谓语动词时用 require；主语是第三人称单数（如动名词短语 becoming …）时用 requires。说“有很多要求”才用 requirements。",
+      "example": "Becoming an astronaut requires courage.（成为宇航员需要勇气。）/ The job has many requirements.（这份工作有很多要求。）",
+      "contrast": "",
+      "mistake": "该用动词的地方写成了名词 requirement；先判断句子缺的是动词还是名词，再选词性。"
+     },
+     "seed_key": "tong-英语-concepts-require-requires"
+    },
+    {
+     "subject": "英语",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "survey → surveys（复数）",
+     "payload": {
+      "id": "survey-surveys",
+      "title": "survey → surveys（复数）",
+      "detail": "意思：调查（名词）；调查（动词）\nsurvey 作名词是可数名词：do a survey（做一次调查），do surveys（做多次调查）。前面没有 a、表示泛指多次时用复数 surveys。",
+      "example": "Students do surveys in the community.（学生们在社区做调查。）",
+      "contrast": "",
+      "mistake": "do 后面写成 survey 单数又没有 a，应为 surveys。"
+     },
+     "seed_key": "tong-英语-concepts-survey-surveys"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "现在完成时：have/has + 过去分词",
+     "payload": {
+      "id": "present-perfect",
+      "title": "现在完成时：have/has + 过去分词",
+      "detail": "have/has 后面永远跟过去分词，不能跟过去式。不规则动词要记三态：see–saw–seen，grow–grew–grown。句中有 yesterday、last year 等过去时间时不用完成时，直接用过去式。",
+      "example": "I have seen it. / The tree has grown.（但：I saw it yesterday.）",
+      "contrast": "",
+      "mistake": "have saw、have grew 两次都把过去式放到了 have 后面。"
+     },
+     "seed_key": "tong-英语-rules-present-perfect"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "一般现在时：第三人称单数加 -s",
+     "payload": {
+      "id": "third-person-s",
+      "title": "一般现在时：第三人称单数加 -s",
+      "detail": "主语是 he/she/it 或单数名词、动名词短语时，一般现在时的谓语动词加 -s/-es：it snows、she falls asleep、becoming … requires。主语是 I/you/we/they 或复数时不加。",
+      "example": "It snows in winter. / She falls asleep quickly.",
+      "contrast": "",
+      "mistake": "it snowed（时态错）、she fall（漏 -s）、becoming … requirement（词性加单复数都错）。"
+     },
+     "seed_key": "tong-英语-rules-third-person-s"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "被动语态：be + 过去分词",
+     "payload": {
+      "id": "passive",
+      "title": "被动语态：be + 过去分词",
+      "detail": "主语是动作的承受者时用被动：过去时 was/were + 过去分词（was cancelled）；情态动词后 can be + 过去分词（can be published）。只有过去分词、没有 be 动词，不是被动语态。",
+      "example": "The meeting was cancelled. / The book can be published.",
+      "contrast": "",
+      "mistake": "漏了 was 只写 cancelled；can be 后误用原形 publish。"
+     },
+     "seed_key": "tong-英语-rules-passive"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "可数名词复数与并列一致",
+     "payload": {
+      "id": "countable-plural",
+      "title": "可数名词复数与并列一致",
+      "detail": "并列列举时单复数要一致：markets, restaurants and cinemas。泛指一类人或物常用复数：human beings、do surveys。只有一个且前面有 a/an 时才用单数：a cinema、a human being。",
+      "example": "There are shops, restaurants and cinemas here.",
+      "contrast": "",
+      "mistake": "cinema、human being、survey 三处都漏了复数。"
+     },
+     "seed_key": "tong-英语-rules-countable-plural"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "不可数名词不加 s",
+     "payload": {
+      "id": "uncountable",
+      "title": "不可数名词不加 s",
+      "detail": "litter（垃圾）是不可数名词：不加 s、不用 a、数量问 how much、修饰用 much / a lot of。和可数名词 cinemas 正好相反，写之前先想：这个词能不能数？",
+      "example": "Don't throw litter. / How much litter is there?",
+      "contrast": "",
+      "mistake": "给 litter 加了 s 写成 litters。"
+     },
+     "seed_key": "tong-英语-rules-uncountable"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "并列谓语用 and 连接",
+     "payload": {
+      "id": "parallel-and",
+      "title": "并列谓语用 and 连接",
+      "detail": "同一个主语做两件事，第二个动词和第一个形式一致，用 and 连接：can take pictures and help people（can 后两个动词都用原形）。不能用 to 连接并列谓语。",
+      "example": "Robots can take pictures and help people.",
+      "contrast": "",
+      "mistake": "写成 can take pictures to help people，把并列误写成了目的状语。"
+     },
+     "seed_key": "tong-英语-rules-parallel-and"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "动名词作主语，后面要有谓语动词",
+     "payload": {
+      "id": "gerund-subject",
+      "title": "动名词作主语，后面要有谓语动词",
+      "detail": "动名词短语可以作主语（Becoming an astronaut …），它看作第三人称单数，后面必须跟谓语动词，且动词加 -s：requires。名词 requirement 不能作谓语。",
+      "example": "Becoming an astronaut requires courage. / Learning English takes time.",
+      "contrast": "",
+      "mistake": "becoming … 后面写了名词 requirement，句子没有谓语。"
+     },
+     "seed_key": "tong-英语-rules-gerund-subject"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "词性判断：先看句子缺什么",
+     "payload": {
+      "id": "word-class",
+      "title": "词性判断：先看句子缺什么",
+      "detail": "填空前先判断缺动词还是名词：缺谓语用动词（require），作主语/宾语用名词（requirement）。同一词根的不同词性不能混用：require（动词，需要）≠ requirement（名词，要求）。",
+      "example": "This job requires patience.（缺谓语，用动词）/ It has many requirements.（作宾语，用名词）",
+      "contrast": "",
+      "mistake": "把名词 requirement 填到了谓语的位置。"
+     },
+     "seed_key": "tong-英语-rules-word-class"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "hundreds of",
+     "payload": {
+      "id": "hundreds-of",
+      "title": "hundreds of",
+      "detail": "数以百计的；成百上千的",
+      "example": "Hundreds of students took part in the activity.",
+      "contrast": "hundreds of（模糊数量，hundred 加 s）≠ two hundred（具体数字，hundred 不加 s，也不用 of）。",
+      "mistake": "写成 hundred of，漏了 s。"
+     },
+     "seed_key": "tong-英语-rules-hundreds-of"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "be used to do",
+     "payload": {
+      "id": "be-used-to-do",
+      "title": "be used to do",
+      "detail": "被用来做某事",
+      "example": "This robot can be used to deal with the debris.（这个机器人能被用来处理碎片。）",
+      "contrast": "be used to do（被用来做，to 是不定式符号，后跟动词原形）≠ be used to doing（习惯于做）≠ used to do（过去常常做）。看 to 后面是原形还是 -ing，再看前面有没有 be。",
+      "mistake": "漏了 to，写成 can be used deal with。"
+     },
+     "seed_key": "tong-英语-rules-be-used-to-do"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "be used to doing",
+     "payload": {
+      "id": "be-used-to-doing",
+      "title": "be used to doing",
+      "detail": "习惯于做某事",
+      "example": "She is used to getting up early.（她习惯早起。）",
+      "contrast": "be used to doing 里 to 是介词，后面跟动名词 -ing；和 be used to do（被用来做）只差一个 -ing，意思完全不同。",
+      "mistake": "容易和 be used to do 混淆：习惯于是 doing，被用来是 do。"
+     },
+     "seed_key": "tong-英语-rules-be-used-to-doing"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "used to do",
+     "payload": {
+      "id": "used-to-do",
+      "title": "used to do",
+      "detail": "过去常常做某事（现在不做了）",
+      "example": "He used to smoke, but he doesn't now.（他过去抽烟，现在不抽了。）",
+      "contrast": "used to do 前面没有 be，表示过去的习惯；be used to doing 前面有 be，表示现在习惯于。少一个 be，意思全变。",
+      "mistake": "三兄弟要一起记：used to do 过去常常 / be used to doing 习惯于 / be used to do 被用来。"
+     },
+     "seed_key": "tong-英语-rules-used-to-do"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "deal with",
+     "payload": {
+      "id": "deal-with",
+      "title": "deal with",
+      "detail": "处理；应付",
+      "example": "How do you deal with this problem?（你怎么处理这个问题？）",
+      "contrast": "how to deal with（如何处理）与 what to do with（拿……怎么办）搭配固定：deal 配 how，do 配 what，不能交叉。",
+      "mistake": "原句 be used to deal with 里漏了 to，deal with 本身没错。"
+     },
+     "seed_key": "tong-英语-rules-deal-with"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "fall asleep",
+     "payload": {
+      "id": "fall-asleep",
+      "title": "fall asleep",
+      "detail": "入睡；睡着",
+      "example": "She falls asleep quickly. / She fell asleep at once.",
+      "contrast": "fall asleep（入睡的动作）≠ be asleep（睡着的状态）。一般现在时第三人称单数 falls，过去时 fell。",
+      "mistake": "she 后面漏了 -s，写成 fall asleep。"
+     },
+     "seed_key": "tong-英语-rules-fall-asleep"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "work with / work in",
+     "payload": {
+      "id": "work-with-in",
+      "title": "work with / work in",
+      "detail": "work with 与……合作；work in 在某地/某领域工作",
+      "example": "I work with a team of engineers.（我和一个工程师团队合作。）/ She works in a hospital.（她在医院工作。）",
+      "contrast": "后面是人或团队用 with（和谁一起干）；后面是地点或领域用 in（在哪里干、干哪行）。",
+      "mistake": "表示“与……合作”时误用了 work in，应为 work with。"
+     },
+     "seed_key": "tong-英语-rules-work-with-in"
+    },
+    {
+     "subject": "英语",
+     "section": "rules",
+     "section_label": "语法与固定用法",
+     "title": "human beings",
+     "payload": {
+      "id": "human-beings",
+      "title": "human beings",
+      "detail": "人类",
+      "example": "Human beings cannot live without water.",
+      "contrast": "泛指人类用复数 human beings；指一个人用 a human being。复数 s 加在 being 后面。",
+      "mistake": "泛指人类时漏了复数 s。"
+     },
+     "seed_key": "tong-英语-rules-human-beings"
+    },
+    {
+     "subject": "英语",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "be used to do / be used to doing / used to do",
+     "payload": {
+      "id": "en-contrast-used-to",
+      "title": "be used to do / be used to doing / used to do",
+      "detail": "be used to do＝被用来做某事（to 后跟动词原形）；be used to doing＝习惯于做某事（to 是介词，后跟 -ing）；used to do＝过去常常做（前面没有 be）。判断顺序：先看前面有没有 be，再看 to 后面是原形还是 -ing。",
+      "example": "This robot can be used to deal with the debris.（被用来处理）/ She is used to getting up early.（习惯早起）/ He used to smoke.（过去抽烟）",
+      "contrast": "三兄弟只差 be 和 -ing，意思完全不同，不能只记 used to。",
+      "mistake": "原句 can be used to deal with 里漏了 to，写成 can be used deal with。"
+     },
+     "seed_key": "tong-英语-contrasts-en-contrast-used-to"
+    },
+    {
+     "subject": "英语",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "hundreds of / two hundred",
+     "payload": {
+      "id": "en-contrast-hundred",
+      "title": "hundreds of / two hundred",
+      "detail": "hundreds of＝数以百计的（模糊数量，hundred 加 s、后面跟 of）；前面有具体数字时 hundred 不加 s、不用 of：two hundred students。",
+      "example": "Hundreds of people came.（成百上千的人）/ Two hundred people came.（两百人）",
+      "contrast": "有没有具体数字决定加不加 s。",
+      "mistake": "hundreds of 里漏了 s，写成 hundred of。"
+     },
+     "seed_key": "tong-英语-contrasts-en-contrast-hundred"
+    },
+    {
+     "subject": "英语",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "可数复数 / 不可数不加 s",
+     "payload": {
+      "id": "en-contrast-countable",
+      "title": "可数复数 / 不可数不加 s",
+      "detail": "可数名词泛指或并列时用复数：cinemas、human beings、surveys；不可数名词永远不加 s：litter。写之前先想：这个词能不能数？",
+      "example": "markets, restaurants and cinemas（并列一致用复数）/ Don't throw litter.（不可数不加 s）",
+      "contrast": "cinema 要加 s、litter 不能加 s，正好相反，别一刀切。",
+      "mistake": "cinema、human being、survey 漏复数；litter 误加 s 成 litters。"
+     },
+     "seed_key": "tong-英语-contrasts-en-contrast-countable"
+    },
+    {
+     "subject": "英语",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "过去式 / 过去分词（have 后面）",
+     "payload": {
+      "id": "en-contrast-past-vs-perfect",
+      "title": "过去式 / 过去分词（have 后面）",
+      "detail": "have/has 后面永远用过去分词：have seen、have grown；单独说过去某时用过去式：saw yesterday、grew last year。有 yesterday、last year 等过去时间时不用完成时。",
+      "example": "I have seen this film. / I saw him yesterday.",
+      "contrast": "see–saw–seen、grow–grew–grown，三态要分清第二、第三个。",
+      "mistake": "have saw、have grew 两次把过去式放到了 have 后面。"
+     },
+     "seed_key": "tong-英语-contrasts-en-contrast-past-vs-perfect"
+    },
+    {
+     "subject": "英语",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "主动 / 被动（be + 过去分词）",
+     "payload": {
+      "id": "en-contrast-active-passive",
+      "title": "主动 / 被动（be + 过去分词）",
+      "detail": "主语是动作承受者用被动：was cancelled（过去时被动）、can be published（情态动词被动，can + be + 过去分词）；主语是执行者用主动：They cancelled / published …。只有过去分词、没有 be，不是被动。",
+      "example": "The meeting was cancelled.（被取消）/ They cancelled the meeting.（他们取消了）",
+      "contrast": "先问：主语是做动作的人，还是被动作影响的东西？",
+      "mistake": "漏了 was 只写 cancelled；can be 后误用原形 publish。"
+     },
+     "seed_key": "tong-英语-contrasts-en-contrast-active-passive"
+    },
+    {
+     "subject": "英语",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "work with / work in",
+     "payload": {
+      "id": "en-contrast-work-with-in",
+      "title": "work with / work in",
+      "detail": "work with＝与……合作，后面是人或团队；work in＝在某地/某领域工作，后面是地点或行业。",
+      "example": "I work with a team of engineers.（和团队合作）/ She works in a hospital.（在医院工作）",
+      "contrast": "和谁一起干用 with，在哪里干用 in。",
+      "mistake": "表示“与……合作”时误用了 work in，应为 work with。"
+     },
+     "seed_key": "tong-英语-contrasts-en-contrast-work-with-in"
+    },
+    {
+     "subject": "英语",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "fall asleep / be asleep",
+     "payload": {
+      "id": "en-contrast-fall-asleep",
+      "title": "fall asleep / be asleep",
+      "detail": "fall asleep＝入睡（动作），一般现在时第三人称单数 falls asleep、过去时 fell asleep；be asleep＝睡着（状态）。",
+      "example": "She falls asleep quickly every night.（很快入睡）/ She is asleep now.（她现在睡着了）",
+      "contrast": "入睡的动作 fall，睡着的状态 be。",
+      "mistake": "she 后面漏了 -s，写成 fall asleep，应为 falls asleep。"
+     },
+     "seed_key": "tong-英语-contrasts-en-contrast-fall-asleep"
+    },
+    {
+     "subject": "英语",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "require（动词）/ requirement（名词）",
+     "payload": {
+      "id": "en-contrast-require",
+      "title": "require（动词）/ requirement（名词）",
+      "detail": "require＝需要（动词），requirement＝要求、条件（名词）。填空先判断句子缺谓语还是缺主语/宾语：缺谓语用动词，主语是第三人称单数（含动名词短语）用 requires；作宾语说“有很多要求”用 requirements。",
+      "example": "Becoming an astronaut requires courage.（缺谓语）/ The job has many requirements.（作宾语）",
+      "contrast": "同一词根不同词性不能混用。",
+      "mistake": "把名词 requirement 填到了谓语位置，句子没有谓语。"
+     },
+     "seed_key": "tong-英语-contrasts-en-contrast-require"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "相似三角形",
+     "payload": {
+      "id": "m-concept-similar",
+      "title": "相似三角形",
+      "detail": "对应角相等、对应边成比例的两个三角形叫相似三角形。对应边的比叫相似比，写比例时对应顶点要对齐。",
+      "example": "△ABC ∽ △DEF，AB/DE＝BC/EF＝CA/FD＝相似比。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-concepts-m-concept-similar"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "圆周角与圆心角",
+     "payload": {
+      "id": "m-concept-circle-angle",
+      "title": "圆周角与圆心角",
+      "detail": "顶点在圆上、两边与圆相交的角叫圆周角；顶点在圆心的角叫圆心角。一条弧所对的圆周角等于它所对圆心角的一半。",
+      "example": "圆心角 ∠AOB＝80°，优弧 AB 上的圆周角 ∠ACB＝40°。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-concepts-m-concept-circle-angle"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "直径所对的圆周角",
+     "payload": {
+      "id": "m-concept-diameter-angle",
+      "title": "直径所对的圆周角",
+      "detail": "直径所对的圆周角是直角：AB 是直径、C 在圆上，则 ∠ACB＝90°，与 C 的位置无关（半圆弧 180° 的一半）。",
+      "example": "AB＝10、AC＝6 时，∠ACB＝90°，BC＝√(10²－6²)＝8。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-concepts-m-concept-diameter-angle"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "垂径定理（弦与弦心距）",
+     "payload": {
+      "id": "m-concept-chord",
+      "title": "垂径定理（弦与弦心距）",
+      "detail": "垂直于弦的直径平分这条弦，并且平分弦所对的两条弧。圆心到弦的距离叫弦心距；半径、半弦、弦心距构成直角三角形。",
+      "example": "弦 AB＝8、直径 CD⊥AB 于 E，则 AE＝BE＝4。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-concepts-m-concept-chord"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "三角形内角、外角与互余",
+     "payload": {
+      "id": "m-concept-triangle",
+      "title": "三角形内角、外角与互余",
+      "detail": "内角和 180°；一个外角等于与它不相邻的两个内角之和；直角三角形两锐角互余（和为 90°），倒角时常用。",
+      "example": "∠A＝50°、∠B＝60°，∠C 的外角＝110°；Rt△ 中 ∠A＝35° 则 ∠B＝55°。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-concepts-m-concept-triangle"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "锐角三角函数",
+     "payload": {
+      "id": "m-concept-trig",
+      "title": "锐角三角函数",
+      "detail": "在直角三角形中，对锐角 A：sinA＝对边/斜边，cosA＝邻边/斜边，tanA＝对边/邻边（不涉及斜边）。先认准对边、邻边、斜边再写比值。",
+      "example": "AC＝3、BC＝4、AB＝5、∠C＝90° 时，sinA＝4/5，cosA＝3/5，tanA＝4/3。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-concepts-m-concept-trig"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "二次函数与顶点",
+     "payload": {
+      "id": "m-concept-quadratic",
+      "title": "二次函数与顶点",
+      "detail": "y＝ax²＋bx＋c（a≠0）的图象是抛物线；顶点式 y＝a(x－h)²＋k 的顶点是 (h,k)，对称轴 x＝h。a＞0 开口向上、顶点是最低点，a＜0 开口向下、顶点是最高点。",
+      "example": "y＝2(x－3)²＋5 顶点 (3,5)，最小值 5。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-concepts-m-concept-quadratic"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "一元二次方程与判别式",
+     "payload": {
+      "id": "m-concept-equation",
+      "title": "一元二次方程与判别式",
+      "detail": "ax²＋bx＋c＝0（a≠0）。判别式 Δ＝b²－4ac：Δ＞0 两个不相等实根，Δ＝0 两个相等实根，Δ＜0 没有实数根。",
+      "example": "x²＋2x＋5＝0 的 Δ＝4－20＜0，没有实数根。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-concepts-m-concept-equation"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "相似三角形的判定",
+     "payload": {
+      "id": "m-rule-similar-judge",
+      "title": "相似三角形的判定",
+      "detail": "AA：两角对应相等；SAS：两边成比例且夹角相等；SSS：三边成比例。用两边成比例判定时，相等角必须是成比例两边的夹角，比例的对应边不能写错位。直角三角形斜边上的高分成的两个小三角形都与原三角形相似。",
+      "example": "AB/DE＝BC/EF＝2/3 且夹角 ∠B＝∠E，由 SAS 判定相似。",
+      "contrast": "",
+      "mistake": "判定条件里比例对应边错位、夹角认错，是原题一类错法。"
+     },
+     "seed_key": "tong-数学-rules-m-rule-similar-judge"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "相似三角形的性质（比的关系）",
+     "payload": {
+      "id": "m-rule-similar-prop",
+      "title": "相似三角形的性质（比的关系）",
+      "detail": "对应边、周长、对应高、对应中线之比都等于相似比；面积比等于相似比的平方；体积比等于相似比的立方。",
+      "example": "相似比 2∶3，周长比 2∶3，面积比 4∶9；相似比 1∶2、面积 5 时，另一个面积 20。",
+      "contrast": "",
+      "mistake": "原题把面积比当成相似比本身，漏了平方。"
+     },
+     "seed_key": "tong-数学-rules-m-rule-similar-prop"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "圆周角定理",
+     "payload": {
+      "id": "m-rule-circle-angle",
+      "title": "圆周角定理",
+      "detail": "同弧（或等弧）所对的圆周角相等；一条弧所对的圆周角等于它所对圆心角的一半；弧的度数等于它所对圆心角的度数，是圆周角的 2 倍。注意点在优弧还是劣弧上。",
+      "example": "∠ACB＝35°，它所对弧 AB 的度数是 70°。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-rules-m-rule-circle-angle"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "见直径得直角",
+     "payload": {
+      "id": "m-rule-diameter",
+      "title": "见直径得直角",
+      "detail": "看到直径＋圆上一点，立刻得到直角，构造直角三角形，再用勾股定理或三角函数求边、求角。这是圆综合题最常用的转化。",
+      "example": "AB 是直径、AB＝10、AC＝6，则 BC＝8（6-8-10）。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-rules-m-rule-diameter"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "垂径定理求弦长/半径",
+     "payload": {
+      "id": "m-rule-chord",
+      "title": "垂径定理求弦长/半径",
+      "detail": "先用垂径定理把弦长减半（AE＝AB/2），再在半径、半弦、弦心距的直角三角形里用勾股定理；求半径时设半径为 r、弦心距用 r 表示后列方程。",
+      "example": "半径 5、弦 AB＝8，半弦 4，弦心距＝3（3-4-5）。",
+      "contrast": "",
+      "mistake": "原题要用 AE＝4 再设 OE 列方程，不要把别的线段当 OE 用，也不要拿整条弦长直接算。"
+     },
+     "seed_key": "tong-数学-rules-m-rule-chord"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "三角函数定义与特殊角",
+     "payload": {
+      "id": "m-rule-trig",
+      "title": "三角函数定义与特殊角",
+      "detail": "sin＝对/斜，cos＝邻/斜，tan＝对/邻。特殊角：sin30°＝cos60°＝1/2，cos30°＝sin60°＝√3/2，tan45°＝1；记混时用 30-60-90 三角形边比 1∶√3∶2 现场推。仰角问题先画直角三角形：水平距离是邻边、高度是对边，用 tan。",
+      "example": "离树 10m、仰角 45°，树高＝10×tan45°＝10m。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-rules-m-rule-trig"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "配方与顶点公式",
+     "payload": {
+      "id": "m-rule-vertex",
+      "title": "配方与顶点公式",
+      "detail": "对称轴 x＝－b/(2a)，顶点纵坐标代入求；配方时 a 为负先提出负号。顶点式直接读顶点 (h,k)，最值是 k、不是 h。",
+      "example": "y＝－x²＋2x＋1＝－(x－1)²＋2，顶点 (1,2)；y＝x²－4x＋3 对称轴 x＝2。",
+      "contrast": "",
+      "mistake": "－b/(2a) 的符号最容易错：b＝－4 时 －b＝4，对称轴是 2 不是 －2。"
+     },
+     "seed_key": "tong-数学-rules-m-rule-vertex"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "限定范围内求最值",
+     "payload": {
+      "id": "m-rule-extremum-range",
+      "title": "限定范围内求最值",
+      "detail": "先看顶点横坐标在不在自变量范围内：在范围内，最值在顶点取得；不在范围内，函数单调，最值在离顶点近的端点取得。配方求最值必须结合范围。",
+      "example": "0≤x≤3 时 y＝x²－2x＋3 顶点 x＝1 在范围内，最小值 2；x≥4 时 y＝(x－2)²＋1 顶点取不到，最小值在 x＝4 处为 5。",
+      "contrast": "",
+      "mistake": "原题忽略变量范围，直接把顶点值当最值。"
+     },
+     "seed_key": "tong-数学-rules-m-rule-extremum-range"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "实际问题与二次函数",
+     "payload": {
+      "id": "m-rule-quadratic-app",
+      "title": "实际问题与二次函数",
+      "detail": "落地点/触地就是令高度 y＝0 解方程，负根结合实际舍去；比较水流高度与物体高度：水流更高＝从上方越过、不会直接喷到，恰好相等才算喷到。围篱笆等问题先把面积写成二次函数再求顶点。",
+      "example": "y＝－x²＋2x＋3 令 y＝0 得 x＝3（x＝－1 舍去）；x＝1 时水流高 4m＞雕塑 3.5m，从上方越过。",
+      "contrast": "",
+      "mistake": "原题把“水流比雕塑高”判断反了，以为会喷到。"
+     },
+     "seed_key": "tong-数学-rules-m-rule-quadratic-app"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "公式定理与方法",
+     "title": "解一元二次方程",
+     "payload": {
+      "id": "m-rule-equation",
+      "title": "解一元二次方程",
+      "detail": "优先因式分解：找乘积为 c、和为 －b 的两个数；含未知数的因式不能两边直接约掉（会丢根），先移项再分解。判断根的情况先算判别式 Δ。",
+      "example": "x²－5x＋6＝(x－2)(x－3)＝0，x＝2 或 3；x²＝2x 移项得 x(x－2)＝0，x＝0 或 2。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-rules-m-rule-equation"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "相似比 / 周长比 / 面积比 / 体积比",
+     "payload": {
+      "id": "m-contrast-ratio",
+      "title": "相似比 / 周长比 / 面积比 / 体积比",
+      "detail": "相似比 2∶3 时：对应边比、周长比＝2∶3（不平方）；面积比＝4∶9（平方）；体积比＝8∶27（立方）。边长变 2 倍，面积变 4 倍。",
+      "example": "相似比 1∶2、面积 5，另一个面积是 20 不是 10。",
+      "contrast": "一维的比不平方，二维平方，三维立方。",
+      "mistake": "原题面积比漏平方，这是要反复练的一步。"
+     },
+     "seed_key": "tong-数学-contrasts-m-contrast-ratio"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "同弧圆周角相等 / 圆周角是圆心角一半",
+     "payload": {
+      "id": "m-contrast-circle-angle",
+      "title": "同弧圆周角相等 / 圆周角是圆心角一半",
+      "detail": "同弧所对的两个圆周角相等（40°＝40°）；圆周角与同弧圆心角是一半关系（圆心角 80°→圆周角 40°）；弧度数与圆心角相等、是圆周角 2 倍。",
+      "example": "∠ACB＝∠ADB＝40°（同弧）；∠AOB＝80° 时 ∠ACB＝40°（一半）。",
+      "contrast": "相等还是一半，先看比的是圆周角之间，还是圆周角与圆心角。",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-contrasts-m-contrast-circle-angle"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "垂径定理推论的“不是直径”",
+     "payload": {
+      "id": "m-contrast-chord",
+      "title": "垂径定理推论的“不是直径”",
+      "detail": "平分弦（不是直径）的直径垂直于这条弦。括号不能省：两条直径互相平分却不一定垂直。弦的垂直平分线一定过圆心。",
+      "example": "",
+      "contrast": "“平分弦的直径垂直于弦”少了条件就是错的。",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-contrasts-m-contrast-chord"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "sin / cos / tan 的边",
+     "payload": {
+      "id": "m-contrast-trig",
+      "title": "sin / cos / tan 的边",
+      "detail": "sin＝对/斜，cos＝邻/斜，tan＝对/邻。tan 不涉及斜边；∠A 与 ∠B 的对边、邻边正好互换，tanA 与 tanB 互为倒数。特殊角 sin30°＝1/2、cos30°＝√3/2 别记反。",
+      "example": "AC＝3、BC＝4、AB＝5 时 sinA＝4/5、cosA＝3/5、tanA＝4/3、tanB＝3/4。",
+      "contrast": "先标对边、邻边、斜边，再写比值，不要凭感觉写分数。",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-contrasts-m-contrast-trig"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "顶点值 / 端点值",
+     "payload": {
+      "id": "m-contrast-extremum",
+      "title": "顶点值 / 端点值",
+      "detail": "顶点在自变量范围内，最值取顶点值；顶点在范围外，顶点值取不到，最值在端点。先判断对称轴与范围的位置关系，再下结论。",
+      "example": "x≥4 时 y＝(x－2)²＋1 最小值是 x＝4 处的 5，不是顶点值 1。",
+      "contrast": "配方算出顶点只是第一步，范围决定能不能取。",
+      "mistake": "原题忽略变量范围，直接用顶点值。"
+     },
+     "seed_key": "tong-数学-contrasts-m-contrast-extremum"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "水流高于物体 / 喷到物体",
+     "payload": {
+      "id": "m-contrast-water",
+      "title": "水流高于物体 / 喷到物体",
+      "detail": "在物体所在水平距离处算水流高度：水流高度＞物体高＝从上方越过、不会直接喷到；等于物体高＝恰好喷到；小于物体高＝被挡住/喷在物体上。",
+      "example": "x＝1 时水流高 4m、雕塑高 3.5m，水流从上方越过。",
+      "contrast": "比的是同一位置的两个高度，高的一方在上面。",
+      "mistake": "原题把高低判断反了。"
+     },
+     "seed_key": "tong-数学-contrasts-m-contrast-water"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "约掉未知数 / 移项分解",
+     "payload": {
+      "id": "m-contrast-equation",
+      "title": "约掉未知数 / 移项分解",
+      "detail": "x²＝2x 两边除以 x 会丢掉 x＝0 的根；正确做法移项 x²－2x＝0、分解 x(x－2)＝0，得 x＝0 或 2。含未知数的因式不能随便约。",
+      "example": "",
+      "contrast": "除法要求除数不为 0，未知数可能是 0。",
+      "mistake": ""
+     },
+     "seed_key": "tong-数学-contrasts-m-contrast-equation"
+    },
+    {
+     "subject": "物理",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "动滑轮",
+     "payload": {
+      "id": "p-concept-movable-pulley",
+      "title": "动滑轮",
+      "detail": "轴随重物一起移动的滑轮。动滑轮本身有重力，计算拉力时总重＝物重＋动滑轮重，不能漏。两段绳子托着动滑轮和重物。",
+      "example": "动滑轮重 20N、物重 80N，总重 100N。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-物理-concepts-p-concept-movable-pulley"
+    },
+    {
+     "subject": "物理",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "承重绳段数 n",
+     "payload": {
+      "id": "p-concept-n",
+      "title": "承重绳段数 n",
+      "detail": "承担动滑轮和重物的绳子段数。数法：看有几段绳子向上拉着动滑轮（含自由端在动滑轮一侧的段），n 决定省力程度和拉绳距离。",
+      "example": "3 段绳承担物重，n＝3。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-物理-concepts-p-concept-n"
+    },
+    {
+     "subject": "物理",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "拉力 F 与总重",
+     "payload": {
+      "id": "p-concept-force",
+      "title": "拉力 F 与总重",
+      "detail": "匀速提升、不计摩擦时，各段绳拉力相等；绳平行时 n 段绳的拉力之和等于总重。绳不平行时，只有拉力的竖直分力在托重物。",
+      "example": "总重 70N、两段绳平行，F＝35N。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-物理-concepts-p-concept-force"
+    },
+    {
+     "subject": "物理",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "绳自由端移动距离 s",
+     "payload": {
+      "id": "p-concept-distance",
+      "title": "绳自由端移动距离 s",
+      "detail": "重物上升 h，自由端要拉出 s＝nh 的绳。省力必然费距离：段数越多越省力，拉的绳也越长。",
+      "example": "n＝3、重物上升 2m，自由端移动 6m。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-物理-concepts-p-concept-distance"
+    },
+    {
+     "subject": "物理",
+     "section": "rules",
+     "section_label": "概念公式",
+     "title": "滑轮组拉力公式 F＝(G物＋G动)/n",
+     "payload": {
+      "id": "p-rule-force",
+      "title": "滑轮组拉力公式 F＝(G物＋G动)/n",
+      "detail": "不计摩擦、匀速提升、绳平行时：F＝(G物＋G动)/n。不计滑轮重时 F＝G/n。先数清承重绳段数 n，再套公式。",
+      "example": "n＝4、物重 100N、动滑轮总重 20N，F＝(100＋20)/4＝30N；n＝3、物重 90N 不计滑轮重，F＝30N。",
+      "contrast": "",
+      "mistake": "漏动滑轮重、数错段数，是这类题最常见的两个错因。"
+     },
+     "seed_key": "tong-物理-rules-p-rule-force"
+    },
+    {
+     "subject": "物理",
+     "section": "rules",
+     "section_label": "概念公式",
+     "title": "自由端距离 s＝nh",
+     "payload": {
+      "id": "p-rule-distance",
+      "title": "自由端距离 s＝nh",
+      "detail": "s＝nh 与 F＝G/n 是一对：段数 n 既决定拉力，也决定拉绳距离，不要只记一半。",
+      "example": "n＝3、h＝2m，s＝6m。",
+      "contrast": "",
+      "mistake": ""
+     },
+     "seed_key": "tong-物理-rules-p-rule-distance"
+    },
+    {
+     "subject": "物理",
+     "section": "rules",
+     "section_label": "概念公式",
+     "title": "判断最省力：数承重绳段数",
+     "payload": {
+      "id": "p-rule-count-n",
+      "title": "判断最省力：数承重绳段数",
+      "detail": "匀速提升同一重物、不计滑轮重和摩擦时，承重绳段数最多的装置最省力。比较几种滑轮装置先逐个数组段数，再比较，不要凭图形感觉。",
+      "example": "",
+      "contrast": "",
+      "mistake": "原题判断最省力装置的方法错了：先数每种装置的段数，段数最多的最省力。"
+     },
+     "seed_key": "tong-物理-rules-p-rule-count-n"
+    },
+    {
+     "subject": "物理",
+     "section": "rules",
+     "section_label": "概念公式",
+     "title": "绳不平行时拉力更大",
+     "payload": {
+      "id": "p-rule-not-parallel",
+      "title": "绳不平行时拉力更大",
+      "detail": "两段绳不平行时，每段拉力只有竖直分力托重物，竖直分力之和才等于总重，所以 F 大于平行时的 (G物＋G动)/2；与竖直方向夹角越大，F 越大。绳平行（夹角为 0）时最省力。审题圈出“不平行”这个条件。",
+      "example": "总重 70N、绳不平行，F 必须大于 35N，40N 可能、35N 不可能。",
+      "contrast": "",
+      "mistake": "原题按绳平行算出 35N 就选了，漏看“不平行”。"
+     },
+     "seed_key": "tong-物理-rules-p-rule-not-parallel"
+    },
+    {
+     "subject": "物理",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "绳平行 / 绳不平行",
+     "payload": {
+      "id": "p-contrast-parallel",
+      "title": "绳平行 / 绳不平行",
+      "detail": "平行：F＝总重/段数，最省力；不平行：只有竖直分力托重，F 更大，夹角越大 F 越大。题目给出“不平行”就是在提醒不能直接除以段数。",
+      "example": "总重 70N：平行 F＝35N，不平行 F＞35N。",
+      "contrast": "先看绳的方向条件，再决定能不能套公式。",
+      "mistake": "原题选了平行时的 35N。"
+     },
+     "seed_key": "tong-物理-contrasts-p-contrast-parallel"
+    },
+    {
+     "subject": "物理",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "计 / 不计动滑轮重",
+     "payload": {
+      "id": "p-contrast-pulley-weight",
+      "title": "计 / 不计动滑轮重",
+      "detail": "计滑轮重：分子是物重＋动滑轮总重；不计滑轮重：分子只有物重。题目给了动滑轮重就必须加上，没给才不计。",
+      "example": "物重 80N、动滑轮 20N、两段绳：F＝50N，不是 40N。",
+      "contrast": "40N 是漏了动滑轮重的算法。",
+      "mistake": ""
+     },
+     "seed_key": "tong-物理-contrasts-p-contrast-pulley-weight"
+    },
+    {
+     "subject": "物理",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "省力 / 费距离",
+     "payload": {
+      "id": "p-contrast-force-distance",
+      "title": "省力 / 费距离",
+      "detail": "段数越多越省力（F＝G/n），但自由端移动距离越长（s＝nh）。省力不省距离，也不能说段数越多拉绳越短。",
+      "example": "n＝3 时拉力是物重的 1/3，拉绳距离是上升高度的 3 倍。",
+      "contrast": "省力与费距离同时发生，是一对。",
+      "mistake": ""
+     },
+     "seed_key": "tong-物理-contrasts-p-contrast-force-distance"
+    },
+    {
+     "subject": "物理",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "段数多 / 段数少",
+     "payload": {
+      "id": "p-contrast-n",
+      "title": "段数多 / 段数少",
+      "detail": "提升同一重物：段数多→拉力小、拉绳长；段数少→拉力大、拉绳短。判断最省力数段数，判断拉绳最短也数段数（段数最少的最短）。",
+      "example": "",
+      "contrast": "两个判断都先数段数，结论方向相反。",
+      "mistake": ""
+     },
+     "seed_key": "tong-物理-contrasts-p-contrast-n"
+    }
+   ],
+   "quiz": [
+    {
+     "subject": "英语",
+     "knowledge_point": "现在完成时与动词三态",
+     "question": "I have ______ this film twice.",
+     "options": [
+      "saw",
+      "seen",
+      "see",
+      "seeing"
+     ],
+     "answer_index": 1,
+     "explanation": "have 后面必须跟过去分词。see 的三态是 see–saw–seen，所以 have seen。",
+     "error_analysis": "saw 是过去式，正是你原来写错的 have saw；see 是原形、seeing 是现在分词，都不能放在 have 后面。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q01-seen"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "现在完成时与动词三态",
+     "question": "The little tree has ______ very tall.",
+     "options": [
+      "grew",
+      "grow",
+      "grown",
+      "growing"
+     ],
+     "answer_index": 2,
+     "explanation": "has 后面跟过去分词。grow 的三态是 grow–grew–grown，所以 has grown。",
+     "error_analysis": "grew 是过去式，正是你原来写错的 have grew；grow 原形、growing 现在分词都不能跟在 has 后面。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q02-grown"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "现在完成时与动词三态",
+     "question": "I ______ him at school yesterday.",
+     "options": [
+      "have seen",
+      "see",
+      "seen",
+      "saw"
+     ],
+     "answer_index": 3,
+     "explanation": "yesterday 是明确的过去时间，要用一般过去时 saw，不能用现在完成时。",
+     "error_analysis": "have seen 不能和 yesterday 连用；seen 不能单独作谓语；see 是现在时，与 yesterday 矛盾。记住：有过去时间点用 saw，没有才考虑 have seen。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q03-saw-yesterday"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "现在完成时与动词三态",
+     "question": "The tree ______ fast last year.",
+     "options": [
+      "grew",
+      "grown",
+      "has grown",
+      "grow"
+     ],
+     "answer_index": 0,
+     "explanation": "last year 表示过去，用过去式 grew。",
+     "error_analysis": "grown 是过去分词不能单独作谓语；has grown 是完成时，不能和 last year 连用；grow 是原形。grew 和 grown 要分清使用场合。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q04-grew-last-year"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "可数名词复数与并列一致",
+     "question": "There are markets, restaurants and ______ near my home.",
+     "options": [
+      "cinema",
+      "a cinema",
+      "cinemas",
+      "the cinema"
+     ],
+     "answer_index": 2,
+     "explanation": "markets、restaurants 都是复数，并列的电影院也要用复数 cinemas，单复数保持一致。",
+     "error_analysis": "cinema 单数正是你原来漏复数的错法；a cinema / the cinema 也是单数，和前面的复数并列不一致。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q05-cinemas"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "可数名词复数与并列一致",
+     "question": "There is ______ near my home. We often watch films there.",
+     "options": [
+      "cinemas",
+      "a cinema",
+      "cinema",
+      "many cinema"
+     ],
+     "answer_index": 1,
+     "explanation": "只有一个电影院，前面用 a，后面跟单数 cinema：a cinema。",
+     "error_analysis": "cinemas 是复数，不能和 is、a 搭配；cinema 前面缺冠词；many 后面必须跟复数。单数用 a cinema，多个并列用 cinemas。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q06-a-cinema"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "不可数名词",
+     "question": "Don't throw ______ on the ground.",
+     "options": [
+      "litters",
+      "a litter",
+      "many litter",
+      "litter"
+     ],
+     "answer_index": 3,
+     "explanation": "litter（垃圾）是不可数名词，不加 s、不用 a，直接用 litter。",
+     "error_analysis": "litters 正是你原来误加 s 的错法；不可数名词不能用 a，也不能用 many 修饰（要用 much）。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q07-litter"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "不可数名词",
+     "question": "______ litter is there in the park?",
+     "options": [
+      "How many",
+      "How much",
+      "How long",
+      "How often"
+     ],
+     "answer_index": 1,
+     "explanation": "litter 不可数，问数量用 how much；how many 后面跟可数名词复数。",
+     "error_analysis": "How many 后面要跟复数名词，litter 没有复数；How long 问时间/长度，How often 问频率，都不对。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q08-how-much-litter"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "一般现在时与主谓一致",
+     "question": "It often ______ in winter here.",
+     "options": [
+      "snowed",
+      "snow",
+      "snows",
+      "snowing"
+     ],
+     "answer_index": 2,
+     "explanation": "often 表示经常发生，用一般现在时；主语 it 是第三人称单数，动词加 -s：it snows。",
+     "error_analysis": "snowed 是过去式，正是你原来在一般现在时里写错的；snow 没加 -s；snowing 缺 be 动词。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q09-snows"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "一般现在时与主谓一致",
+     "question": "It ______ heavily last night, and the ground is white now.",
+     "options": [
+      "snows",
+      "snowed",
+      "snow",
+      "is snow"
+     ],
+     "answer_index": 1,
+     "explanation": "last night 是过去时间，用过去式 snowed。",
+     "error_analysis": "snows 是一般现在时，和 last night 矛盾。snows（经常下雪）与 snowed（昨晚下了雪）看时间标志区分。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q10-snowed-last-night"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "hundreds of 与数词",
+     "question": "______ of students took part in the activity.",
+     "options": [
+      "Hundred",
+      "Hundreds",
+      "A hundred of",
+      "Two hundreds"
+     ],
+     "answer_index": 1,
+     "explanation": "hundreds of 表示“数以百计的”，hundred 必须加 s，后面跟 of。",
+     "error_analysis": "Hundred of 正是你原来漏 s 的错法；a hundred 后面不跟 of；two hundreds 错在具体数字后 hundred 不加 s。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q11-hundreds-of"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "hundreds of 与数词",
+     "question": "Two ______ students took part in the activity.",
+     "options": [
+      "hundreds",
+      "hundreds of",
+      "hundred",
+      "hundred of"
+     ],
+     "answer_index": 2,
+     "explanation": "前面有具体数字 two 时，hundred 不加 s、不用 of：two hundred students（两百名学生）。",
+     "error_analysis": "hundreds / hundreds of 用于模糊数量“数以百计”，前面不能加具体数字。这道题和上一题正好成对区分。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q12-two-hundred"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "可数名词复数与并列一致",
+     "question": "______ cannot live without water.",
+     "options": [
+      "Human being",
+      "A human beings",
+      "Human beings",
+      "Humans being"
+     ],
+     "answer_index": 2,
+     "explanation": "泛指“人类”用复数 human beings，s 加在 being 后面。",
+     "error_analysis": "Human being 单数正是你原来漏复数的错法；a 后面不能跟复数 beings；humans being 复数位置错了。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q13-human-beings"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "可数名词复数与并列一致",
+     "question": "A ______ needs food, water and air to live.",
+     "options": [
+      "human beings",
+      "human being",
+      "humans beings",
+      "human be"
+     ],
+     "answer_index": 1,
+     "explanation": "a 后面跟单数：a human being（一个人）。",
+     "error_analysis": "human beings 是复数，不能放在 a 后面。泛指人类用 human beings，指一个人用 a human being。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q14-a-human-being"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "一般现在时与主谓一致",
+     "question": "She ______ asleep quickly every night.",
+     "options": [
+      "fall",
+      "falls",
+      "falling",
+      "fell"
+     ],
+     "answer_index": 1,
+     "explanation": "every night 表示习惯，用一般现在时；主语 she 是第三人称单数，fall 加 -s：falls asleep。",
+     "error_analysis": "fall 漏了 -s，正是你原来的错法；falling 缺 be 动词；fell 是过去式，和 every night 矛盾。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q15-falls-asleep"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "一般现在时与主谓一致",
+     "question": "She was so tired that she ______ asleep at once.",
+     "options": [
+      "falls",
+      "fall",
+      "fell",
+      "is fall"
+     ],
+     "answer_index": 2,
+     "explanation": "was 是过去时，整句讲过去的事，fall 的过去式是 fell：fell asleep。",
+     "error_analysis": "falls 是一般现在时，和 was 时态不一致；fall 原形、is fall 形式错误。falls（每晚入睡）与 fell（当时睡着了）看时态区分。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q16-fell-asleep"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "被动语态",
+     "question": "The meeting ______ yesterday because of the rain.",
+     "options": [
+      "cancelled",
+      "was cancelled",
+      "was cancel",
+      "cancels"
+     ],
+     "answer_index": 1,
+     "explanation": "会议是被取消的，用被动语态；yesterday 是过去时：was cancelled。注意 cancelled 双写 l。",
+     "error_analysis": "只写 cancelled 正是你原来漏 was 的错法，那样变成会议主动取消别人；was cancel 形式错误；cancels 时态和语态都错。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q17-was-cancelled"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "被动语态",
+     "question": "They ______ the meeting yesterday because of the rain.",
+     "options": [
+      "was cancelled",
+      "were cancelled",
+      "cancelled",
+      "cancel"
+     ],
+     "answer_index": 2,
+     "explanation": "They 是动作的发出者，用主动语态过去式 cancelled。",
+     "error_analysis": "was/were cancelled 是被动，意思变成“他们被取消”；cancel 是原形，和 yesterday 矛盾。先看主语是做动作还是承受动作，再选主动/被动。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q18-they-cancelled"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "被动语态",
+     "question": "This story can ______ in a school magazine.",
+     "options": [
+      "be publish",
+      "publish",
+      "be published",
+      "published"
+     ],
+     "answer_index": 2,
+     "explanation": "故事是被发表的：can be + 过去分词 published，完整形式 can be published。",
+     "error_analysis": "be publish 正是你原来用原形的错法；publish 是主动；published 前面缺 be。记住公式：can be + 过去分词。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q19-can-be-published"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "被动语态",
+     "question": "They ______ the book last year.",
+     "options": [
+      "published",
+      "was published",
+      "be published",
+      "publishes"
+     ],
+     "answer_index": 0,
+     "explanation": "They 主动出版，用过去式 published。",
+     "error_analysis": "was published 是被动且主谓不一致；be published 缺情态动词；publishes 是现在时。主动 published 与被动 be published 要分清。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q20-they-published"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "词性判断与动名词主语",
+     "question": "Becoming an astronaut ______ courage and hard work.",
+     "options": [
+      "requirement",
+      "require",
+      "requires",
+      "requiring"
+     ],
+     "answer_index": 2,
+     "explanation": "Becoming an astronaut 是动名词短语作主语，看作第三人称单数，后面要谓语动词并加 -s：requires。",
+     "error_analysis": "requirement 是名词，正是你原来词性选错的错法，名词不能作谓语；require 没加 -s；requiring 不是谓语形式。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q21-requires"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "词性判断与动名词主语",
+     "question": "This job has many ______.",
+     "options": [
+      "requires",
+      "require",
+      "requirements",
+      "required"
+     ],
+     "answer_index": 2,
+     "explanation": "many 后面跟可数名词复数，has 的宾语要用名词：many requirements（很多要求）。",
+     "error_analysis": "requires/require 是动词，不能作宾语；required 是形容词/分词。缺谓语用 requires，作宾语用 requirements，先判断词性。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q22-requirements"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "词性判断与动名词主语",
+     "question": "This job ______ a lot of patience.",
+     "options": [
+      "requirement",
+      "requires",
+      "requirements",
+      "requiring"
+     ],
+     "answer_index": 1,
+     "explanation": "句子缺谓语动词，主语 this job 是第三人称单数，用 requires。",
+     "error_analysis": "requirement/requirements 是名词，不能作谓语，正是你容易混的点；requiring 形式不对。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q23-job-requires"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "可数名词复数与并列一致",
+     "question": "Students often do ______ in the community.",
+     "options": [
+      "survey",
+      "a surveys",
+      "surveys",
+      "surveying"
+     ],
+     "answer_index": 2,
+     "explanation": "survey 是可数名词，泛指多次调查、前面没有 a 时用复数 surveys。",
+     "error_analysis": "survey 单数又没有 a，正是你原来的错法；a surveys 单复数矛盾；surveying 不是名词形式。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q24-surveys"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "可数名词复数与并列一致",
+     "question": "We did ______ about students' hobbies last week.",
+     "options": [
+      "a survey",
+      "a surveys",
+      "survey",
+      "many survey"
+     ],
+     "answer_index": 0,
+     "explanation": "做一次调查：do a survey，a 后面跟单数。",
+     "error_analysis": "a surveys 单复数矛盾；survey 前面缺冠词；many 后面要跟复数。一次 a survey，多次 surveys。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q25-a-survey"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "be used to 固定用法区分",
+     "question": "This robot can be used ______ with the debris in space.",
+     "options": [
+      "deal",
+      "to deal",
+      "dealing",
+      "deals"
+     ],
+     "answer_index": 1,
+     "explanation": "be used to do 表示“被用来做某事”，to 是不定式符号，后面跟动词原形：be used to deal with。",
+     "error_analysis": "deal 漏了 to，正是你原来的错法；dealing 是 be used to doing（习惯于）的形式，意思变了；deals 形式错误。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q26-be-used-to-do"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "be used to 固定用法区分",
+     "question": "She is used to ______ up early.",
+     "options": [
+      "get",
+      "gets",
+      "getting",
+      "got"
+     ],
+     "answer_index": 2,
+     "explanation": "be used to doing 表示“习惯于做某事”，to 是介词，后面跟动名词：is used to getting up early。",
+     "error_analysis": "get 是 be used to do（被用来做）的形式，意思变成“她被用来早起”，讲不通。三兄弟靠 to 后面的形式区分：原形=被用来，-ing=习惯于。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q27-be-used-to-doing"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "be used to 固定用法区分",
+     "question": "He ______ smoke, but he doesn't now.",
+     "options": [
+      "is used to",
+      "used to",
+      "is used",
+      "use to"
+     ],
+     "answer_index": 1,
+     "explanation": "used to do 表示“过去常常做，现在不做了”，前面没有 be：He used to smoke。",
+     "error_analysis": "is used to 后面要跟 doing，表示习惯于；is used 是被动；use to 形式错误。前面有没有 be，是区分 used to do 和 be used to doing 的关键。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q28-used-to-do"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "be used to 固定用法区分",
+     "question": "“This tool is used to cut wood.” 这句话的意思是：",
+     "options": [
+      "这个工具习惯于切木头",
+      "这个工具过去常常切木头",
+      "这个工具被用来切木头",
+      "这个工具用来切木头很习惯"
+     ],
+     "answer_index": 2,
+     "explanation": "be used to do（to 后跟原形 cut）表示“被用来做某事”。",
+     "error_analysis": "“习惯于”是 be used to doing；“过去常常”是 used to do（没有 be）。先看有没有 be，再看 to 后面是原形还是 -ing。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q29-used-to-meaning"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "固定搭配与并列结构",
+     "question": "I don't know how to ______ this problem.",
+     "options": [
+      "do with",
+      "deal with",
+      "deal to",
+      "do to"
+     ],
+     "answer_index": 1,
+     "explanation": "how to deal with 是固定搭配“如何处理”；deal with 表示处理、应付。",
+     "error_analysis": "do with 要和 what 搭配（what to do with）；deal 的介词是 with 不是 to。记住：how–deal with，what–do with。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q30-deal-with"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "固定搭配与并列结构",
+     "question": "I work ______ a team of engineers on this project.",
+     "options": [
+      "in",
+      "with",
+      "at",
+      "for to"
+     ],
+     "answer_index": 1,
+     "explanation": "后面是团队（人），表示“与……合作”用 work with。",
+     "error_analysis": "work in 正是你原来误用的，表示在某地/某领域工作；后面跟人或团队要用 with。先看后面是人还是地点。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q31-work-with"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "固定搭配与并列结构",
+     "question": "She works ______ a hospital.",
+     "options": [
+      "with",
+      "in",
+      "to",
+      "of"
+     ],
+     "answer_index": 1,
+     "explanation": "后面是地点 hospital，表示“在医院工作”用 work in。",
+     "error_analysis": "work with 后面跟人（与谁合作），不能跟地点。这道题和上一题成对：人用 with，地点/领域用 in。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q32-work-in"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "固定搭配与并列结构",
+     "question": "Robots can take pictures ______ help people in danger.",
+     "options": [
+      "to",
+      "and",
+      "but to",
+      "or to"
+     ],
+     "answer_index": 1,
+     "explanation": "take pictures 和 help 是并列的两个动作，共用 can，用 and 连接，两个动词都用原形。",
+     "error_analysis": "to 正是你原来误用的，那样变成“拍照是为了帮助人”，意思变了；并列谓语用 and，不用 to。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q33-parallel-and"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "词性判断与动名词主语",
+     "question": "______ English every day helps you improve fast.",
+     "options": [
+      "Learn",
+      "Learns",
+      "Learning",
+      "Learned"
+     ],
+     "answer_index": 2,
+     "explanation": "动名词 Learning English 作主语，后面跟谓语 helps；和 Becoming an astronaut requires … 是同一结构。",
+     "error_analysis": "Learn 是原形不能这样作主语；Learns/Learned 是谓语形式，句子会出现两个谓语。句首缺主语时先想动名词 -ing。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q34-gerund-subject"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "一般现在时与主谓一致",
+     "question": "The baby ______ asleep after drinking milk every evening.",
+     "options": [
+      "fall",
+      "falls",
+      "falling",
+      "are falling"
+     ],
+     "answer_index": 1,
+     "explanation": "every evening 表示习惯，用一般现在时；the baby 是第三人称单数，falls asleep。",
+     "error_analysis": "fall 漏了 -s；falling 缺 be 动词；are 与单数主语不一致。主语单数 + 一般现在时，动词加 -s。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q35-baby-falls"
+    },
+    {
+     "subject": "英语",
+     "knowledge_point": "be used to 固定用法区分",
+     "question": "I ______ live in Beijing when I was a child.",
+     "options": [
+      "am used to",
+      "used to",
+      "am used",
+      "use"
+     ],
+     "answer_index": 1,
+     "explanation": "讲小时候过去的习惯、现在不在北京了，用 used to do：I used to live in Beijing。",
+     "error_analysis": "am used to 后面要跟 living，表示现在习惯于住；am used 是被动；use 形式错误。过去常常 = used to do（无 be）。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-q36-can-be-used-meaning"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "相似三角形的判定",
+     "question": "下列条件中，能判定 △ABC ∽ △DEF 的是（　）",
+     "options": [
+      "∠A=∠D，∠B=∠E",
+      "AB/DE = BC/EF",
+      "∠A=∠D，AB/DE = BC/DF",
+      "AB/DE = AC/DF，∠B=∠E"
+     ],
+     "answer_index": 0,
+     "explanation": "两角对应相等的两个三角形相似（AA）：∠A=∠D、∠B=∠E，第三角也必然相等。",
+     "error_analysis": "“AB/DE = BC/EF”只有两边成比例、缺夹角相等；“∠A=∠D，AB/DE = BC/DF”比例的对应边写错位（BC 应与 EF 对应）；“AB/DE = AC/DF，∠B=∠E”夹角应是 ∠A 与 ∠D，不是 ∠B 与 ∠E。用两边成比例判定，必须是夹角相等。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-sim-judge-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "相似三角形的判定",
+     "question": "在 Rt△ABC 中，∠C=90°，CD⊥AB 于 D。下列说法正确的是（　）",
+     "options": [
+      "只有 △ACD ∽ △ABC",
+      "只有 △BCD ∽ △ABC",
+      "△ACD 和 △BCD 都与 △ABC 相似",
+      "两个都不与 △ABC 相似"
+     ],
+     "answer_index": 2,
+     "explanation": "△ACD 与 △ABC 有公共角 ∠A 且都是直角三角形（AA）；△BCD 与 △ABC 有公共角 ∠B 且都是直角三角形（AA）。两个都相似，这也是“射影定理”图形的由来。",
+     "error_analysis": "只找到一个相似三角形是常见漏解：直角三角形斜边上的高分成的两个小三角形，都与原三角形相似。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-sim-judge-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "相似三角形的判定",
+     "question": "△ABC 中 AB=4、BC=6，△DEF 中 DE=6、EF=9，且 ∠B=∠E。则 △ABC 与 △DEF（　）",
+     "options": [
+      "一定相似",
+      "一定不相似",
+      "面积相等",
+      "无法判断"
+     ],
+     "answer_index": 0,
+     "explanation": "AB/DE=4/6=2/3，BC/EF=6/9=2/3，两边成比例且夹角 ∠B=∠E 相等，由 SAS 判定相似。",
+     "error_analysis": "两边成比例 + 夹角相等就能判定（SAS），不需要知道第三边；注意夹角必须是成比例两边的夹角。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-sim-judge-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "相似三角形的性质",
+     "question": "两个相似三角形的相似比为 2∶3，则它们的面积比为（　）",
+     "options": [
+      "2∶3",
+      "4∶9",
+      "8∶27",
+      "√2∶√3"
+     ],
+     "answer_index": 1,
+     "explanation": "相似三角形面积比等于相似比的平方：2²∶3²=4∶9。",
+     "error_analysis": "面积比不是相似比本身，这是你原题出错的一步：边长比 2∶3，面积要平方成 4∶9；8∶27 是体积比（立方）。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-sim-prop-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "相似三角形的性质",
+     "question": "△ABC ∽ △DEF，相似比为 1∶2，△ABC 的面积为 5，则 △DEF 的面积为（　）",
+     "options": [
+      "10",
+      "15",
+      "20",
+      "25"
+     ],
+     "answer_index": 2,
+     "explanation": "面积比为相似比的平方 1∶4，所以 △DEF 面积 = 5×4=20。",
+     "error_analysis": "乘 2 得到 10 是把面积比当成相似比；面积随边长平方变化，边长变 2 倍，面积变 4 倍。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-sim-prop-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "相似三角形的性质",
+     "question": "两个相似三角形对应边之比为 3∶5，则它们的周长之比为（　）",
+     "options": [
+      "9∶25",
+      "3∶5",
+      "27∶125",
+      "6∶10 的平方"
+     ],
+     "answer_index": 1,
+     "explanation": "周长比等于相似比 3∶5；只有面积比才平方（9∶25）。",
+     "error_analysis": "9∶25 是面积比；对应边、周长、对应高、对应中线之比都等于相似比，不平方。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-sim-prop-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "圆周角定理",
+     "question": "点 C、D 在 ⊙O 上，∠ACB 与 ∠ADB 对同一条弧 AB，∠ACB=40°，则 ∠ADB=（　）",
+     "options": [
+      "20°",
+      "40°",
+      "80°",
+      "140°"
+     ],
+     "answer_index": 1,
+     "explanation": "同弧所对的圆周角相等，所以 ∠ADB=∠ACB=40°。",
+     "error_analysis": "20° 是误除以 2，80° 是误乘以 2；同弧圆周角是相等关系，一半关系是圆周角与圆心角之间。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-circle-angle-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "圆周角定理",
+     "question": "⊙O 中圆心角 ∠AOB=80°，点 C 在优弧 AB 上，则圆周角 ∠ACB=（　）",
+     "options": [
+      "160°",
+      "80°",
+      "40°",
+      "20°"
+     ],
+     "answer_index": 2,
+     "explanation": "一条弧所对的圆周角等于它所对圆心角的一半：∠ACB=80°÷2=40°。",
+     "error_analysis": "80° 是把圆周角当成和圆心角相等；记住“圆周角 = 圆心角的一半”，且 C 要在优弧上（在劣弧上则为 140°）。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-circle-angle-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "圆周角定理",
+     "question": "⊙O 中 ∠ACB=35°（C 在圆上），则它所对弧 AB 的度数为（　）",
+     "options": [
+      "35°",
+      "70°",
+      "17.5°",
+      "145°"
+     ],
+     "answer_index": 1,
+     "explanation": "弧的度数等于它所对圆心角的度数，是圆周角的 2 倍：35°×2=70°。",
+     "error_analysis": "弧度数与圆周角不是相等关系；圆周角 35° 对应的圆心角和弧都是 70°。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-circle-angle-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "直径所对的圆周角",
+     "question": "AB 是 ⊙O 的直径，点 C 在 ⊙O 上（C 不与 A、B 重合），则 ∠ACB=（　）",
+     "options": [
+      "45°",
+      "60°",
+      "90°",
+      "随 C 的位置变化"
+     ],
+     "answer_index": 2,
+     "explanation": "直径所对的圆周角是直角：∠ACB=90°，与 C 在圆上的位置无关（半圆弧 180° 的一半）。",
+     "error_analysis": "这是综合题里最常用的转化：看到直径 + 圆上一点，立刻得到直角，构造直角三角形。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-diameter-angle-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "直径所对的圆周角",
+     "question": "AB 是 ⊙O 的直径，AB=10，点 C 在 ⊙O 上，AC=6，则 BC=（　）",
+     "options": [
+      "4",
+      "8",
+      "√136",
+      "16"
+     ],
+     "answer_index": 1,
+     "explanation": "∠ACB=90°，由勾股定理 BC=√(AB²-AC²)=√(100-36)=8。",
+     "error_analysis": "4 是直接相减 10-6；直角三角形用勾股定理，先由直径得到直角，再算第三边。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-diameter-angle-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "圆与垂径定理",
+     "question": "⊙O 中弦 AB=8，直径 CD⊥AB 于 E，则 AE=（　）",
+     "options": [
+      "8",
+      "4",
+      "2",
+      "无法确定"
+     ],
+     "answer_index": 1,
+     "explanation": "垂径定理：垂直于弦的直径平分这条弦，所以 AE=AB/2=4。",
+     "error_analysis": "这是你原题第（2）问要用的一步：AB=8 先得 AE=BE=4，再设 OE 列方程求半径，不要把 OG 当 OE 用。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-circle-chord-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "圆与垂径定理",
+     "question": "⊙O 的半径为 5，弦 AB=8，则圆心 O 到弦 AB 的距离为（　）",
+     "options": [
+      "3",
+      "4",
+      "√41",
+      "1"
+     ],
+     "answer_index": 0,
+     "explanation": "作 OE⊥AB，则 AE=4；直角三角形 OAE 中 OA=5、AE=4，所以 OE=3（3-4-5）。",
+     "error_analysis": "先用垂径定理把弦长减半（8→4），再用勾股定理；直接拿 8 去算会错。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-circle-chord-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "圆与垂径定理",
+     "question": "下列说法正确的是（　）",
+     "options": [
+      "平分弦的直径垂直于这条弦",
+      "平分弦（不是直径）的直径垂直于这条弦",
+      "垂直于半径的直线平分这条半径",
+      "弦的垂直平分线不一定过圆心"
+     ],
+     "answer_index": 1,
+     "explanation": "垂径定理推论：平分弦（不是直径）的直径垂直于弦，并且平分弦所对的两条弧。括号里的条件不能省。",
+     "error_analysis": "“平分弦的直径垂直于这条弦”少了“不是直径”：两条直径互相平分却不一定垂直；“弦的垂直平分线不一定过圆心”也错，弦的垂直平分线一定过圆心。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-circle-chord-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "三角形性质",
+     "question": "等腰三角形的顶角为 40°，则它的底角为（　）",
+     "options": [
+      "40°",
+      "70°",
+      "100°",
+      "140°"
+     ],
+     "answer_index": 1,
+     "explanation": "两底角相等，底角=(180°-40°)÷2=70°。",
+     "error_analysis": "先用内角和 180° 减顶角，再除以 2；100° 是把底角算成了外角。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-triangle-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "三角形性质",
+     "question": "在 Rt△ABC 中，∠C=90°，∠A=35°，则 ∠B=（　）",
+     "options": [
+      "35°",
+      "45°",
+      "55°",
+      "65°"
+     ],
+     "answer_index": 2,
+     "explanation": "直角三角形两锐角互余：∠B=90°-35°=55°。",
+     "error_analysis": "同角的余角相等、两锐角互余是圆与相似综合题里倒角的常用工具，先把互余关系写出来。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-triangle-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "三角形性质",
+     "question": "△ABC 中 ∠A=50°、∠B=60°，则 ∠C 的外角为（　）",
+     "options": [
+      "70°",
+      "110°",
+      "130°",
+      "180°"
+     ],
+     "answer_index": 1,
+     "explanation": "三角形的一个外角等于与它不相邻的两个内角之和：50°+60°=110°（也可先算 ∠C=70°，外角=180°-70°）。",
+     "error_analysis": "70° 是 ∠C 本身，不是外角；外角与相邻内角互补、与不相邻两内角之和相等。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-triangle-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "锐角三角函数",
+     "question": "在 Rt△ABC 中，∠C=90°，AC=3、BC=4、AB=5，则 sinA=（　）",
+     "options": [
+      "3/5",
+      "4/5",
+      "3/4",
+      "4/3"
+     ],
+     "answer_index": 1,
+     "explanation": "sinA = ∠A 的对边/斜边 = BC/AB = 4/5。",
+     "error_analysis": "3/5 是 cosA（邻边/斜边），3/4、4/3 是 tan 的比值。先认准对边、邻边、斜边再写比值。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-trig-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "锐角三角函数",
+     "question": "在 Rt△ABC 中，∠C=90°，AC=3、BC=4、AB=5，则 tanA=（　）",
+     "options": [
+      "3/4",
+      "4/3",
+      "4/5",
+      "3/5"
+     ],
+     "answer_index": 1,
+     "explanation": "tanA = 对边/邻边 = BC/AC = 4/3。",
+     "error_analysis": "tan 不涉及斜边；3/4 是 tanB。∠A 的对边是 BC=4、邻边是 AC=3，不要写反。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-trig-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "锐角三角函数",
+     "question": "下列等式正确的是（　）",
+     "options": [
+      "sin30°=√3/2",
+      "cos30°=1/2",
+      "sin30°=cos60°=1/2",
+      "tan45°=√3"
+     ],
+     "answer_index": 2,
+     "explanation": "特殊角：sin30°=1/2，cos60°=1/2，互余两角的正弦等于余弦；tan45°=1。",
+     "error_analysis": "sin30° 与 cos30° 容易记反：30° 的正弦是 1/2，余弦是 √3/2。用 30-60-90 三角形边比 1∶√3∶2 现场推最稳。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-trig-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "锐角三角函数",
+     "question": "在离树 10m 处测得树顶的仰角为 45°（忽略眼睛高度），则树高约为（　）",
+     "options": [
+      "5m",
+      "10m",
+      "10√3 m",
+      "20m"
+     ],
+     "answer_index": 1,
+     "explanation": "树高 = 10×tan45° = 10×1 = 10m。",
+     "error_analysis": "仰角问题先画直角三角形：水平距离是邻边、树高是对边，用 tan；45° 时对边等于邻边。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-trig-4"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "二次函数",
+     "question": "二次函数 y=-x²+2x+1 的顶点坐标为（　）",
+     "options": [
+      "(1,2)",
+      "(-1,2)",
+      "(1,0)",
+      "(2,1)"
+     ],
+     "answer_index": 0,
+     "explanation": "配方：y=-(x-1)²+2，顶点 (1,2)；也可用公式 x=-b/(2a)=1，代入得 y=2。",
+     "error_analysis": "顶点横坐标符号最容易错：-b/(2a) 中 a=-1、b=2，得 x=1 不是 -1。配方时先提出负号。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-quad-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "二次函数",
+     "question": "二次函数 y=2(x-3)²+5 的最小值为（　）",
+     "options": [
+      "3",
+      "5",
+      "-5",
+      "2"
+     ],
+     "answer_index": 1,
+     "explanation": "顶点式 y=a(x-h)²+k，a=2>0 开口向上，顶点 (3,5)，最小值是 k=5。",
+     "error_analysis": "3 是顶点横坐标（对称轴），不是最值；最值看顶点纵坐标 k。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-quad-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "二次函数",
+     "question": "二次函数 y=x²-4x+3 图象的对称轴为（　）",
+     "options": [
+      "x=-2",
+      "x=2",
+      "x=4",
+      "x=-4"
+     ],
+     "answer_index": 1,
+     "explanation": "对称轴 x=-b/(2a)=4/2=2（配方 y=(x-2)²-1 也可看出）。",
+     "error_analysis": "-b/(2a) 里 b=-4，-b=4，不要漏负号；对称轴位置判断错，后面最值全错。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-quad-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "二次函数的最值",
+     "question": "当 0≤x≤3 时，函数 y=x²-2x+3 的最小值为（　）",
+     "options": [
+      "3",
+      "2",
+      "6",
+      "1"
+     ],
+     "answer_index": 1,
+     "explanation": "配方 y=(x-1)²+2，顶点 x=1 在 0≤x≤3 范围内，最小值在顶点取得，为 2。",
+     "error_analysis": "先看顶点横坐标在不在自变量范围内：在范围内最值在顶点，不在范围内最值在端点。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-quad-max-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "二次函数的最值",
+     "question": "当 x≥4 时，函数 y=(x-2)²+1 的最小值为（　）",
+     "options": [
+      "1",
+      "4",
+      "5",
+      "17"
+     ],
+     "answer_index": 2,
+     "explanation": "顶点 x=2 不在 x≥4 范围内，函数在 x≥4 时随 x 增大而增大，最小值在左端点 x=4 处取得：(4-2)²+1=5。",
+     "error_analysis": "1 是顶点值，但 x=2 取不到——这正是你原题忽略变量范围的错法。配方求最值必须结合范围。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-quad-max-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "二次函数的最值",
+     "question": "当 0≤x≤1 时，函数 y=-x²+4x 的最大值为（　）",
+     "options": [
+      "4",
+      "3",
+      "0",
+      "5"
+     ],
+     "answer_index": 1,
+     "explanation": "y=-(x-2)²+4，顶点 x=2 在范围右侧，函数在 0≤x≤1 上递增，最大值在 x=1 处取得：-1+4=3。",
+     "error_analysis": "4 是顶点值但 x=2 超出范围取不到；分段/限定范围求最值，先判断对称轴与范围的位置关系。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-quad-max-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "实际问题与二次函数",
+     "question": "喷水水流轨迹为 y=-x²+2x+3（x 为水平距离，y 为高度），水流落地点距喷口的水平距离为（　）",
+     "options": [
+      "1",
+      "2",
+      "3",
+      "4"
+     ],
+     "answer_index": 2,
+     "explanation": "落地点高度 y=0：-x²+2x+3=0，即 x²-2x-3=0，解得 x=3 或 x=-1（舍去），距离为 3。",
+     "error_analysis": "落地点就是令 y=0 解方程，负根要结合实际舍去；解方程时注意因式分解别把根解错。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-quad-app-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "实际问题与二次函数",
+     "question": "水流轨迹 y=-x²+4x+1，在距喷口水平距离 1m 处有一座高 3.5m 的雕塑。水流会直接喷到雕塑上吗？（　）",
+     "options": [
+      "会，因为水流高度大于雕塑高度",
+      "不会，水流从雕塑上方越过",
+      "会，因为水流高度小于雕塑高度",
+      "无法判断"
+     ],
+     "answer_index": 1,
+     "explanation": "x=1 时 y=-1+4+1=4m，水流高度 4m > 雕塑高 3.5m，水流从上方越过，不会直接喷到。",
+     "error_analysis": "这正是你原题判断反了的地方：水流比雕塑高 = 从上方越过 = 不会直接喷到；水流高度恰好等于雕塑高才算喷到。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-quad-app-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "实际问题与二次函数",
+     "question": "用长 20m 的篱笆围一个矩形（四边都围），面积最大时矩形的长为（　）",
+     "options": [
+      "4m",
+      "5m",
+      "6m",
+      "10m"
+     ],
+     "answer_index": 1,
+     "explanation": "设长为 x，则宽为 10-x，面积 S=x(10-x)=-x²+10x，顶点 x=5 时面积最大（此时是正方形）。",
+     "error_analysis": "先把面积写成二次函数再求顶点；周长固定时正方形面积最大，长=宽=5。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-quad-app-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "一元二次方程",
+     "question": "方程 x²-5x+6=0 的解为（　）",
+     "options": [
+      "x=1 或 x=6",
+      "x=2 或 x=3",
+      "x=-2 或 x=-3",
+      "x=5 或 x=6"
+     ],
+     "answer_index": 1,
+     "explanation": "因式分解 (x-2)(x-3)=0，得 x=2 或 x=3（两根和为 5、积为 6）。",
+     "error_analysis": "分解时找乘积为 6、和为 5 的两个数；符号别写反，(x-2)(x-3) 展开才是 x²-5x+6。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-eq-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "一元二次方程",
+     "question": "方程 x²=2x 的解为（　）",
+     "options": [
+      "x=2",
+      "x=0",
+      "x=0 或 x=2",
+      "无解"
+     ],
+     "answer_index": 2,
+     "explanation": "移项得 x²-2x=0，x(x-2)=0，所以 x=0 或 x=2。",
+     "error_analysis": "两边直接除以 x 会丢掉 x=0 这个根；含未知数的因式不能随便约掉，先移项因式分解。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-eq-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "一元二次方程",
+     "question": "方程 x²+2x+5=0 的实数根情况为（　）",
+     "options": [
+      "两个不相等实根",
+      "两个相等实根",
+      "没有实数根",
+      "只有一个实根"
+     ],
+     "answer_index": 2,
+     "explanation": "判别式 Δ=b²-4ac=4-20=-16<0，方程没有实数根。",
+     "error_analysis": "先算判别式再下结论：Δ>0 两不等根，Δ=0 两相等根，Δ<0 无实根。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-m-eq-3"
+    },
+    {
+     "subject": "物理",
+     "knowledge_point": "动滑轮受力分析",
+     "question": "用重为 10N 的动滑轮匀速提升重为 60N 的物体，不计摩擦，两段绳子不平行。拉力 F 的可能值是（　）",
+     "options": [
+      "30N",
+      "35N",
+      "40N",
+      "25N"
+     ],
+     "answer_index": 2,
+     "explanation": "总重 70N。两段绳平行时 F=70/2=35N；绳不平行时，两段绳拉力的竖直分力之和才等于总重，F 必须大于 35N，所以 40N 可能。",
+     "error_analysis": "35N 是按绳平行算的，正是你原题选错的原因：题目特意说绳不平行，拉力要比平行时大。审题时圈出“不平行”这个条件。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-p-pulley-force-1"
+    },
+    {
+     "subject": "物理",
+     "knowledge_point": "动滑轮受力分析",
+     "question": "用重为 20N 的动滑轮匀速提升重为 80N 的物体，两段绳子平行，不计摩擦，拉力 F 为（　）",
+     "options": [
+      "40N",
+      "50N",
+      "100N",
+      "30N"
+     ],
+     "answer_index": 1,
+     "explanation": "绳平行时 F=(G物+G动)/2=(80+20)/2=50N，动滑轮自重不能漏。",
+     "error_analysis": "40N 是漏了动滑轮自重（只算 80/2）；公式里的 G 是物重加动滑轮重。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-p-pulley-force-2"
+    },
+    {
+     "subject": "物理",
+     "knowledge_point": "动滑轮受力分析",
+     "question": "动滑轮匀速提升重物时，两段绳子与竖直方向的夹角越大，拉力 F（　）",
+     "options": [
+      "越小",
+      "越大",
+      "不变",
+      "先变小后变大"
+     ],
+     "answer_index": 1,
+     "explanation": "夹角越大，每段绳拉力的竖直分力占的比例越小，要托起同样的总重，拉力 F 必须越大。绳平行（夹角为 0）时最省力。",
+     "error_analysis": "把拉力分解成竖直分力看：只有竖直分力在托重物，斜得越厉害，浪费在水平方向的越多。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-p-pulley-force-3"
+    },
+    {
+     "subject": "物理",
+     "knowledge_point": "滑轮组承重绳段数与拉力",
+     "question": "滑轮组有 3 段绳子承担物重，不计滑轮重和摩擦，匀速提升 90N 的重物，拉力 F 为（　）",
+     "options": [
+      "90N",
+      "45N",
+      "30N",
+      "270N"
+     ],
+     "answer_index": 2,
+     "explanation": "F=G/n=90/3=30N，n 是承担动滑轮和重物的绳子段数。",
+     "error_analysis": "先数清承重绳段数 n 再套公式 F=G/n；数错段数是这类题最常见的错因。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-p-pulley-n-1"
+    },
+    {
+     "subject": "物理",
+     "knowledge_point": "滑轮组承重绳段数与拉力",
+     "question": "滑轮组有 4 段绳子承担物重，物重 100N，动滑轮总重 20N，不计摩擦，匀速提升时拉力 F 为（　）",
+     "options": [
+      "25N",
+      "30N",
+      "120N",
+      "5N"
+     ],
+     "answer_index": 1,
+     "explanation": "F=(G物+G动)/n=(100+20)/4=30N。",
+     "error_analysis": "25N 是漏了动滑轮重；计滑轮重时分子是物重加动滑轮总重，再除以段数 n。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-p-pulley-n-2"
+    },
+    {
+     "subject": "物理",
+     "knowledge_point": "滑轮组承重绳段数与拉力",
+     "question": "用滑轮组匀速提升同一重物，不计滑轮重和摩擦。下列说法正确的是（　）",
+     "options": [
+      "承重绳段数越多越费力",
+      "承重绳段数越多越省力",
+      "拉力与绳段数无关",
+      "段数越多，绳自由端移动距离越短"
+     ],
+     "answer_index": 1,
+     "explanation": "F=G/n，段数 n 越多拉力越小、越省力；但绳自由端移动距离 s=nh，段数越多拉的绳越长（省力不省距离）。",
+     "error_analysis": "判断最省力先数每种装置的承重绳段数，段数最多的最省力——这是你原题出错的判断方法。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-p-pulley-n-3"
+    },
+    {
+     "subject": "物理",
+     "knowledge_point": "滑轮组承重绳段数与拉力",
+     "question": "滑轮组有 3 段绳子承担物重，重物上升 2m，则绳自由端移动的距离为（　）",
+     "options": [
+      "2m",
+      "3m",
+      "6m",
+      "1.5m"
+     ],
+     "answer_index": 2,
+     "explanation": "s=nh=3×2m=6m，省力必然费距离。",
+     "error_analysis": "s=nh 与 F=G/n 是一对：段数 n 既决定拉力，也决定拉绳距离，不要只记一半。",
+     "source_question_id": "",
+     "seed_key": "tong-quiz-p-pulley-n-4"
+    }
+   ]
+  },
+  "2": {
+   "library": [
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "三位数乘两位数",
+     "payload": {
+      "title": "三位数乘两位数",
+      "detail": "先用两位数的个位乘三位数，再用十位乘（得数末位和十位对齐），最后相加。",
+      "wrong_example": "124×68 算成 8412",
+      "correct_example": "124×68＝992＋7440＝8432",
+      "note": "错得最多：部分积算错、对位错、相加错。算完估算检查大小。",
+      "source_question_id": 1044
+     },
+     "seed_key": "can-数学-concepts-0-三位数乘两位数"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "常见数量关系：速度、时间、路程",
+     "payload": {
+      "title": "常见数量关系：速度、时间、路程",
+      "detail": "路程＝速度×时间；速度＝路程÷时间；时间＝路程÷速度。",
+      "wrong_example": "往返平均速度只算单程，得 205 米/分",
+      "correct_example": "往返 2870 米÷7 分钟＝410 米/分",
+      "note": "往返路程算两遍，总时间也要相加。",
+      "source_question_id": 1065
+     },
+     "seed_key": "can-数学-concepts-1-常见数量关系：速度、时间、路程"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "常见数量关系：单价、数量、总价",
+     "payload": {
+      "title": "常见数量关系：单价、数量、总价",
+      "detail": "总价＝单价×数量；单价＝总价÷数量。比包装贵贱先算单价。",
+      "wrong_example": "8 枚装纪念章圈选 104 元（13 元/枚过低）",
+      "correct_example": "4 枚装 18 元/枚、6 枚装 16 元/枚，8 枚装 128 元合理",
+      "note": "包装越大单价越低，但不会低得离谱。",
+      "source_question_id": 951
+     },
+     "seed_key": "can-数学-concepts-2-常见数量关系：单价、数量、总价"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "角的度量：平角、周角和角的分类",
+     "payload": {
+      "title": "角的度量：平角、周角和角的分类",
+      "detail": "锐角＜90°，直角＝90°，钝角在 90°～180° 之间，平角＝180°，周角＝360°。三角尺的角：90°、60°、30° 和 90°、45°、45°。",
+      "wrong_example": "三角尺直角顶点重合，∠AOC＋∠BOD 答 150°",
+      "correct_example": "90°＋90°＝180°",
+      "note": "重合顶点题：两角和恒为 180°。",
+      "source_question_id": 1039
+     },
+     "seed_key": "can-数学-concepts-3-角的度量：平角、周角和角的分类"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "平行四边形和梯形",
+     "payload": {
+      "title": "平行四边形和梯形",
+      "detail": "平行四边形两组对边分别平行且相等；梯形只有一组对边平行，等腰梯形两腰相等。",
+      "wrong_example": "画出等腰梯形但没标点 D",
+      "correct_example": "画完在新增顶点旁标上 D",
+      "note": "作图图形和点名都要完整。",
+      "source_question_id": 1067
+     },
+     "seed_key": "can-数学-concepts-4-平行四边形和梯形"
+    },
+    {
+     "subject": "数学",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "乘法交换律和结合律",
+     "payload": {
+      "title": "乘法交换律和结合律",
+      "detail": "a×b＝b×a；(a×b)×c＝a×(b×c)。看到 25×4＝100、125×8＝1000 先凑整。",
+      "wrong_example": "250×17×4 抄答案漏 0",
+      "correct_example": "250×4＝1000，1000×17＝17000",
+      "note": "抄完数一遍 0 的个数。",
+      "source_question_id": 1066
+     },
+     "seed_key": "can-数学-concepts-5-乘法交换律和结合律"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "规则与方法",
+     "title": "竖式部分积对位",
+     "payload": {
+      "title": "竖式部分积对位",
+      "detail": "十位乘得的数末位和十位对齐；部分积相加相同数位对齐。因数末尾有 0 先算 0 前面的数再添 0。",
+      "wrong_example": "67×630 对位错少算 30000，得 12210",
+      "correct_example": "67×630＝42210",
+      "note": "",
+      "source_question_id": 1062
+     },
+     "seed_key": "can-数学-rules-0-竖式部分积对位"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "规则与方法",
+     "title": "中间有 0 的乘法",
+     "payload": {
+      "title": "中间有 0 的乘法",
+      "detail": "中间的 0 也要乘，0 乘任何数得 0 再加进位，不能跳过。",
+      "wrong_example": "407×3 算成 1251",
+      "correct_example": "407×3＝1221，407×53＝21571",
+      "note": "",
+      "source_question_id": 1043
+     },
+     "seed_key": "can-数学-rules-1-中间有 0 的乘法"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "规则与方法",
+     "title": "整数四则混合运算顺序",
+     "payload": {
+      "title": "整数四则混合运算顺序",
+      "detail": "有括号先算括号里；没括号先乘除后加减；同级从左到右。",
+      "wrong_example": "90×(104－39) 算成 4050",
+      "correct_example": "104－39＝65，90×65＝5850",
+      "note": "每一步单独算单独检查。",
+      "source_question_id": 1064
+     },
+     "seed_key": "can-数学-rules-2-整数四则混合运算顺序"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "规则与方法",
+     "title": "筛选有用信息",
+     "payload": {
+      "title": "筛选有用信息",
+      "detail": "先想要求什么、需要哪几个量，再挑对应信息，多余信息不用。",
+      "wrong_example": "求第二段速度选①②⑤，漏已行驶 188 千米",
+      "correct_example": "第二段路程＝653－188＝465 千米，用①③⑤",
+      "note": "",
+      "source_question_id": 1041
+     },
+     "seed_key": "can-数学-rules-3-筛选有用信息"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "规则与方法",
+     "title": "最优方案（购票问题）",
+     "payload": {
+      "title": "最优方案（购票问题）",
+      "detail": "分开买、团体票、混搭都算出来再比较；团体人数不够可让便宜票的人凑数。",
+      "wrong_example": "4 成人 6 儿童只算分开买 960 元",
+      "correct_example": "4 成人＋1 儿童团体票 500 元＋5 儿童 300 元＝800 元",
+      "note": "写答别抄中间数（曾把 1440 抄成 1140）。",
+      "source_question_id": 1081
+     },
+     "seed_key": "can-数学-rules-4-最优方案（购票问题）"
+    },
+    {
+     "subject": "数学",
+     "section": "rules",
+     "section_label": "规则与方法",
+     "title": "自制量角器先算每份度数",
+     "payload": {
+      "title": "自制量角器先算每份度数",
+      "detail": "每份＝360°÷份数，能测出的角都是每份度数的倍数。",
+      "wrong_example": "平均分 8 份，初选不能测 135°",
+      "correct_example": "每份 45°，120° 不是 45° 的倍数，测不出",
+      "note": "",
+      "source_question_id": 1069
+     },
+     "seed_key": "can-数学-rules-5-自制量角器先算每份度数"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "路程不变：速度变几倍，时间变几分之一",
+     "payload": {
+      "title": "路程不变：速度变几倍，时间变几分之一",
+      "detail": "速度变为原来的几倍，时间变为原来的几分之一，不要把倍数乘到时间上。",
+      "wrong_example": "摩托车 2 小时，汽车速度 4 倍，误选 8 小时/1 小时",
+      "correct_example": "路程 36 千米，汽车 72 千米/时，0.5 小时＝30 分钟",
+      "note": "",
+      "source_question_id": 1083
+     },
+     "seed_key": "can-数学-distinctions-0-路程不变：速度变几倍，时间变几分之一"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "平行线之间的距离 ≠ 随便一条线段",
+     "payload": {
+      "title": "平行线之间的距离 ≠ 随便一条线段",
+      "detail": "距离是垂线段的长度，不是任意线段的长度。",
+      "wrong_example": "把“距离就是线段的长度”判为正确",
+      "correct_example": "只有垂线段的长度才是距离",
+      "note": "判断题看关键词：垂线段、直线外、同一平面内。",
+      "source_question_id": 1040
+     },
+     "seed_key": "can-数学-distinctions-1-平行线之间的距离 ≠ 随便一条线段"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "作平行线要“直线外”",
+     "payload": {
+      "title": "作平行线要“直线外”",
+      "detail": "过直线外一点有且只有一条平行线；作垂线不论点在不在直线上都只有一条。",
+      "wrong_example": "漏看“直线外”判为正确",
+      "correct_example": "平行要加“直线外”，垂线不用",
+      "note": "",
+      "source_question_id": 1040
+     },
+     "seed_key": "can-数学-distinctions-2-作平行线要“直线外”"
+    },
+    {
+     "subject": "数学",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "平均速度 ≠ 速度的平均",
+     "payload": {
+      "title": "平均速度 ≠ 速度的平均",
+      "detail": "平均速度＝总路程÷总时间，不能把去回速度加起来除以 2。",
+      "wrong_example": "往返只用单程路程除以总时间",
+      "correct_example": "总路程 2870 米÷总时间 7 分钟＝410 米/分",
+      "note": "",
+      "source_question_id": 1065
+     },
+     "seed_key": "can-数学-distinctions-3-平均速度 ≠ 速度的平均"
+    },
+    {
+     "subject": "语文",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "易错字：账（贝字旁）",
+     "payload": {
+      "title": "易错字：账（贝字旁）",
+      "detail": "账和钱有关：结账、账单、算账。帐是巾字旁：帐篷、蚊帐。",
+      "wrong_example": "结帐、帐单",
+      "correct_example": "结账、账单",
+      "note": "",
+      "source_question_id": 1070
+     },
+     "seed_key": "can-语文-concepts-0-易错字：账（贝字旁）"
+    },
+    {
+     "subject": "语文",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "易错字：提纲、综合、驾驶、问题",
+     "payload": {
+      "title": "易错字：提纲、综合、驾驶、问题",
+      "detail": "提扌字旁；综纟字旁；驾是加字头下加马，驶马字旁加史；问门里加口，题是加页字旁。",
+      "wrong_example": "堤纲、终合、驾/驶部件错、问门里不是口",
+      "correct_example": "提纲、综合、驾驶、问题",
+      "note": "",
+      "source_question_id": 1072
+     },
+     "seed_key": "can-语文-concepts-1-易错字：提纲、综合、驾驶、问题"
+    },
+    {
+     "subject": "语文",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "易错字：隔壁、吟咏",
+     "payload": {
+      "title": "易错字：隔壁、吟咏",
+      "detail": "隔壁两个字写全；咏口字旁加永，注意永的笔画。",
+      "wrong_example": "只写壁漏隔；咏的永笔画错",
+      "correct_example": "隔壁、吟咏",
+      "note": "几个音节写几个字。",
+      "source_question_id": 1077
+     },
+     "seed_key": "can-语文-concepts-2-易错字：隔壁、吟咏"
+    },
+    {
+     "subject": "语文",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "拼音与声调：骤 zhòu",
+     "payload": {
+      "title": "拼音与声调：骤 zhòu",
+      "detail": "骤雨读 zhòu，翘舌 zh 不能读成平舌 z。",
+      "wrong_example": "骤（zòu）雨没认出错误",
+      "correct_example": "骤（zhòu）雨",
+      "note": "",
+      "source_question_id": 1076
+     },
+     "seed_key": "can-语文-concepts-3-拼音与声调：骤 zhòu"
+    },
+    {
+     "subject": "语文",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "多音字：宿 sù / xiǔ",
+     "payload": {
+      "title": "多音字：宿 sù / xiǔ",
+      "detail": "宿舍读 sù；一宿（一夜）读 xiǔ。",
+      "wrong_example": "一宿选 sù",
+      "correct_example": "宿舍 sù，一宿 xiǔ",
+      "note": "",
+      "source_question_id": 1079
+     },
+     "seed_key": "can-语文-concepts-4-多音字：宿 sù / xiǔ"
+    },
+    {
+     "subject": "语文",
+     "section": "concepts",
+     "section_label": "核心概念/词汇",
+     "title": "古诗默写：《暮江吟》",
+     "payload": {
+      "title": "古诗默写：《暮江吟》",
+      "detail": "可怜九月初三夜，露似真珠月似弓。怜忄字旁，夜不能写成月。",
+      "wrong_example": "初三月，怜字写错",
+      "correct_example": "可怜九月初三夜，露似真珠月似弓",
+      "note": "",
+      "source_question_id": 1080
+     },
+     "seed_key": "can-语文-concepts-5-古诗默写：《暮江吟》"
+    },
+    {
+     "subject": "语文",
+     "section": "rules",
+     "section_label": "规则与方法",
+     "title": "用偏旁记字",
+     "payload": {
+      "title": "用偏旁记字",
+      "detail": "贝字旁和钱有关（账），扌字旁和手有关（提），纟字旁和丝线有关（综），忄字旁和心情有关（怜）。先想意思再选偏旁。",
+      "wrong_example": "结帐、堤纲、终合",
+      "correct_example": "结账、提纲、综合",
+      "note": "",
+      "source_question_id": 1070
+     },
+     "seed_key": "can-语文-rules-0-用偏旁记字"
+    },
+    {
+     "subject": "语文",
+     "section": "rules",
+     "section_label": "规则与方法",
+     "title": "看拼音写词语写全",
+     "payload": {
+      "title": "看拼音写词语写全",
+      "detail": "一个音节一个字，写完数一遍字数。",
+      "wrong_example": "gé bì 只写壁",
+      "correct_example": "隔壁",
+      "note": "",
+      "source_question_id": 1077
+     },
+     "seed_key": "can-语文-rules-1-看拼音写词语写全"
+    },
+    {
+     "subject": "语文",
+     "section": "rules",
+     "section_label": "规则与方法",
+     "title": "判断题按要求读全",
+     "payload": {
+      "title": "判断题按要求读全",
+      "detail": "规则类判断先把要求读全再逐项对照。题目问这句话对不对，不是喜不喜欢。",
+      "wrong_example": "把“先挑擅长的项目不符合规定”判错",
+      "correct_example": "要求按顺序参加，先挑擅长的确实不符合规定，判√",
+      "note": "",
+      "source_question_id": 937
+     },
+     "seed_key": "can-语文-rules-2-判断题按要求读全"
+    },
+    {
+     "subject": "语文",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "账 vs 帐",
+     "payload": {
+      "title": "账 vs 帐",
+      "detail": "账（贝）：结账、账单。帐（巾）：帐篷、蚊帐。",
+      "wrong_example": "结帐、帐单",
+      "correct_example": "结账、账单",
+      "note": "",
+      "source_question_id": 1071
+     },
+     "seed_key": "can-语文-distinctions-0-账 vs 帐"
+    },
+    {
+     "subject": "语文",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "提 vs 堤、综 vs 终",
+     "payload": {
+      "title": "提 vs 堤、综 vs 终",
+      "detail": "提（扌，tí）提纲；堤（土，dī）堤坝。综（纟，zōng）综合；终（zhōng）最终。",
+      "wrong_example": "堤纲、终合",
+      "correct_example": "提纲、综合",
+      "note": "",
+      "source_question_id": 1073
+     },
+     "seed_key": "can-语文-distinctions-1-提 vs 堤、综 vs 终"
+    },
+    {
+     "subject": "语文",
+     "section": "contrasts",
+     "section_label": "易错区分",
+     "title": "宿：sù vs xiǔ",
+     "payload": {
+      "title": "宿：sù vs xiǔ",
+      "detail": "宿舍、住宿读 sù；一宿、住一宿读 xiǔ。",
+      "wrong_example": "一宿读 sù",
+      "correct_example": "一宿读 xiǔ",
+      "note": "",
+      "source_question_id": 1079
+     },
+     "seed_key": "can-语文-distinctions-2-宿：sù vs xiǔ"
+    }
+   ],
+   "quiz": [
+    {
+     "subject": "数学",
+     "knowledge_point": "三位数乘两位数",
+     "question": "213×34 的积是（ ）。",
+     "options": [
+      "7142",
+      "7242",
+      "7342",
+      "6422"
+     ],
+     "answer_index": 1,
+     "explanation": "213×4=852，213×30=6390，852+6390=7242。",
+     "error_analysis": "第二部分积是乘十位上的3，末位要对齐十位；每一步进位别漏加。",
+     "source_question_id": 1027,
+     "seed_key": "can-quiz-m-sanwei-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "三位数乘两位数",
+     "question": "305×26 的积是（ ）。",
+     "options": [
+      "7930",
+      "7830",
+      "7030",
+      "793"
+     ],
+     "answer_index": 0,
+     "explanation": "305×6=1830，305×20=6100，1830+6100=7930。",
+     "error_analysis": "中间有0也要乘：0乘任何数得0，但进上来的数要加上，不能跳过这一位。",
+     "source_question_id": 1043,
+     "seed_key": "can-quiz-m-sanwei-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "三位数乘两位数",
+     "question": "498×21 的积最接近（ ）。",
+     "options": [
+      "8000",
+      "10000",
+      "12000",
+      "1500"
+     ],
+     "answer_index": 1,
+     "explanation": "498接近500，500×21=10500，最接近10000。",
+     "error_analysis": "估算先把498看成500再乘，不要直接猜位数。",
+     "source_question_id": 1042,
+     "seed_key": "can-quiz-m-sanwei-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "两位数乘两位数",
+     "question": "36×24 的积是（ ）。",
+     "options": [
+      "844",
+      "864",
+      "884",
+      "746"
+     ],
+     "answer_index": 1,
+     "explanation": "36×4=144，36×20=720，144+720=864。",
+     "error_analysis": "第二部分积720的末位对齐十位，相加时数位对齐。",
+     "source_question_id": 1064,
+     "seed_key": "can-quiz-m-liangwei-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "两位数乘两位数",
+     "question": "45×20 的积是（ ）。",
+     "options": [
+      "90",
+      "900",
+      "800",
+      "450"
+     ],
+     "answer_index": 1,
+     "explanation": "45×2=90，再添上20末尾的0，得900。",
+     "error_analysis": "末尾有0的乘法，算完别漏添0，抄答案时数一数0的个数。",
+     "source_question_id": 1066,
+     "seed_key": "can-quiz-m-liangwei-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "常见数量关系",
+     "question": "一盒彩笔24元，买15盒一共要付（ ）。",
+     "options": [
+      "39元",
+      "360元",
+      "240元",
+      "300元"
+     ],
+     "answer_index": 1,
+     "explanation": "总价=单价×数量，24×15=360（元）。",
+     "error_analysis": "求总价用乘法，不要把单价和数量相加。",
+     "source_question_id": 1068,
+     "seed_key": "can-quiz-m-shuliang-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "常见数量关系",
+     "question": "用480元买单价16元的笔记本，可以买（ ）。",
+     "options": [
+      "20本",
+      "30本",
+      "40本",
+      "464本"
+     ],
+     "answer_index": 1,
+     "explanation": "数量=总价÷单价，480÷16=30（本）。",
+     "error_analysis": "已知总价和单价求数量用除法。",
+     "source_question_id": 1068,
+     "seed_key": "can-quiz-m-shuliang-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "常见数量关系",
+     "question": "公园门票：成人80元/人，儿童40元/人，团体票（5人及以上）60元/人。3位成人和3名儿童去玩，最少要花（ ）。",
+     "options": [
+      "360元",
+      "340元",
+      "300元",
+      "320元"
+     ],
+     "answer_index": 1,
+     "explanation": "分开买：80×3+40×3=360元；5人团体票加1名儿童：60×5+40=340元；全买团体票360元。最少340元。",
+     "error_analysis": "购票问题要把几种方案都算出来比较，凑团体票时可以把儿童也算进去凑人数。",
+     "source_question_id": 1081,
+     "seed_key": "can-quiz-m-shuliang-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "速度、路程与时间",
+     "question": "一辆汽车每小时行65千米，行了4小时，一共行了（ ）。",
+     "options": [
+      "69千米",
+      "240千米",
+      "260千米",
+      "280千米"
+     ],
+     "answer_index": 2,
+     "explanation": "路程=速度×时间，65×4=260（千米）。",
+     "error_analysis": "先想清求的是路程，再选公式，不要把速度和时间相加。",
+     "source_question_id": 1082,
+     "seed_key": "can-quiz-m-sudu-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "速度、路程与时间",
+     "question": "一辆客车3小时行了240千米，它的速度是（ ）。",
+     "options": [
+      "720千米/时",
+      "80千米/时",
+      "60千米/时",
+      "243千米/时"
+     ],
+     "answer_index": 1,
+     "explanation": "速度=路程÷时间，240÷3=80（千米/时）。",
+     "error_analysis": "求速度用路程除以时间，单位是千米/时。",
+     "source_question_id": 1083,
+     "seed_key": "can-quiz-m-sudu-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "速度、路程与时间",
+     "question": "小明步行每分钟走70米，走1400米需要（ ）。",
+     "options": [
+      "2分钟",
+      "14分钟",
+      "20分钟",
+      "200分钟"
+     ],
+     "answer_index": 2,
+     "explanation": "时间=路程÷速度，1400÷70=20（分钟）。",
+     "error_analysis": "1400÷70先约去一个0，140÷7=20，别多写或少写0。",
+     "source_question_id": 1065,
+     "seed_key": "can-quiz-m-sudu-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "整数四则混合运算",
+     "question": "120+80÷4 的结果是（ ）。",
+     "options": [
+      "50",
+      "140",
+      "200",
+      "30"
+     ],
+     "answer_index": 1,
+     "explanation": "先算除法80÷4=20，再算120+20=140。",
+     "error_analysis": "没有括号时先乘除后加减，不能从左往右先算120+80。",
+     "source_question_id": 1063,
+     "seed_key": "can-quiz-m-hunhe-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "整数四则混合运算",
+     "question": "90×(60-35) 的结果是（ ）。",
+     "options": [
+      "2250",
+      "2050",
+      "5365",
+      "250"
+     ],
+     "answer_index": 0,
+     "explanation": "先算括号里60-35=25，再算90×25=2250。",
+     "error_analysis": "有括号先算括号里面的，不能先算90×60。",
+     "source_question_id": 1064,
+     "seed_key": "can-quiz-m-hunhe-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "整数四则混合运算",
+     "question": "45+55×2 的结果是（ ）。",
+     "options": [
+      "200",
+      "155",
+      "145",
+      "100"
+     ],
+     "answer_index": 1,
+     "explanation": "先算55×2=110，再算45+110=155。",
+     "error_analysis": "乘法要先算，先算45+55=100再乘2就错了。",
+     "source_question_id": 1062,
+     "seed_key": "can-quiz-m-hunhe-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "角的度量",
+     "question": "下面哪个角是钝角？（ ）",
+     "options": [
+      "85°",
+      "90°",
+      "95°",
+      "180°"
+     ],
+     "answer_index": 2,
+     "explanation": "钝角大于90°、小于180°，95°是钝角。",
+     "error_analysis": "90°是直角，180°是平角，都不是钝角。",
+     "source_question_id": 1069,
+     "seed_key": "can-quiz-m-jiao-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "角的度量",
+     "question": "钟面上3时整，时针和分针组成的角是（ ）。",
+     "options": [
+      "锐角",
+      "直角",
+      "钝角",
+      "平角"
+     ],
+     "answer_index": 1,
+     "explanation": "3时整时针指3、分针指12，两针之间是90°，是直角。",
+     "error_analysis": "钟面一圈360°，相邻两个数字之间30°，3格就是90°。",
+     "source_question_id": 1039,
+     "seed_key": "can-quiz-m-jiao-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "角的度量",
+     "question": "用一副三角尺把90°的角和45°的角拼在一起，拼成的角是（ ）。",
+     "options": [
+      "120°",
+      "125°",
+      "135°",
+      "145°"
+     ],
+     "answer_index": 2,
+     "explanation": "90°+45°=135°。",
+     "error_analysis": "三角尺的角有90°、60°、45°、30°，先认清拼的是哪两个角再相加。",
+     "source_question_id": 1017,
+     "seed_key": "can-quiz-m-jiao-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "平行四边形和梯形",
+     "question": "只有一组对边平行的四边形是（ ）。",
+     "options": [
+      "平行四边形",
+      "梯形",
+      "长方形",
+      "正方形"
+     ],
+     "answer_index": 1,
+     "explanation": "梯形只有一组对边平行；平行四边形、长方形、正方形都有两组对边平行。",
+     "error_analysis": "记清定义：梯形是“只有一组”，平行四边形是“两组”。",
+     "source_question_id": 1040,
+     "seed_key": "can-quiz-m-sixing-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "平行四边形和梯形",
+     "question": "下面说法正确的是（ ）。",
+     "options": [
+      "平行四边形的对边不相等",
+      "等腰梯形的两腰相等",
+      "梯形的两组对边都平行",
+      "平行四边形的对角不相等"
+     ],
+     "answer_index": 1,
+     "explanation": "等腰梯形的两腰相等；平行四边形对边相等、对角相等。",
+     "error_analysis": "判断题逐句看，漏看“只有”“直线外”这类词最容易判错。",
+     "source_question_id": 1067,
+     "seed_key": "can-quiz-m-sixing-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "平行四边形和梯形",
+     "question": "两条平行线之间的距离是（ ）。",
+     "options": [
+      "任意一条线段的长度",
+      "垂线段的长度",
+      "斜线段的长度",
+      "最长线段的长度"
+     ],
+     "answer_index": 1,
+     "explanation": "平行线之间的距离是它们之间垂线段的长度，处处相等。",
+     "error_analysis": "不是随便一条线段，必须是垂直的那条。",
+     "source_question_id": 1040,
+     "seed_key": "can-quiz-m-sixing-3"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "筛选有用信息",
+     "question": "小华买了3本笔记本，每本8元，又买了一支5元的钢笔，付给售货员50元。求买笔记本花了多少钱，用到的信息是（ ）。",
+     "options": [
+      "3本和每本8元",
+      "5元和50元",
+      "3本和50元",
+      "每本8元和5元"
+     ],
+     "answer_index": 0,
+     "explanation": "笔记本总价=3×8=24元，只用到3本和每本8元，钢笔和付的钱与这问无关。",
+     "error_analysis": "先看清问题问什么，再挑信息，无关的信息不要选。",
+     "source_question_id": 1026,
+     "seed_key": "can-quiz-m-shaixuan-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "筛选有用信息",
+     "question": "甲、乙两地相距360千米，一辆汽车上午行了140千米，休息20分钟后，下午又行了3小时到达。求下午的速度，用到的信息是（ ）。",
+     "options": [
+      "360千米、140千米、3小时",
+      "360千米、20分钟、3小时",
+      "140千米、20分钟、3小时",
+      "360千米、140千米、20分钟"
+     ],
+     "answer_index": 0,
+     "explanation": "下午路程=360-140=220千米，速度=220÷3，用到360、140和3小时；休息的20分钟无关。",
+     "error_analysis": "休息时间是干扰信息；下午路程要先用全程减去上午行的。",
+     "source_question_id": 1041,
+     "seed_key": "can-quiz-m-shaixuan-2"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "乘法交换律和结合律",
+     "question": "25×37×4 用简便方法算，结果是（ ）。",
+     "options": [
+      "370",
+      "3700",
+      "925",
+      "1000"
+     ],
+     "answer_index": 1,
+     "explanation": "先算25×4=100，再算100×37=3700。",
+     "error_analysis": "看到25先找4，看到125先找8，凑成整百整千再乘。",
+     "source_question_id": 1066,
+     "seed_key": "can-quiz-m-jiaohuan-1"
+    },
+    {
+     "subject": "数学",
+     "knowledge_point": "乘法交换律和结合律",
+     "question": "125×8×9 的结果是（ ）。",
+     "options": [
+      "900",
+      "8000",
+      "9000",
+      "10000"
+     ],
+     "answer_index": 2,
+     "explanation": "125×8=1000，1000×9=9000。",
+     "error_analysis": "算完125×8=1000别停，还要再乘9，抄答案时0别漏。",
+     "source_question_id": 1066,
+     "seed_key": "can-quiz-m-jiaohuan-2"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "易错字辨析",
+     "question": "“结账”的“账”是什么偏旁？（ ）",
+     "options": [
+      "巾字旁",
+      "贝字旁",
+      "扌字旁",
+      "土字旁"
+     ],
+     "answer_index": 1,
+     "explanation": "账是贝字旁，和钱有关；帐是巾字旁，如蚊帐。",
+     "error_analysis": "和钱有关的字多是贝字旁，结账、账单都用贝字旁的账。",
+     "source_question_id": 1070,
+     "seed_key": "can-quiz-c-yicuo-1"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "易错字辨析",
+     "question": "下面词语书写正确的一组是（ ）。",
+     "options": [
+      "堤纲、帐单",
+      "提纲、账单",
+      "提纲、帐单",
+      "堤纲、账单"
+     ],
+     "answer_index": 1,
+     "explanation": "提是扌字旁，提纲；账是贝字旁，账单。",
+     "error_analysis": "堤是土字旁，和堤坝有关；帐是巾字旁。靠偏旁想意思。",
+     "source_question_id": 1072,
+     "seed_key": "can-quiz-c-yicuo-2"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "易错字辨析",
+     "question": "下面词语书写正确的是（ ）。",
+     "options": [
+      "终合",
+      "综合",
+      "综和",
+      "终和"
+     ],
+     "answer_index": 1,
+     "explanation": "综合：综是纟字旁，合是合起来。",
+     "error_analysis": "综和终读音、意思都不同，写之前先想词语的意思。",
+     "source_question_id": 1073,
+     "seed_key": "can-quiz-c-yicuo-3"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "拼音与声调",
+     "question": "加点字读音有错误的一项是（ ）。",
+     "options": [
+      "隐藏（yǐn）",
+      "挖掘（jué）",
+      "丝毫（háo）",
+      "搜索（suō）"
+     ],
+     "answer_index": 3,
+     "explanation": "搜索的“搜”读sōu，不读suō。",
+     "error_analysis": "逐个读一遍再选，骤读zhòu、搜读sōu这类字最容易读错。",
+     "source_question_id": 1076,
+     "seed_key": "can-quiz-c-pinyin-1"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "拼音与声调",
+     "question": "“吟咏”的正确读音是（ ）。",
+     "options": [
+      "yín yǒng",
+      "yǐn yǒng",
+      "yín yòng",
+      "yǐn yòng"
+     ],
+     "answer_index": 0,
+     "explanation": "吟读yín（第二声），咏读yǒng（第三声）。",
+     "error_analysis": "声调要逐字确认，吟是第二声不是第三声。",
+     "source_question_id": 1078,
+     "seed_key": "can-quiz-c-pinyin-2"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "多音字",
+     "question": "“他在朋友家住了一宿”中，“宿”的读音是（ ）。",
+     "options": [
+      "sù",
+      "xiǔ",
+      "xiù",
+      "shǔ"
+     ],
+     "answer_index": 1,
+     "explanation": "一宿（一夜）的宿读xiǔ；宿舍的宿读sù。",
+     "error_analysis": "多音字看词语：一宿读xiǔ，宿舍读sù，星宿读xiù。",
+     "source_question_id": 1079,
+     "seed_key": "can-quiz-c-duoyin-1"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "多音字",
+     "question": "“星宿”中“宿”的读音是（ ）。",
+     "options": [
+      "sù",
+      "xiǔ",
+      "xiù",
+      "sū"
+     ],
+     "answer_index": 2,
+     "explanation": "星宿的宿读xiù。",
+     "error_analysis": "同一个字在不同词里读音不同，先想它组成的词。",
+     "source_question_id": 1079,
+     "seed_key": "can-quiz-c-duoyin-2"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "古诗默写",
+     "question": "《暮江吟》中“一道残阳铺水中”的下一句是（ ）。",
+     "options": [
+      "半江瑟瑟半江红",
+      "可怜九月初三夜",
+      "露似真珠月似弓",
+      "江水悠悠向东流"
+     ],
+     "answer_index": 0,
+     "explanation": "原诗：一道残阳铺水中，半江瑟瑟半江红。",
+     "error_analysis": "默写时按顺序背，写完逐字检查，别把“夜”写成“月”。",
+     "source_question_id": 1080,
+     "seed_key": "can-quiz-c-gushi-1"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "古诗默写",
+     "question": "“露似真珠月似弓”把什么比作弓？（ ）",
+     "options": [
+      "露珠",
+      "月亮",
+      "江水",
+      "残阳"
+     ],
+     "answer_index": 1,
+     "explanation": "露似真珠是把露珠比作珍珠，月似弓是把弯月比作弓。",
+     "error_analysis": "“似”前面的事物是被比的，后面的是喻体。",
+     "source_question_id": 1080,
+     "seed_key": "can-quiz-c-gushi-2"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "生字书写",
+     "question": "gé bì 的正确写法是（ ）。",
+     "options": [
+      "隔壁",
+      "隔璧",
+      "膈壁",
+      "隔臂"
+     ],
+     "answer_index": 0,
+     "explanation": "隔壁：隔加壁，两个字都要写全。",
+     "error_analysis": "看拼音写词语先数音节，两个音节写两个字，别漏字。",
+     "source_question_id": 1077,
+     "seed_key": "can-quiz-c-shengzi-1"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "生字书写",
+     "question": "下面词语书写正确的是（ ）。",
+     "options": [
+      "驾使",
+      "加驶",
+      "驾驶",
+      "驾史"
+     ],
+     "answer_index": 2,
+     "explanation": "驾驶：驾是加字头下加马，驶是马字旁加史。",
+     "error_analysis": "生字拆部件记：驾=加+马，驶=马+史。",
+     "source_question_id": 1074,
+     "seed_key": "can-quiz-c-shengzi-2"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "阅读判断",
+     "question": "活动规则：每人只能参加一个项目，要按顺序参加。小明参加完跳绳，又去参加踢毽子。他的做法（ ）。",
+     "options": [
+      "符合规定",
+      "不符合规定",
+      "看老师安排",
+      "参加得越多越好"
+     ],
+     "answer_index": 1,
+     "explanation": "规则是每人只能参加一个项目，小明参加了两个，不符合规定。",
+     "error_analysis": "判断前先把规则逐条对一遍，漏看一条就会判错。",
+     "source_question_id": 937,
+     "seed_key": "can-quiz-c-yuedu-1"
+    },
+    {
+     "subject": "语文",
+     "knowledge_point": "阅读判断",
+     "question": "图书馆开放时间：周一到周五8:00—17:00，周六9:00—12:00，周日闭馆。说法正确的是（ ）。",
+     "options": [
+      "周日上午可以借书",
+      "周六下午可以借书",
+      "周三下午4点可以借书",
+      "周一早上7点可以借书"
+     ],
+     "answer_index": 2,
+     "explanation": "周三在周一到周五内，下午4点在8:00—17:00之间，可以借书。",
+     "error_analysis": "把每个选项的星期和时间都对到开放表上再判断。",
+     "source_question_id": 937,
+     "seed_key": "can-quiz-c-yuedu-2"
+    }
+   ]
+  }
+ }
+}

@@ -1490,6 +1490,49 @@ CREATE TABLE IF NOT EXISTS assistant_wrong_question_requests (
   created_by TEXT NOT NULL DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
+-- 孩子端空间同款界面（2026-12-13 Tristan 定：孩子用的界面和 Muse 错题空间
+-- 一模一样）：知识库/题库内容从两个空间迁移进来，按 profile 区分；
+-- seed_key 幂等导入（INSERT OR IGNORE），不覆盖已有内容与练习记录。
+CREATE TABLE IF NOT EXISTS child_knowledge_library (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  subject TEXT NOT NULL, section TEXT NOT NULL,
+  section_label TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '', payload TEXT NOT NULL DEFAULT '{}',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  seed_key TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE(profile_id, seed_key)
+);
+CREATE TABLE IF NOT EXISTS child_quiz_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  subject TEXT NOT NULL, knowledge_point TEXT NOT NULL DEFAULT '',
+  question TEXT NOT NULL, options TEXT NOT NULL DEFAULT '[]',
+  answer_index INTEGER NOT NULL DEFAULT 0,
+  explanation TEXT NOT NULL DEFAULT '', error_analysis TEXT NOT NULL DEFAULT '',
+  source_question_id TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  seed_key TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  UNIQUE(profile_id, seed_key)
+);
+CREATE TABLE IF NOT EXISTS child_quiz_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  user_id INTEGER, mode TEXT NOT NULL DEFAULT '',
+  total INTEGER NOT NULL DEFAULT 0, correct INTEGER NOT NULL DEFAULT 0,
+  wrong_item_ids TEXT NOT NULL DEFAULT '[]',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+CREATE TABLE IF NOT EXISTS child_quiz_history (
+  profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  item_id INTEGER NOT NULL REFERENCES child_quiz_items(id),
+  last_correct INTEGER, attempts INTEGER NOT NULL DEFAULT 0,
+  correct_count INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+  PRIMARY KEY(profile_id, item_id)
+);
 """
 
 
@@ -2019,6 +2062,53 @@ with conn() as _c:  # 部署重启即生效：老库已有家长账号时补建�
     _seed_child_accounts(_c)
 
 
+# 孩子端知识库/题库种子（2026-12-13 从彤彤/灿灿 Muse 空间迁移，内容一致）：
+# seed_child_space.json 按 profile 分，INSERT OR IGNORE 幂等导入，
+# 已有内容与练习记录（attempts/history 独立表）绝不覆盖。
+def _seed_child_space(c):
+    path = BASE / "seed_child_space.json"
+    if not path.exists():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return
+    for pid_s, pack in (data.get("profiles") or {}).items():
+        try:
+            pid = int(pid_s)
+        except (TypeError, ValueError):
+            continue
+        if not c.execute("SELECT 1 FROM profiles WHERE id=?", (pid,)).fetchone():
+            continue
+        for i, e in enumerate(pack.get("library") or []):
+            c.execute(
+                "INSERT OR IGNORE INTO child_knowledge_library"
+                " (profile_id, subject, section, section_label, title, payload,"
+                "  sort_order, seed_key) VALUES (?,?,?,?,?,?,?,?)",
+                (pid, e.get("subject", ""), e.get("section", ""),
+                 e.get("section_label", ""), e.get("title", ""),
+                 json.dumps(e.get("payload") or {}, ensure_ascii=False),
+                 i, e.get("seed_key") or f"lib-{i}"))
+        for i, q in enumerate(pack.get("quiz") or []):
+            c.execute(
+                "INSERT OR IGNORE INTO child_quiz_items"
+                " (profile_id, subject, knowledge_point, question, options,"
+                "  answer_index, explanation, error_analysis,"
+                "  source_question_id, sort_order, seed_key)"
+                " VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                (pid, q.get("subject", ""), q.get("knowledge_point", ""),
+                 q.get("question", ""),
+                 json.dumps(q.get("options") or [], ensure_ascii=False),
+                 int(q.get("answer_index") or 0), q.get("explanation", ""),
+                 q.get("error_analysis", ""),
+                 str(q.get("source_question_id") or ""), i,
+                 q.get("seed_key") or f"quiz-{i}"))
+
+
+with conn() as _c:
+    _seed_child_space(_c)
+
+
 def _utcnow():
     return datetime.now(timezone.utc)
 
@@ -2076,6 +2166,7 @@ _CHILD_GET_EXACT = {
     "/api/knowledge-points/library", "/api/knowledge-points/library/meta",
     "/api/admin/manage/overview", "/api/admin/manage/questions",
     "/api/admin/manage/stats", "/api/admin/manage/knowledge-points",
+    "/api/child/home",
 }
 _CHILD_GET_PATTERNS = (
     re.compile(r"^/static/.+"),
@@ -2087,6 +2178,7 @@ _CHILD_GET_PATTERNS = (
 _CHILD_POST_EXACT = {
     "/api/auth/logout", "/api/auth/change-password", "/api/reviews",
     "/api/review/start", "/api/review/finish", "/api/review/answer",
+    "/api/child/quiz/answer", "/api/child/quiz/attempt",
 }
 _CHILD_POST_PATTERNS = (re.compile(r"^/api/questions/\d+/ask$"),)
 # 首次登录未改密时只能走的路径
@@ -2540,6 +2632,205 @@ def list_subjects(profile: int | None = None):
         prof = get_profile(c, profile)
         return {"profile": profile, "grade": prof["grade"],
                 "subjects": profile_subjects(prof)}
+
+
+# ---------- 孩子端空间同款界面（2026-12-13 Tristan 定） ----------
+# 六菜单：总览、已录入错题、复习、错因与知识点、题库、知识库，与 Muse
+# 错题空间一模一样。错题/统计/复习用库里孩子自己的数据；知识库/题库从
+# 空间迁移存 child_knowledge_library / child_quiz_items。孩子账号只能看
+# 自己（中间件白名单 + 这里再按绑定 profile 强制），家长可带 profile 查看。
+def _child_pid(request: Request, profile: int | None) -> int:
+    user = current_user(request)
+    pid = user.get("profile_id")
+    if pid is not None:
+        if profile is not None and profile != pid:
+            raise HTTPException(403, "只能查看自己的内容")
+        return pid
+    if profile is None:
+        raise HTTPException(400, "缺少 profile")
+    return profile
+
+
+@app.get("/api/child/home")
+def child_home(request: Request, profile: int | None = None):
+    pid = _child_pid(request, profile)
+    today = date.today().isoformat()
+    with conn() as c:
+        prof = get_profile(c, pid)
+        rows = [row2dict(r) for r in c.execute(
+            "SELECT * FROM questions WHERE profile_id=? AND deleted_at IS NULL"
+            " ORDER BY created_at DESC, id DESC", (pid,))]
+        stored = [q for q in rows if q.get("collection_status") == "collected"]
+        wrong = [q for q in stored if q.get("is_wrong") is True]
+        # 知识点：卡上 knowledge_points + topic_knowledge_points 合并去重
+        def _kps(q):
+            out = []
+            for k in (q.get("knowledge_points") or []) + \
+                    (q.get("topic_knowledge_points") or []):
+                if k and k not in out:
+                    out.append(k)
+            return out
+
+        def _img(q):
+            figs = q.get("figure_images") or []
+            rel = (figs[0] if figs else "") or q.get("source_image") or \
+                q.get("original_image") or ""
+            return f"/uploads/{rel}" if rel else ""
+
+        wrong_cards = [{
+            "question_id": q["id"], "subject": q.get("subject", ""),
+            "question_text": q.get("question_text", ""),
+            "options": q.get("options") or [],
+            "student_answer": q.get("student_answer", ""),
+            "correct_answer": q.get("correct_answer", ""),
+            "error_reason": q.get("error_reason", ""),
+            "error_type": q.get("error_type", ""),
+            "explanation": q.get("explanation", ""),
+            "knowledge_points": _kps(q),
+            "collected_at": q.get("collected_at") or q.get("created_at", ""),
+            "stage": q.get("interval_stage") or 0,
+            "next_review_date": q.get("next_review_date") or "",
+            "image_url": _img(q),
+        } for q in wrong]
+        subjects = []
+        for s in profile_subjects(prof):
+            srows = [q for q in rows if q.get("subject") == s]
+            swrong = [q for q in wrong if q.get("subject") == s]
+            if not srows and not swrong:
+                continue
+            et, kp = {}, {}
+            for q in swrong:
+                if q.get("error_type"):
+                    et[q["error_type"]] = et.get(q["error_type"], 0) + 1
+                for k in _kps(q):
+                    kp[k] = kp.get(k, 0) + 1
+            subjects.append({
+                "subject": s, "total": len(srows), "wrong": len(swrong),
+                "stored": len([q for q in stored if q.get("subject") == s]),
+                "error_types": [{"type": k, "count": v} for k, v in
+                                sorted(et.items(), key=lambda x: -x[1])],
+                "knowledge_points": [{"name": k, "count": v} for k, v in
+                                     sorted(kp.items(), key=lambda x: -x[1])],
+            })
+        due = [q for q in wrong
+               if q.get("mastery_status") == "learning"
+               and (q.get("next_review_date") or "9999") <= today]
+        stages = [{"stage": i, "count": len(
+            [q for q in wrong if (q.get("interval_stage") or 0) == i])}
+            for i in range(7)]
+        library = []
+        for r in c.execute(
+                "SELECT * FROM child_knowledge_library WHERE profile_id=?"
+                " ORDER BY sort_order, id", (pid,)):
+            d = dict(r)
+            try:
+                d["payload"] = json.loads(d["payload"] or "{}")
+            except json.JSONDecodeError:
+                d["payload"] = {}
+            library.append(d)
+        hist = {r["item_id"]: dict(r) for r in c.execute(
+            "SELECT * FROM child_quiz_history WHERE profile_id=?", (pid,))}
+        quiz = []
+        for r in c.execute(
+                "SELECT * FROM child_quiz_items WHERE profile_id=?"
+                " ORDER BY sort_order, id", (pid,)):
+            d = dict(r)
+            d["options"] = _json_str_list(d.get("options"))
+            d.pop("answer_index", None)  # 答案不下发，判分走服务端
+            h = hist.get(d["id"]) or {}
+            d["last_correct"] = (None if h.get("last_correct") is None
+                                 else bool(h["last_correct"]))
+            d["attempts"] = h.get("attempts") or 0
+            d["correct_count"] = h.get("correct_count") or 0
+            quiz.append(d)
+        attempts = [dict(r) for r in c.execute(
+            "SELECT * FROM child_quiz_attempts WHERE profile_id=?"
+            " ORDER BY id DESC LIMIT 20", (pid,))]
+        return {
+            "profile": profile_out(prof),
+            "overview": {
+                "total_cards": len(rows), "stored_cards": len(stored),
+                "wrong": len(wrong),
+                "correct": len([q for q in stored if q.get("is_wrong") is False]),
+                "undecided": len([q for q in stored if q.get("is_wrong") is None]),
+                "mastered": len([q for q in stored
+                                 if q.get("mastery_status") == "mastered"]),
+                "due_count": len(due),
+            },
+            "subjects": subjects,
+            "wrong_cards": wrong_cards,
+            "review": {
+                "due_count": len(due),
+                "mastered": len([q for q in stored
+                                 if q.get("mastery_status") == "mastered"]),
+                "stages": stages,
+                "due_items": [wc for wc in wrong_cards
+                              if wc["question_id"] in {q["id"] for q in due}],
+            },
+            "knowledge_library": library,
+            "quiz": quiz,
+            "quiz_attempts": attempts,
+        }
+
+
+class ChildQuizAnswerBody(BaseModel):
+    item_id: int
+    selected_index: int  # 原始选项下标（前端打乱后映射回原始下标）
+    profile: int | None = None
+
+
+@app.post("/api/child/quiz/answer")
+def child_quiz_answer(request: Request, body: ChildQuizAnswerBody):
+    pid = _child_pid(request, body.profile)
+    with conn() as c:
+        item = c.execute(
+            "SELECT * FROM child_quiz_items WHERE id=? AND profile_id=?",
+            (body.item_id, pid)).fetchone()
+        if not item:
+            raise HTTPException(404, "题目不存在")
+        options = _json_str_list(item["options"])
+        correct = body.selected_index == item["answer_index"]
+        c.execute(
+            "INSERT INTO child_quiz_history"
+            " (profile_id, item_id, last_correct, attempts, correct_count,"
+            "  updated_at) VALUES (?,?,?,1,?,datetime('now','localtime'))"
+            " ON CONFLICT(profile_id, item_id) DO UPDATE SET"
+            " last_correct=excluded.last_correct,"
+            " attempts=child_quiz_history.attempts+1,"
+            " correct_count=child_quiz_history.correct_count+excluded.correct_count,"
+            " updated_at=excluded.updated_at",
+            (pid, body.item_id, 1 if correct else 0, 1 if correct else 0))
+        return {"correct": correct,
+                "answer_index": item["answer_index"],
+                "correct_answer": (options[item["answer_index"]]
+                                   if 0 <= item["answer_index"] < len(options)
+                                   else ""),
+                "explanation": item["explanation"],
+                "error_analysis": item["error_analysis"]}
+
+
+class ChildQuizAttemptBody(BaseModel):
+    mode: str = ""
+    total: int = 0
+    correct: int = 0
+    wrong_item_ids: list[int] = []
+    profile: int | None = None
+
+
+@app.post("/api/child/quiz/attempt")
+def child_quiz_attempt(request: Request, body: ChildQuizAttemptBody):
+    pid = _child_pid(request, body.profile)
+    user = current_user(request)
+    with conn() as c:
+        cur = c.execute(
+            "INSERT INTO child_quiz_attempts"
+            " (profile_id, user_id, mode, total, correct, wrong_item_ids)"
+            " VALUES (?,?,?,?,?,?)",
+            (pid, user["id"], body.mode[:100], max(0, body.total),
+             max(0, min(body.correct, body.total)),
+             json.dumps(body.wrong_item_ids)))
+        return {"id": cur.lastrowid, "profile_id": pid,
+                "total": body.total, "correct": body.correct}
 
 
 @app.get("/api/stats")

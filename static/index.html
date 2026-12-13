@@ -167,6 +167,24 @@ label.req::after{content:" *";color:#B42318;font-weight:700}
   button{min-height:44px}
 }
 body.child-mode [onclick*="openEdit"],body.child-mode [onclick*="mgDel"],body.child-mode [onclick*="mgBatch"],body.child-mode [onclick*="openPrintPreview"],body.child-mode [onclick*="toggleDraftEdit"],body.child-mode [onchange*="mgToggle"],body.child-mode #mg-batch-all,body.child-mode #mg-batch-count{display:none!important}
+/* 孩子端空间同款（2026-12-13）：六菜单分区、绿系、学科筛选胶囊、题库选项 */
+.child-chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
+.child-chip{background:#EEF2E6;color:#344054;border:1px solid #D9E2C8;border-radius:999px;padding:6px 14px;min-height:34px;font-size:13px}
+.child-chip.on{background:#15803d;color:#fff;border-color:#15803d;font-weight:600}
+.child-chip:hover{background:#DCFCE7}.child-chip.on:hover{background:#166534}
+.child-bar-row{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px dashed #E7E5D9}
+.child-bar-row:last-child{border-bottom:0}
+.child-bar-row .bar{flex:1}
+.child-opt{display:block;width:100%;text-align:left;background:#fff;color:#344054;border:1px solid #D0D5DD;border-radius:10px;padding:11px 14px;margin:8px 0;min-height:44px}
+.child-opt:hover{background:#F0FDF4}
+.child-opt.right{background:#DCFCE7;border-color:#15803d;color:#14532d;font-weight:600}
+.child-opt.wrong{background:#FEE2E2;border-color:#B42318;color:#7A271A}
+.child-opt:disabled{opacity:1;cursor:default}
+.child-img{max-width:100%;border-radius:8px;cursor:zoom-in;margin-top:8px}
+#child-img-viewer{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:200;display:none;overflow:hidden;touch-action:none}
+#child-img-viewer img{position:absolute;left:50%;top:50%;max-width:none;transform-origin:center;user-select:none;-webkit-user-drag:none}
+#child-img-viewer .civ-bar{position:absolute;top:0;left:0;right:0;display:flex;justify-content:flex-end;gap:8px;padding:12px;z-index:2}
+#child-img-viewer .civ-bar button{background:rgba(255,255,255,.15);color:#fff;min-width:44px}
 </style></head><body>
 <aside>
 <div class="aside-head">
@@ -204,6 +222,11 @@ body.child-mode [onclick*="openEdit"],body.child-mode [onclick*="mgDel"],body.ch
        只显示这次新识别的卡，已入库的旧卡不显示、去错题管理看。
        识别结果出来后顶部错题录入卡片隐藏（2026-12-05 19:40 Tristan 定），
        取消录入或录入完成回首页时再出现。 -->
+  <!-- 孩子端空间同款界面（2026-12-13 Tristan 定：孩子用的界面和空间一模一样）：
+       六菜单总览/已录入错题/复习/错因与知识点/题库/知识库，孩子账号登录后
+       只显示这一套，家长界面不变。 -->
+  <section id="sec-child" style="display:none"></section>
+  <div id="child-img-viewer"></div>
   <section id="sec-home">
     <div class="card" id="entry-card">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
@@ -682,7 +705,7 @@ function showSubject(sub){ if(!curSubjects.includes(sub)) sub=curSubjects[0]||'�
   setSec('sec-subject','block'); setTitle(sub);
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.subject===sub));
   loadSubject(sub); window.scrollTo(0,0); }
-function show(s){ if(window.ME&&window.ME.profile_id&&(s==='home'||s==='settings')) s='review';
+function show(s){ if(window.ME&&window.ME.profile_id){ if(window.CHILD) childShow(window.CHILD.ui.section||'overview'); return; }
   if(curSubjects.includes(s)){ showSubject(s); return; }
   closeSubjectDrop(); closeProfileDrop(); const _sb=$('subject-drop-btn'); if(_sb){ _sb.textContent='学科 ▾'; _sb.classList.remove('on'); }
   setAddBtn(false);
@@ -701,10 +724,7 @@ async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
   $('me-name').textContent=me.username;
   if(me.must_change_password){ location.href='/change-password'; return; }
   if(me.profile_id){ document.body.classList.add('child-mode');
-    document.querySelectorAll('aside nav a').forEach(a=>{
-      if(a.dataset.page==='home'||a.dataset.page==='settings') a.style.display='none';
-      if(a.dataset.page==='manage') a.textContent='我的错题'; });
-    show('review'); }
+    initChildApp(me); return; }
   // 2026-12-03 Tristan 定：设置页只留 LLM 设置 + 提示词设置；孩子管理入口
   // 曾隐藏（卡片和 loadKids/saveKid 等函数都留着；2026-12-03 23:13 Tristan
   // 让找回来：卡片恢复显示，loadSettings 里调 loadKids；用户管理入口
@@ -2465,5 +2485,263 @@ async function loadVersion(){ try{ const r=await fetch('/api/health'); const h=a
   const t=`错题轻记 v${h.version} · 发布于 ${h.released_at}`;
   const f=$('version-line'); if(f) f.textContent=t;
   const s=$('version-line-settings'); if(s) s.textContent=t; }catch(e){} }
+// ---------- 孩子端空间同款界面（2026-12-13 Tristan 定） ----------
+// 六菜单：总览、已录入错题、复习、错因与知识点、题库、知识库，与 Muse
+// 错题空间一模一样；当前板块/筛选持久化，刷新停在原地不自动跳转。
+const CHILD_MENUS=[['overview','总览'],['wrong','已录入错题'],['review','复习'],
+  ['errors','错因与知识点'],['quiz','题库'],['library','知识库']];
+function childUiLoad(){ try{ return JSON.parse(localStorage.getItem('wq-child-ui')||'{}'); }catch(e){ return {}; } }
+function childUiSave(){ try{ localStorage.setItem('wq-child-ui',JSON.stringify(window.CHILD.ui)); }catch(e){} }
+async function initChildApp(me){
+  pid=me.profile_id; savePid();
+  document.querySelector('aside h1').textContent='📗 '+(me.username||'')+'错题空间';
+  document.querySelector('aside h1').onclick=()=>childShow('overview');
+  const nav=document.querySelector('aside nav');
+  nav.innerHTML=CHILD_MENUS.map(([k,t])=>`<a data-child-page="${k}" onclick="childShow('${k}')">${t}</a>`).join('');
+  for(const x of Object.keys(TITLES)) setSec('sec-'+x,'none');
+  setSec('sec-subject','none'); setSec('sec-manage','none'); setSec('sec-manage-detail','none');
+  setSec('sec-child','block');
+  const ui=Object.assign({section:'overview',wrongSubject:'全部',reviewSubject:'全部',
+    errSubject:'全部',quizSubject:'全部',libSubject:'',libSection:'concepts',expanded:[]},childUiLoad());
+  if(!CHILD_MENUS.some(([k])=>k===ui.section)) ui.section='overview';
+  window.CHILD={me,ui,data:null,quizRound:null};
+  $('sec-child').innerHTML='<div class="card">加载中…</div>';
+  try{ window.CHILD.data=await api('/api/child/home'); }
+  catch(e){ $('sec-child').innerHTML=`<div class="card"><p class="warn">${esc(e.message)}</p></div>`; return; }
+  childShow(ui.section);
+}
+function childShow(sec){
+  const C=window.CHILD; if(!C||!C.data) return;
+  C.ui.section=sec; childUiSave();
+  document.querySelectorAll('aside nav a').forEach(a=>a.classList.toggle('on',a.dataset.childPage===sec));
+  const render={overview:childOverview,wrong:childWrong,review:childReview,
+    errors:childErrors,quiz:childQuiz,library:childLibrary}[sec]||childOverview;
+  $('sec-child').innerHTML=render();
+  tex($('sec-child'));
+}
+function childChips(cur,items,fn){
+  return `<div class="child-chips">${items.map(s=>`<button class="child-chip${s===cur?' on':''}" onclick="${fn}('${esc(s)}')">${esc(s)}</button>`).join('')}</div>`;
+}
+function childSubjects(){ return window.CHILD.data.subjects.map(s=>s.subject); }
+function childOverview(){
+  const d=window.CHILD.data,o=d.overview;
+  const max=Math.max(1,...d.subjects.map(s=>s.total));
+  return `<div class="grid4">
+    <div class="card stat"><b>${o.total_cards}</b><span>总卡片</span></div>
+    <div class="card stat"><b>${o.stored_cards}</b><span>已入库</span></div>
+    <div class="card stat"><b>${o.wrong}</b><span>错题</span></div>
+    <div class="card stat"><b>${o.due_count}</b><span>今日待复习</span></div>
+    <div class="card stat"><b>${o.correct}</b><span>做对</span></div>
+    <div class="card stat"><b>${o.mastered}</b><span>已掌握</span></div></div>
+  <div class="card"><h3>学科分布</h3>${d.subjects.map(s=>`
+    <div class="child-bar-row"><span style="min-width:44px">${esc(s.subject)}</span>
+    <div class="bar"><i style="width:${Math.round(s.total/max*100)}%"></i></div>
+    <span class="muted">共 ${s.total} · 错 ${s.wrong} · 已入库 ${s.stored}</span></div>`).join('')||'<p class="muted">暂无数据</p>'}</div>`;
+}
+function childCardHtml(q){
+  const open=window.CHILD.ui.expanded.includes(q.question_id);
+  const head=`<div style="display:flex;justify-content:space-between;gap:8px;cursor:pointer" onclick="childToggleCard(${q.question_id})">
+    <div class="qtext">${esc(q.subject)} · #${q.question_id} ${mathHtml((q.question_text||'').slice(0,80))}</div>
+    <span class="muted">${open?'收起':'展开'}</span></div>`;
+  if(!open) return `<div class="card">${head}</div>`;
+  return `<div class="card">${head}
+    <div class="qtext" style="margin-top:10px">${mathHtml(q.question_text)}</div>
+    ${(q.options||[]).length?`<div class="opts">${q.options.map(x=>`<div>${mathHtml(x)}</div>`).join('')}</div>`:''}
+    <div class="ans-pair"><div class="ans-box wrong"><label>孩子答案</label><div>${mathHtml(q.student_answer||'（无）')}</div></div>
+    <div class="ans-box right"><label>正确答案</label><div>${mathHtml(q.correct_answer||'')}</div></div></div>
+    ${q.error_reason?`<p class="err-line"><b>错因：</b>${mathHtml(q.error_reason)}${q.error_type?`（${esc(q.error_type)}）`:''}</p>`:''}
+    ${q.explanation?`<p class="expl"><b>解析：</b>${mathHtml(q.explanation)}</p>`:''}
+    ${(q.knowledge_points||[]).length?`<div>${q.knowledge_points.map(k=>`<span class="tag">${esc(k)}</span>`).join('')}</div>`:''}
+    <p class="muted">录入 ${esc(String(q.collected_at||'').slice(0,10))} · 复习阶段 ${q.stage} · 下次复习 ${esc(q.next_review_date||'—')}</p>
+    ${q.image_url?`<img class="child-img" src="${esc(q.image_url)}" alt="错题原图" onclick="childOpenImage('${esc(q.image_url)}')">`:''}
+  </div>`;
+}
+function childToggleCard(id){
+  const u=window.CHILD.ui,i=u.expanded.indexOf(id);
+  if(i>=0) u.expanded.splice(i,1); else u.expanded.push(id);
+  childUiSave(); childShow(u.section);
+}
+function childSetWrongSubject(s){ window.CHILD.ui.wrongSubject=s; childUiSave(); childShow('wrong'); }
+function childWrong(){
+  const d=window.CHILD.data,cur=window.CHILD.ui.wrongSubject;
+  const cards=d.wrong_cards.filter(q=>cur==='全部'||q.subject===cur);
+  return childChips(cur,['全部',...childSubjects()],'childSetWrongSubject')
+    +`<p class="muted">共 ${cards.length} 道已录入错题，点卡片展开。</p>`
+    +(cards.map(childCardHtml).join('')||'<div class="card">暂无错题</div>');
+}
+function childSetReviewSubject(s){ window.CHILD.ui.reviewSubject=s; childUiSave(); childShow('review'); }
+function childReview(){
+  const d=window.CHILD.data,r=d.review,cur=window.CHILD.ui.reviewSubject;
+  const due=r.due_items.filter(q=>cur==='全部'||q.subject===cur);
+  const groups={}; due.forEach(q=>{(groups[q.subject]=groups[q.subject]||[]).push(q);});
+  return `<div class="grid4"><div class="card stat"><b>${r.due_count}</b><span>今日待复习</span></div>
+    <div class="card stat"><b>${r.mastered}</b><span>已掌握</span></div></div>
+  <div class="card"><h3>复习阶段（艾宾浩斯 1/2/4/7/15/30 天）</h3>
+    ${r.stages.map(s=>`<div class="child-bar-row"><span style="min-width:64px">阶段 ${s.stage}</span><span>${s.count} 道</span></div>`).join('')}</div>`
+    +childChips(cur,['全部',...childSubjects()],'childSetReviewSubject')
+    +(Object.keys(groups).map(s=>`<h3 style="color:#14532d">${esc(s)}（${groups[s].length}）</h3>`+groups[s].map(childCardHtml).join('')).join('')
+      ||'<div class="card">今天没有待复习的错题 🎉</div>');
+}
+function childSetErrSubject(s){ window.CHILD.ui.errSubject=s; childUiSave(); childShow('errors'); }
+function childErrors(){
+  const d=window.CHILD.data,cur=window.CHILD.ui.errSubject;
+  const subs=d.subjects.filter(s=>cur==='全部'||s.subject===cur);
+  const bars=(items,label)=>items.length?items.map(x=>{
+    const max=Math.max(...items.map(y=>y.count));
+    return `<div class="child-bar-row"><span style="min-width:110px">${esc(x[label])}</span>
+      <div class="bar"><i style="width:${Math.round(x.count/max*100)}%"></i></div><span>${x.count}</span></div>`;}).join('')
+    :'<p class="muted">暂无</p>';
+  return childChips(cur,['全部',...childSubjects()],'childSetErrSubject')
+    +subs.map(s=>`<div class="card"><h3>${esc(s.subject)}（错 ${s.wrong}）</h3>
+      <h4 class="settings-group">错因分布</h4>${bars(s.error_types,'type')}
+      <h4 class="settings-group">知识点分布</h4>${bars(s.knowledge_points,'name')}</div>`).join('');
+}
+// 题库：按学科→知识点，选项每轮打乱（正确答案位置每次变），立即批题、
+// 只练错题、记得分（服务端判分并入库）。
+function childShuffle(a){ const x=a.slice(); for(let i=x.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [x[i],x[j]]=[x[j],x[i]]; } return x; }
+function childSetQuizSubject(s){ window.CHILD.ui.quizSubject=s; window.CHILD.quizRound=null; childUiSave(); childShow('quiz'); }
+function childQuizStart(mode,subject,kp){
+  const d=window.CHILD.data;
+  let items=d.quiz.filter(q=>(!subject||subject==='全部'||q.subject===subject)&&(!kp||q.knowledge_point===kp));
+  if(mode==='wrong') items=items.filter(q=>q.last_correct===false);
+  if(!items.length){ alert(mode==='wrong'?'没有还错着的题':'这个范围还没有题'); return; }
+  window.CHILD.quizRound={mode:mode==='wrong'?'只练错题':(kp||subject||'全部'),
+    items:childShuffle(items).map(q=>({q,opts:childShuffle(q.options.map((t,i)=>({t,i}))),picked:null,result:null})),
+    idx:0,recorded:false};
+  childShow('quiz');
+}
+async function childQuizPick(origIdx){
+  const R=window.CHILD.quizRound,it=R.items[R.idx];
+  if(it.result) return;
+  it.picked=origIdx;
+  try{ it.result=await api('/api/child/quiz/answer',{method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({item_id:it.q.id,selected_index:origIdx})});
+    it.q.last_correct=it.result.correct;
+  }catch(e){ alert(e.message); it.picked=null; return; }
+  childShow('quiz');
+}
+function childQuizNext(){ const R=window.CHILD.quizRound; if(R.idx<R.items.length-1) R.idx++; childShow('quiz'); }
+function childQuizPrev(){ const R=window.CHILD.quizRound; if(R.idx>0) R.idx--; childShow('quiz'); }
+async function childQuizFinish(){
+  const R=window.CHILD.quizRound;
+  const done=R.items.filter(x=>x.result),right=done.filter(x=>x.result.correct).length;
+  if(!R.recorded&&done.length){ R.recorded=true;
+    try{ const a=await api('/api/child/quiz/attempt',{method:'POST',
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:R.mode,
+      total:done.length,correct:right,
+      wrong_item_ids:done.filter(x=>!x.result.correct).map(x=>x.q.id)})});
+      window.CHILD.data.quiz_attempts.unshift({id:a.id,mode:R.mode,total:done.length,correct:right,created_at:'刚刚'});
+    }catch(e){} }
+  R.finished=true; childShow('quiz');
+}
+function childQuiz(){
+  const d=window.CHILD.data,cur=window.CHILD.ui.quizSubject,R=window.CHILD.quizRound;
+  const subs=['全部',...new Set(d.quiz.map(q=>q.subject))];
+  let head=childChips(cur,subs,'childSetQuizSubject');
+  if(!R){
+    const items=d.quiz.filter(q=>cur==='全部'||q.subject===cur);
+    const wrongN=items.filter(q=>q.last_correct===false).length;
+    const kps={}; items.forEach(q=>{ const k=q.subject+' · '+q.knowledge_point;
+      kps[k]=kps[k]||{subject:q.subject,kp:q.knowledge_point,n:0}; kps[k].n++; });
+    return head+`<div class="card"><h3>题库练习（${items.length} 道）</h3>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button onclick="childQuizStart('all','${esc(cur)}','')">开始练习</button>
+      <button class="ghost" onclick="childQuizStart('wrong','${esc(cur)}','')">只练错题（${wrongN}）</button></div>
+      ${(d.quiz_attempts||[]).length?`<h4 class="settings-group">练习记录</h4>`+d.quiz_attempts.slice(0,5).map(a=>
+        `<div class="kv"><span>${esc(a.mode||'练习')}</span><span>${a.correct}/${a.total} · ${esc(String(a.created_at||'').slice(0,16))}</span></div>`).join(''):''}
+      </div><div class="card"><h3>按知识点练</h3>${Object.values(kps).map(k=>
+        `<div class="kv"><span>${esc(k.subject)} · ${esc(k.kp)}</span>
+         <span>${k.n} 道 <button class="ghost sm" onclick="childQuizStart('kp','${esc(k.subject)}','${esc(k.kp)}')">练</button></span></div>`).join('')||'<p class="muted">暂无题目，批到错题后自动补充</p>'}</div>`;
+  }
+  const done=R.items.filter(x=>x.result),right=done.filter(x=>x.result.correct).length;
+  if(R.finished){
+    return head+`<div class="card" style="text-align:center"><h3>本轮完成</h3>
+      <p style="font-size:28px;color:#14532d"><b>${right} / ${done.length}</b></p>
+      <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
+      <button onclick="childQuizStart('wrong','全部','')">只练错题</button>
+      <button class="ghost" onclick="window.CHILD.quizRound=null;childShow('quiz')">回题库</button></div></div>`;
+  }
+  const it=R.items[R.idx],letters='ABCD';
+  return head+`<div class="card"><p class="muted">${esc(it.q.subject)} · ${esc(it.q.knowledge_point)} · 第 ${R.idx+1}/${R.items.length} 题 · 已答 ${done.length} · 得分 ${right}</p>
+    <div class="qtext">${mathHtml(it.q.question)}</div>
+    ${it.opts.map((o,i)=>{ let cls='child-opt';
+      if(it.result){ if(o.i===it.result.answer_index) cls+=' right';
+        else if(o.i===it.picked) cls+=' wrong'; }
+      return `<button class="${cls}" ${it.result?'disabled':''} onclick="childQuizPick(${o.i})">${letters[i]}. ${mathHtml(o.t)}</button>`;}).join('')}
+    ${it.result?`<p class="${it.result.correct?'':'warn'}"><b>${it.result.correct?'答对了 ✓':'答错了 ✗'}</b> 正确答案：${mathHtml(it.result.correct_answer)}</p>
+      ${it.result.explanation?`<p class="expl"><b>正确用法/解法：</b>${mathHtml(it.result.explanation)}</p>`:''}
+      ${it.result.error_analysis?`<p class="err-line"><b>错因分析：</b>${mathHtml(it.result.error_analysis)}</p>`:''}`:''}
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <button class="ghost" onclick="childQuizPrev()" ${R.idx===0?'disabled':''}>上一题</button>
+      ${R.idx<R.items.length-1?`<button onclick="childQuizNext()">下一题</button>`
+        :`<button onclick="childQuizFinish()">完成本轮</button>`}
+      <button class="ghost" onclick="window.CHILD.quizRound=null;childShow('quiz')">退出练习</button>
+    </div></div>`;
+}
+// 知识库：每门学科一个库，核心概念/词汇、规则与方法、易错区分三区。
+function childSetLibSubject(s){ window.CHILD.ui.libSubject=s; childUiSave(); childShow('library'); }
+function childSetLibSection(s){ window.CHILD.ui.libSection=s; childUiSave(); childShow('library'); }
+function childLibEntry(e){
+  const p=e.payload||{};
+  const line=(label,v)=>v?`<p class="err-line"><b>${label}：</b>${mathHtml(String(v))}</p>`:'';
+  return `<div class="card"><h3>${mathHtml(e.title||p.title||'')}</h3>
+    ${line('讲解',p.detail)}${line('例句/例题',p.example||p.correct_example)}
+    ${line('错例',p.wrong_example)}${line('区分',p.contrast)}
+    ${line('原来错在',p.mistake)}${line('提醒',p.note)}</div>`;
+}
+function childLibrary(){
+  const d=window.CHILD.data,u=window.CHILD.ui;
+  const subs=[...new Set(d.knowledge_library.map(e=>e.subject))];
+  if(!subs.length) return '<div class="card">暂无知识积累，批到错题后自动补充</div>';
+  if(!subs.includes(u.libSubject)) u.libSubject=subs[0];
+  const secs=[['concepts','核心概念/词汇'],['rules','规则与方法'],['contrasts','易错区分']];
+  const rulesLabel=(d.knowledge_library.find(e=>e.subject===u.libSubject&&e.section==='rules')||{}).section_label;
+  const entries=d.knowledge_library.filter(e=>e.subject===u.libSubject&&e.section===u.libSection);
+  return childChips(u.libSubject,subs,'childSetLibSubject')
+    +childChips(u.libSection,secs.map(([k])=>k),'childSetLibSection')
+      .replace(/>(concepts|rules|contrasts)</g,(m,k)=>'>'+(k==='rules'&&rulesLabel?esc(rulesLabel):secs.find(([x])=>x===k)[1])+'<')
+    +(entries.map(childLibEntry).join('')||'<div class="card">这一区暂无内容，批到错题后自动补充</div>');
+}
+// 图片原图查看：点击放大、双指缩放、拖动、双击、+/- 按钮、关闭回原地。
+function childOpenImage(src){
+  const v=$('child-img-viewer');
+  v.innerHTML=`<div class="civ-bar"><button onclick="childImgZoom(1.25)">＋</button>
+    <button onclick="childImgZoom(0.8)">－</button><button id="civ-pct" onclick="childImgReset()">100%</button>
+    <button onclick="childCloseImage()">✕</button></div><img src="${esc(src)}" alt="原图">`;
+  if(v) v.style.display='block';
+  const img=v.querySelector('img');
+  window._civ={scale:1,x:0,y:0,pointers:new Map(),pinch:0};
+  const apply=()=>{ const s=window._civ;
+    if(img) img.style.transform=`translate(calc(-50% + ${s.x}px),calc(-50% + ${s.y}px)) scale(${s.scale})`;
+    const pct=$('civ-pct'); if(pct) pct.textContent=Math.round(s.scale*100)+'%'; };
+  window._civApply=apply;
+  img.onload=()=>{ const fit=Math.min(innerWidth/img.naturalWidth,innerHeight/img.naturalHeight,1);
+    if(img) img.style.width=(img.naturalWidth*fit)+'px'; apply(); };
+  v.onpointerdown=e=>{ if(e.target.closest('.civ-bar')) return;
+    v.setPointerCapture(e.pointerId);
+    window._civ.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY}); };
+  v.onpointermove=e=>{ const s=window._civ; if(!s.pointers.has(e.pointerId)) return;
+    const prev=s.pointers.get(e.pointerId);
+    s.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+    if(s.pointers.size===2){ const [a,b]=[...s.pointers.values()];
+      const dist=Math.hypot(a.x-b.x,a.y-b.y);
+      if(s.pinch) s.scale=Math.max(.2,Math.min(8,s.scale*dist/s.pinch));
+      s.pinch=dist;
+    }else{ s.x+=e.clientX-prev.x; s.y+=e.clientY-prev.y; }
+    apply(); };
+  const up=e=>{ window._civ.pointers.delete(e.pointerId); window._civ.pinch=0; };
+  v.onpointerup=up; v.onpointercancel=up;
+  v.ondblclick=e=>{ if(e.target.closest('.civ-bar')) return;
+    const s=window._civ; s.scale=s.scale>1?1:2.5; if(s.scale===1){s.x=0;s.y=0;} apply(); };
+  v.onclick=e=>{ if(e.target===v) childCloseImage(); };
+}
+function childImgZoom(f){ const s=window._civ; if(!s) return;
+  s.scale=Math.max(.2,Math.min(8,s.scale*f)); window._civApply(); }
+function childImgReset(){ const s=window._civ; if(!s) return;
+  s.scale=1; s.x=0; s.y=0; window._civApply(); }
+function childCloseImage(){ const v=$('child-img-viewer');
+  if(v){ v.style.display='none'; v.innerHTML=''; } }
+
 loadErrorTypes().finally(()=>{loadProfiles().then(()=>{loadAll();loadMe();loadVersion();});});
 </script></body></html>

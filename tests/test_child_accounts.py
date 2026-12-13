@@ -166,3 +166,92 @@ def test_seeded_child_accounts_idempotent_no_overwrite():
     # 灿灿账号存在且绑档案 2（不动他的密码）
     users = {u["username"]: u for u in admin.get("/api/admin/users").json()}
     assert users["灿灿"]["profile_id"] == 2 and users["灿灿"]["is_child"] is True
+
+
+def test_child_space_home_six_menus_own_data_only():
+    """孩子端空间同款：总览/已录入错题/复习/错因与知识点/题库/知识库
+    数据只自己的；前端六菜单文案在页面里。"""
+    q1 = _mk_question(1)
+    c, _u = _make_child(1)
+    _change(c)
+    r = c.get("/api/child/home")
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert d["profile"]["id"] == 1
+    assert d["overview"]["total_cards"] >= 1
+    assert all(s["subject"] for s in d["subjects"])
+    assert all("error_types" in s and "knowledge_points" in s
+               for s in d["subjects"])
+    assert "due_items" in d["review"] and len(d["review"]["stages"]) == 7
+    # 知识库/题库种子（空间迁移）：彤彤英语36/数学25/物理12、题库76
+    from collections import Counter
+    assert Counter(e["subject"] for e in d["knowledge_library"]) == {
+        "英语": 36, "数学": 25, "物理": 12}
+    assert Counter(q["subject"] for q in d["quiz"]) == {
+        "英语": 36, "数学": 33, "物理": 7}
+    assert all("answer_index" not in q for q in d["quiz"])  # 答案不下发
+    # 别人的档案一律 403
+    assert c.get("/api/child/home?profile=2").status_code == 403
+    # 前端六菜单 + 不自动跳转持久化
+    html = c.get("/").text
+    for label in ("总览", "已录入错题", "复习", "错因与知识点", "题库", "知识库"):
+        assert label in html
+    assert "wq-child-ui" in html and "childShuffle" in html
+
+
+def test_child_quiz_answer_grading_and_attempt_record():
+    c, _u = _make_child(2)
+    _change(c)
+    d = c.get("/api/child/home").json()
+    from collections import Counter
+    assert Counter(e["subject"] for e in d["knowledge_library"]) == {
+        "数学": 16, "语文": 12}
+    assert len(d["quiz"]) == 37
+    item = d["quiz"][0]
+    # 服务端判分：先答一个，拿到正确答案下标与讲解，再答对
+    r = c.post("/api/child/quiz/answer",
+               json={"item_id": item["id"], "selected_index": 0})
+    assert r.status_code == 200, r.text
+    res = r.json()
+    assert res["correct_answer"] and "explanation" in res
+    assert "error_analysis" in res
+    r2 = c.post("/api/child/quiz/answer", json={
+        "item_id": item["id"], "selected_index": res["answer_index"]})
+    assert r2.json()["correct"] is True
+    # 别人的题不能答
+    other = admin.get("/api/child/home?profile=1").json()["quiz"][0]
+    assert c.post("/api/child/quiz/answer", json={
+        "item_id": other["id"], "selected_index": 0}).status_code == 404
+    # 得分入库并能在 home 读回
+    r3 = c.post("/api/child/quiz/attempt", json={
+        "mode": "全部", "total": 2, "correct": 1,
+        "wrong_item_ids": [item["id"]]})
+    assert r3.status_code == 200, r3.text
+    attempts = c.get("/api/child/home").json()["quiz_attempts"]
+    assert attempts and attempts[0]["total"] == 2
+    assert attempts[0]["correct"] == 1
+
+
+def test_child_space_seed_idempotent_and_parent_unaffected():
+    with appmod.conn() as conn:
+        before = conn.execute(
+            "SELECT COUNT(*) FROM child_quiz_items").fetchone()[0]
+        lib_before = conn.execute(
+            "SELECT COUNT(*) FROM child_knowledge_library").fetchone()[0]
+        att_before = conn.execute(
+            "SELECT COUNT(*) FROM child_quiz_attempts").fetchone()[0]
+    with appmod.conn() as conn:  # 重跑种子：不重复、不覆盖练习记录
+        appmod._seed_child_space(conn)
+    with appmod.conn() as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM child_quiz_items").fetchone()[0] == before
+        assert conn.execute(
+            "SELECT COUNT(*) FROM child_knowledge_library"
+        ).fetchone()[0] == lib_before
+        assert conn.execute(
+            "SELECT COUNT(*) FROM child_quiz_attempts").fetchone()[0] == att_before
+    assert before == 76 + 37 and lib_before == 73 + 28
+    # 家长界面/接口不受影响
+    assert admin.get("/api/child/home?profile=2").status_code == 200
+    assert admin.get("/api/settings").status_code == 200
+    assert admin.get("/").status_code == 200
