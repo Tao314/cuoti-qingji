@@ -1,0 +1,4402 @@
+{
+  "books": [
+    {
+      "grade": "九年级",
+      "book": "上册",
+      "units": [
+        {
+          "unit": "Unit 1",
+          "title": "The Changing World",
+          "words": [
+            {
+              "word": "bring about",
+              "phonetic": "/brɪŋ əˈbaʊt/",
+              "pos": "phr.",
+              "meaning": "带来；引起"
+            },
+            {
+              "word": "rough",
+              "phonetic": "/rʌf/",
+              "pos": "adj.",
+              "meaning": "崎岖的"
+            },
+            {
+              "word": "be covered with",
+              "phonetic": "/bi ˈkʌvəd wɪð/",
+              "pos": "phr.",
+              "meaning": "被……覆盖"
+            },
+            {
+              "word": "sandstorm",
+              "phonetic": "/ˈsændstɔːm/",
+              "pos": "n.",
+              "meaning": "沙尘暴"
+            },
+            {
+              "word": "shortage",
+              "phonetic": "/ˈʃɔːtɪdʒ/",
+              "pos": "n.",
+              "meaning": "短缺"
+            },
+            {
+              "word": "farmland",
+              "phonetic": "/ˈfɑːmlænd/",
+              "pos": "n.",
+              "meaning": "耕地"
+            },
+            {
+              "word": "lack",
+              "phonetic": "/læk/",
+              "pos": "n./v.",
+              "meaning": "缺乏"
+            },
+            {
+              "word": "bush",
+              "phonetic": "/bʊʃ/",
+              "pos": "n.",
+              "meaning": "灌木"
+            },
+            {
+              "word": "root",
+              "phonetic": "/ruːt/",
+              "pos": "n.",
+              "meaning": "根"
+            },
+            {
+              "word": "soil",
+              "phonetic": "/sɔɪl/",
+              "pos": "n.",
+              "meaning": "土壤"
+            },
+            {
+              "word": "sandy",
+              "phonetic": "/ˈsændi/",
+              "pos": "adj.",
+              "meaning": "多沙的"
+            },
+            {
+              "word": "government",
+              "phonetic": "/ˈɡʌvənmənt/",
+              "pos": "n.",
+              "meaning": "政府"
+            },
+            {
+              "word": "support",
+              "phonetic": "/səˈpɔːt/",
+              "pos": "v./n.",
+              "meaning": "支持"
+            },
+            {
+              "word": "corn",
+              "phonetic": "/kɔːn/",
+              "pos": "n.",
+              "meaning": "玉米；谷物"
+            },
+            {
+              "word": "high-tech",
+              "phonetic": "/ˌhaɪ ˈtek/",
+              "pos": "adj.",
+              "meaning": "高科技的"
+            },
+            {
+              "word": "greenhouse",
+              "phonetic": "/ˈɡriːnhaʊs/",
+              "pos": "n.",
+              "meaning": "温室"
+            },
+            {
+              "word": "highway",
+              "phonetic": "/ˈhaɪweɪ/",
+              "pos": "n.",
+              "meaning": "公路"
+            },
+            {
+              "word": "railway",
+              "phonetic": "/ˈreɪlweɪ/",
+              "pos": "n.",
+              "meaning": "铁路"
+            },
+            {
+              "word": "attraction",
+              "phonetic": "/əˈtrækʃn/",
+              "pos": "n.",
+              "meaning": "景点；吸引力"
+            },
+            {
+              "word": "product",
+              "phonetic": "/ˈprɒdʌkt/",
+              "pos": "n.",
+              "meaning": "产品"
+            },
+            {
+              "word": "greatly",
+              "phonetic": "/ˈɡreɪtli/",
+              "pos": "adv.",
+              "meaning": "大大地"
+            },
+            {
+              "word": "socialist",
+              "phonetic": "/ˈsəʊʃəlɪst/",
+              "pos": "adj./n.",
+              "meaning": "社会主义的；社会主义者"
+            },
+            {
+              "word": "e-payment",
+              "phonetic": "/ˈiː ˌpeɪmənt/",
+              "pos": "n.",
+              "meaning": "电子支付"
+            },
+            {
+              "word": "housing",
+              "phonetic": "/ˈhaʊzɪŋ/",
+              "pos": "n.",
+              "meaning": "住房"
+            },
+            {
+              "word": "digital",
+              "phonetic": "/ˈdɪdʒɪtl/",
+              "pos": "adj.",
+              "meaning": "数字的"
+            },
+            {
+              "word": "audio",
+              "phonetic": "/ˈɔːdiəʊ/",
+              "pos": "adj.",
+              "meaning": "音频的"
+            },
+            {
+              "word": "dirt",
+              "phonetic": "/dɜːt/",
+              "pos": "n.",
+              "meaning": "泥土"
+            },
+            {
+              "word": "track",
+              "phonetic": "/træk/",
+              "pos": "n.",
+              "meaning": "小路；轨道"
+            },
+            {
+              "word": "wide",
+              "phonetic": "/waɪd/",
+              "pos": "adj.",
+              "meaning": "宽的"
+            },
+            {
+              "word": "tunnel",
+              "phonetic": "/ˈtʌnl/",
+              "pos": "n.",
+              "meaning": "隧道"
+            },
+            {
+              "word": "link",
+              "phonetic": "/lɪŋk/",
+              "pos": "n./v.",
+              "meaning": "交通路线；连接"
+            },
+            {
+              "word": "port",
+              "phonetic": "/pɔːt/",
+              "pos": "n.",
+              "meaning": "港口城市"
+            },
+            {
+              "word": "capital",
+              "phonetic": "/ˈkæpɪtl/",
+              "pos": "n.",
+              "meaning": "首都"
+            },
+            {
+              "word": "complete",
+              "phonetic": "/kəmˈpliːt/",
+              "pos": "v./adj.",
+              "meaning": "完成；完全的"
+            },
+            {
+              "word": "Kenyan",
+              "phonetic": "/ˈkenjən/",
+              "pos": "adj./n.",
+              "meaning": "肯尼亚的；肯尼亚人"
+            },
+            {
+              "word": "convenient",
+              "phonetic": "/kənˈviːniənt/",
+              "pos": "adj.",
+              "meaning": "方便的"
+            },
+            {
+              "word": "business",
+              "phonetic": "/ˈbɪznəs/",
+              "pos": "n.",
+              "meaning": "生意；商业"
+            },
+            {
+              "word": "ease",
+              "phonetic": "/iːz/",
+              "pos": "n.",
+              "meaning": "轻松；自在"
+            },
+            {
+              "word": "with ease",
+              "phonetic": "/wɪð iːz/",
+              "pos": "phr.",
+              "meaning": "轻松地"
+            },
+            {
+              "word": "lorry",
+              "phonetic": "/ˈlɒri/",
+              "pos": "n.",
+              "meaning": "卡车"
+            },
+            {
+              "word": "manager",
+              "phonetic": "/ˈmænɪdʒə(r)/",
+              "pos": "n.",
+              "meaning": "经理"
+            },
+            {
+              "word": "comment",
+              "phonetic": "/ˈkɒment/",
+              "pos": "n./v.",
+              "meaning": "评论"
+            },
+            {
+              "word": "conclusion",
+              "phonetic": "/kənˈkluːʒn/",
+              "pos": "n.",
+              "meaning": "结论；总结"
+            },
+            {
+              "word": "rail",
+              "phonetic": "/reɪl/",
+              "pos": "n.",
+              "meaning": "铁路"
+            },
+            {
+              "word": "narrow",
+              "phonetic": "/ˈnærəʊ/",
+              "pos": "adj.",
+              "meaning": "狭窄的"
+            },
+            {
+              "word": "villager",
+              "phonetic": "/ˈvɪlɪdʒə(r)/",
+              "pos": "n.",
+              "meaning": "村民"
+            },
+            {
+              "word": "the Olympics",
+              "phonetic": "/ði əˈlɪmpɪks/",
+              "pos": "phr.",
+              "meaning": "奥运会"
+            },
+            {
+              "word": "lead",
+              "phonetic": "/liːd/",
+              "pos": "v.",
+              "meaning": "带领；领先"
+            },
+            {
+              "word": "man-made",
+              "phonetic": "/ˌmæn ˈmeɪd/",
+              "pos": "adj.",
+              "meaning": "人造的"
+            },
+            {
+              "word": "miracle",
+              "phonetic": "/ˈmɪrəkl/",
+              "pos": "n.",
+              "meaning": "奇迹"
+            },
+            {
+              "word": "junior",
+              "phonetic": "/ˈdʒuːniə(r)/",
+              "pos": "adj.",
+              "meaning": "初级的；低年级的"
+            },
+            {
+              "word": "flat",
+              "phonetic": "/flæt/",
+              "pos": "n.",
+              "meaning": "公寓"
+            },
+            {
+              "word": "discussion",
+              "phonetic": "/dɪˈskʌʃn/",
+              "pos": "n.",
+              "meaning": "讨论"
+            },
+            {
+              "word": "aspect",
+              "phonetic": "/ˈæspekt/",
+              "pos": "n.",
+              "meaning": "方面"
+            },
+            {
+              "word": "Mombasa",
+              "phonetic": "/mɒmˈbɑːsə/",
+              "pos": "n.",
+              "meaning": "蒙巴萨"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 2",
+          "title": "Inspiring People",
+          "words": [
+            {
+              "word": "inspiring",
+              "phonetic": "/ɪnˈspaɪərɪŋ/",
+              "pos": "adj.",
+              "meaning": "鼓舞人心的"
+            },
+            {
+              "word": "admire",
+              "phonetic": "/ədˈmaɪə(r)/",
+              "pos": "v.",
+              "meaning": "钦佩；赞赏"
+            },
+            {
+              "word": "historian",
+              "phonetic": "/hɪˈstɔːriən/",
+              "pos": "n.",
+              "meaning": "历史学家"
+            },
+            {
+              "word": "chemist",
+              "phonetic": "/ˈkemɪst/",
+              "pos": "n.",
+              "meaning": "化学家"
+            },
+            {
+              "word": "physicist",
+              "phonetic": "/ˈfɪzɪsɪst/",
+              "pos": "n.",
+              "meaning": "物理学家"
+            },
+            {
+              "word": "hunger",
+              "phonetic": "/ˈhʌŋɡə(r)/",
+              "pos": "n.",
+              "meaning": "饥饿"
+            },
+            {
+              "word": "chemistry",
+              "phonetic": "/ˈkemɪstri/",
+              "pos": "n.",
+              "meaning": "化学"
+            },
+            {
+              "word": "drop out",
+              "phonetic": "/drɒp aʊt/",
+              "pos": "phr.",
+              "meaning": "辍学；退出"
+            },
+            {
+              "word": "calendar",
+              "phonetic": "/ˈkælɪndə(r)/",
+              "pos": "n.",
+              "meaning": "日历"
+            },
+            {
+              "word": "discovery",
+              "phonetic": "/dɪˈskʌvəri/",
+              "pos": "n.",
+              "meaning": "发现"
+            },
+            {
+              "word": "century",
+              "phonetic": "/ˈsentʃəri/",
+              "pos": "n.",
+              "meaning": "世纪"
+            },
+            {
+              "word": "wounded",
+              "phonetic": "/ˈwuːndɪd/",
+              "pos": "adj.",
+              "meaning": "受伤的"
+            },
+            {
+              "word": "British",
+              "phonetic": "/ˈbrɪtɪʃ/",
+              "pos": "adj./n.",
+              "meaning": "英国的；英国人"
+            },
+            {
+              "word": "airport",
+              "phonetic": "/ˈeəpɔːt/",
+              "pos": "n.",
+              "meaning": "机场"
+            },
+            {
+              "word": "nation",
+              "phonetic": "/ˈneɪʃn/",
+              "pos": "n.",
+              "meaning": "国家；民族"
+            },
+            {
+              "word": "spread",
+              "phonetic": "/spred/",
+              "pos": "v.",
+              "meaning": "传播"
+            },
+            {
+              "word": "disease",
+              "phonetic": "/dɪˈziːz/",
+              "pos": "n.",
+              "meaning": "疾病"
+            },
+            {
+              "word": "pioneer",
+              "phonetic": "/ˌpaɪəˈnɪə(r)/",
+              "pos": "n.",
+              "meaning": "先驱"
+            },
+            {
+              "word": "admirable",
+              "phonetic": "/ˈædmərəbl/",
+              "pos": "adj.",
+              "meaning": "令人钦佩的"
+            },
+            {
+              "word": "pyramid",
+              "phonetic": "/ˈpɪrəmɪd/",
+              "pos": "n.",
+              "meaning": "金字塔"
+            },
+            {
+              "word": "balance",
+              "phonetic": "/ˈbæləns/",
+              "pos": "n./v.",
+              "meaning": "平衡"
+            },
+            {
+              "word": "courage",
+              "phonetic": "/ˈkʌrɪdʒ/",
+              "pos": "n.",
+              "meaning": "勇气"
+            },
+            {
+              "word": "wisdom",
+              "phonetic": "/ˈwɪzdəm/",
+              "pos": "n.",
+              "meaning": "智慧"
+            },
+            {
+              "word": "live",
+              "phonetic": "/laɪv/",
+              "pos": "adj.",
+              "meaning": "现场直播的"
+            },
+            {
+              "word": "brave",
+              "phonetic": "/breɪv/",
+              "pos": "adj./v.",
+              "meaning": "勇敢的；勇敢面对"
+            },
+            {
+              "word": "necessary",
+              "phonetic": "/ˈnesəsəri/",
+              "pos": "adj.",
+              "meaning": "必要的"
+            },
+            {
+              "word": "seed",
+              "phonetic": "/siːd/",
+              "pos": "n.",
+              "meaning": "种子"
+            },
+            {
+              "word": "childhood",
+              "phonetic": "/ˈtʃaɪldhʊd/",
+              "pos": "n.",
+              "meaning": "童年"
+            },
+            {
+              "word": "dynasty",
+              "phonetic": "/ˈdɪnəsti/",
+              "pos": "n.",
+              "meaning": "朝代"
+            },
+            {
+              "word": "western",
+              "phonetic": "/ˈwestən/",
+              "pos": "adj.",
+              "meaning": "西方的；西部的"
+            },
+            {
+              "word": "region",
+              "phonetic": "/ˈriːdʒən/",
+              "pos": "n.",
+              "meaning": "区域"
+            },
+            {
+              "word": "scientific",
+              "phonetic": "/ˌsaɪənˈtɪfɪk/",
+              "pos": "adj.",
+              "meaning": "科学的"
+            },
+            {
+              "word": "biologist",
+              "phonetic": "/baɪˈɒlədʒɪst/",
+              "pos": "n.",
+              "meaning": "生物学家"
+            },
+            {
+              "word": "whole",
+              "phonetic": "/həʊl/",
+              "pos": "adj.",
+              "meaning": "整个的；全部的"
+            },
+            {
+              "word": "bank",
+              "phonetic": "/bæŋk/",
+              "pos": "n.",
+              "meaning": "银行"
+            },
+            {
+              "word": "forever",
+              "phonetic": "/fərˈevə(r)/",
+              "pos": "adv.",
+              "meaning": "永远"
+            },
+            {
+              "word": "radio",
+              "phonetic": "/ˈreɪdiəʊ/",
+              "pos": "n.",
+              "meaning": "收音机；无线电"
+            },
+            {
+              "word": "leave behind",
+              "phonetic": "/liːv bɪˈhaɪnd/",
+              "pos": "phr.",
+              "meaning": "留下"
+            },
+            {
+              "word": "collection",
+              "phonetic": "/kəˈlekʃn/",
+              "pos": "n.",
+              "meaning": "收集物"
+            },
+            {
+              "word": "live on",
+              "phonetic": "/lɪv ɒn/",
+              "pos": "phr.",
+              "meaning": "继续存在；继续活着"
+            },
+            {
+              "word": "exploration",
+              "phonetic": "/ˌekspləˈreɪʃn/",
+              "pos": "n.",
+              "meaning": "探索"
+            },
+            {
+              "word": "universe",
+              "phonetic": "/ˈjuːnɪvɜːs/",
+              "pos": "n.",
+              "meaning": "宇宙"
+            },
+            {
+              "word": "socialism",
+              "phonetic": "/ˈsəʊʃəlɪzəm/",
+              "pos": "n.",
+              "meaning": "社会主义"
+            },
+            {
+              "word": "hole",
+              "phonetic": "/həʊl/",
+              "pos": "n.",
+              "meaning": "洞"
+            },
+            {
+              "word": "daughter",
+              "phonetic": "/ˈdɔːtə(r)/",
+              "pos": "n.",
+              "meaning": "女儿"
+            },
+            {
+              "word": "herself",
+              "phonetic": "/hɜːˈself/",
+              "pos": "pron.",
+              "meaning": "她自己"
+            },
+            {
+              "word": "flight",
+              "phonetic": "/flaɪt/",
+              "pos": "n.",
+              "meaning": "飞行；航班"
+            },
+            {
+              "word": "woodwork",
+              "phonetic": "/ˈwʊdwɜːk/",
+              "pos": "n.",
+              "meaning": "木工"
+            },
+            {
+              "word": "inventor",
+              "phonetic": "/ɪnˈventə(r)/",
+              "pos": "n.",
+              "meaning": "发明家"
+            },
+            {
+              "word": "above all",
+              "phonetic": "/əˌbʌv ˈɔːl/",
+              "pos": "phr.",
+              "meaning": "最重要的是"
+            },
+            {
+              "word": "thinker",
+              "phonetic": "/ˈθɪŋkə(r)/",
+              "pos": "n.",
+              "meaning": "思想家"
+            },
+            {
+              "word": "period",
+              "phonetic": "/ˈpɪəriəd/",
+              "pos": "n.",
+              "meaning": "时期"
+            },
+            {
+              "word": "kindness",
+              "phonetic": "/ˈkaɪndnəs/",
+              "pos": "n.",
+              "meaning": "善良"
+            },
+            {
+              "word": "mankind",
+              "phonetic": "/ˌmænˈkaɪnd/",
+              "pos": "n.",
+              "meaning": "人类"
+            },
+            {
+              "word": "belief",
+              "phonetic": "/bɪˈliːf/",
+              "pos": "n.",
+              "meaning": "信念；看法"
+            },
+            {
+              "word": "Michael Faraday",
+              "phonetic": "/ˈmaɪkl ˈfærədeɪ/",
+              "pos": "n.",
+              "meaning": "迈克尔·法拉第"
+            },
+            {
+              "word": "Marie Curie",
+              "phonetic": "/məˈriː ˈkjʊəri/",
+              "pos": "n.",
+              "meaning": "玛丽·居里"
+            },
+            {
+              "word": "Nobel Prize",
+              "phonetic": "/nəʊˌbel ˈpraɪz/",
+              "pos": "phr.",
+              "meaning": "诺贝尔奖"
+            },
+            {
+              "word": "Isaac Newton",
+              "phonetic": "/ˈaɪzək ˈnjuːtən/",
+              "pos": "n.",
+              "meaning": "艾萨克·牛顿"
+            },
+            {
+              "word": "Isambard Brunel",
+              "phonetic": "/ˈɪzəmbɑːd bruːˈnel/",
+              "pos": "n.",
+              "meaning": "伊桑巴德·布鲁内尔"
+            },
+            {
+              "word": "Alan Turing",
+              "phonetic": "/ˈælən ˈtjʊərɪŋ/",
+              "pos": "n.",
+              "meaning": "阿兰·图灵"
+            },
+            {
+              "word": "Louvre Museum",
+              "phonetic": "/ˈluːvrə mjuˈziːəm/",
+              "pos": "phr.",
+              "meaning": "卢浮宫博物馆"
+            },
+            {
+              "word": "Confucius",
+              "phonetic": "/kənˈfjuːʃəs/",
+              "pos": "n.",
+              "meaning": "孔子"
+            },
+            {
+              "word": "Victor Hugo",
+              "phonetic": "/ˈvɪktə(r) ˈhjuːɡəʊ/",
+              "pos": "n.",
+              "meaning": "维克多·雨果"
+            },
+            {
+              "word": "the Silk Road",
+              "phonetic": "/ðə ˌsɪlk ˈrəʊd/",
+              "pos": "phr.",
+              "meaning": "丝绸之路"
+            },
+            {
+              "word": "the Western Regions",
+              "phonetic": "/ðə ˈwestən ˈriːdʒənz/",
+              "pos": "phr.",
+              "meaning": "西域"
+            },
+            {
+              "word": "Amelia Earhart",
+              "phonetic": "/əˈmiːliə ˈeəhɑːt/",
+              "pos": "n.",
+              "meaning": "阿梅莉亚·埃尔哈特"
+            },
+            {
+              "word": "Atlantic Ocean",
+              "phonetic": "/ətˌlæntɪk ˈəʊʃn/",
+              "pos": "phr.",
+              "meaning": "大西洋"
+            },
+            {
+              "word": "BCE",
+              "phonetic": "/ˌbiː siː ˈiː/",
+              "pos": "abbr.",
+              "meaning": "公元前"
+            },
+            {
+              "word": "the Warring States Period",
+              "phonetic": "/ðə ˈwɒrɪŋ steɪts ˈpɪəriəd/",
+              "pos": "phr.",
+              "meaning": "战国时期"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 3",
+          "title": "Smart Learning",
+          "words": [
+            {
+              "word": "learner",
+              "phonetic": "/ˈlɜːnə(r)/",
+              "pos": "n.",
+              "meaning": "学习者"
+            },
+            {
+              "word": "flashcard",
+              "phonetic": "/ˈflæʃkɑːd/",
+              "pos": "n.",
+              "meaning": "学习卡片"
+            },
+            {
+              "word": "project",
+              "phonetic": "/ˈprɒdʒekt/",
+              "pos": "n.",
+              "meaning": "项目；专题研究"
+            },
+            {
+              "word": "website",
+              "phonetic": "/ˈwebsaɪt/",
+              "pos": "n.",
+              "meaning": "网站"
+            },
+            {
+              "word": "hands-on",
+              "phonetic": "/ˌhændz ˈɒn/",
+              "pos": "adj.",
+              "meaning": "动手的"
+            },
+            {
+              "word": "experiment",
+              "phonetic": "/ɪkˈsperɪmənt/",
+              "pos": "n./v.",
+              "meaning": "实验"
+            },
+            {
+              "word": "look up",
+              "phonetic": "/lʊk ʌp/",
+              "pos": "phr.",
+              "meaning": "查阅"
+            },
+            {
+              "word": "dictionary",
+              "phonetic": "/ˈdɪkʃənri/",
+              "pos": "n.",
+              "meaning": "词典"
+            },
+            {
+              "word": "aloud",
+              "phonetic": "/əˈlaʊd/",
+              "pos": "adv.",
+              "meaning": "大声地"
+            },
+            {
+              "word": "dialogue",
+              "phonetic": "/ˈdaɪəlɒɡ/",
+              "pos": "n.",
+              "meaning": "对话"
+            },
+            {
+              "word": "general",
+              "phonetic": "/ˈdʒenrəl/",
+              "pos": "adj.",
+              "meaning": "总的"
+            },
+            {
+              "word": "in general",
+              "phonetic": "/ɪn ˈdʒenrəl/",
+              "pos": "phr.",
+              "meaning": "总的来说"
+            },
+            {
+              "word": "suit",
+              "phonetic": "/suːt/",
+              "pos": "v./n.",
+              "meaning": "适合；套装"
+            },
+            {
+              "word": "speed",
+              "phonetic": "/spiːd/",
+              "pos": "n./v.",
+              "meaning": "速度；加速"
+            },
+            {
+              "word": "grammar",
+              "phonetic": "/ˈɡræmə(r)/",
+              "pos": "n.",
+              "meaning": "语法"
+            },
+            {
+              "word": "podcast",
+              "phonetic": "/ˈpɒdkɑːst/",
+              "pos": "n.",
+              "meaning": "播客"
+            },
+            {
+              "word": "zero",
+              "phonetic": "/ˈzɪərəʊ/",
+              "pos": "num./n.",
+              "meaning": "零"
+            },
+            {
+              "word": "come across",
+              "phonetic": "/kʌm əˈkrɒs/",
+              "pos": "phr.",
+              "meaning": "偶然遇见"
+            },
+            {
+              "word": "step by step",
+              "phonetic": "/ˌstep baɪ ˈstep/",
+              "pos": "phr.",
+              "meaning": "逐步地"
+            },
+            {
+              "word": "build up",
+              "phonetic": "/bɪld ʌp/",
+              "pos": "phr.",
+              "meaning": "增强；建立"
+            },
+            {
+              "word": "actively",
+              "phonetic": "/ˈæktɪvli/",
+              "pos": "adv.",
+              "meaning": "积极地"
+            },
+            {
+              "word": "enjoyable",
+              "phonetic": "/ɪnˈdʒɔɪəbl/",
+              "pos": "adj.",
+              "meaning": "有乐趣的"
+            },
+            {
+              "word": "strategy",
+              "phonetic": "/ˈstrætədʒi/",
+              "pos": "n.",
+              "meaning": "策略"
+            },
+            {
+              "word": "suggest",
+              "phonetic": "/səˈdʒest/",
+              "pos": "v.",
+              "meaning": "建议"
+            },
+            {
+              "word": "method",
+              "phonetic": "/ˈmeθəd/",
+              "pos": "n.",
+              "meaning": "方法"
+            },
+            {
+              "word": "summarize",
+              "phonetic": "/ˈsʌməraɪz/",
+              "pos": "v.",
+              "meaning": "总结"
+            },
+            {
+              "word": "growth",
+              "phonetic": "/ɡrəʊθ/",
+              "pos": "n.",
+              "meaning": "成长；增长"
+            },
+            {
+              "word": "mindset",
+              "phonetic": "/ˈmaɪndset/",
+              "pos": "n.",
+              "meaning": "思维模式"
+            },
+            {
+              "word": "material",
+              "phonetic": "/məˈtɪəriəl/",
+              "pos": "n.",
+              "meaning": "材料"
+            },
+            {
+              "word": "in part",
+              "phonetic": "/ɪn pɑːt/",
+              "pos": "phr.",
+              "meaning": "部分地"
+            },
+            {
+              "word": "guidance",
+              "phonetic": "/ˈɡaɪdns/",
+              "pos": "n.",
+              "meaning": "指导"
+            },
+            {
+              "word": "feedback",
+              "phonetic": "/ˈfiːdbæk/",
+              "pos": "n.",
+              "meaning": "反馈"
+            },
+            {
+              "word": "addition",
+              "phonetic": "/əˈdɪʃn/",
+              "pos": "n.",
+              "meaning": "添加；加法"
+            },
+            {
+              "word": "in addition",
+              "phonetic": "/ɪn əˈdɪʃn/",
+              "pos": "phr.",
+              "meaning": "另外"
+            },
+            {
+              "word": "resource",
+              "phonetic": "/rɪˈsɔːs/",
+              "pos": "n.",
+              "meaning": "资源；资料"
+            },
+            {
+              "word": "textbook",
+              "phonetic": "/ˈtekstbʊk/",
+              "pos": "n.",
+              "meaning": "教科书"
+            },
+            {
+              "word": "advantage",
+              "phonetic": "/ədˈvɑːntɪdʒ/",
+              "pos": "n.",
+              "meaning": "优势"
+            },
+            {
+              "word": "take advantage of",
+              "phonetic": "/teɪk ədˈvɑːntɪdʒ əv/",
+              "pos": "phr.",
+              "meaning": "利用"
+            },
+            {
+              "word": "efficiently",
+              "phonetic": "/ɪˈfɪʃntli/",
+              "pos": "adv.",
+              "meaning": "高效地"
+            },
+            {
+              "word": "valley",
+              "phonetic": "/ˈvæli/",
+              "pos": "n.",
+              "meaning": "山谷"
+            },
+            {
+              "word": "pronunciation",
+              "phonetic": "/prəˌnʌnsiˈeɪʃn/",
+              "pos": "n.",
+              "meaning": "发音"
+            },
+            {
+              "word": "click",
+              "phonetic": "/klɪk/",
+              "pos": "v./n.",
+              "meaning": "点击"
+            },
+            {
+              "word": "newspaper",
+              "phonetic": "/ˈnjuːzpeɪpə(r)/",
+              "pos": "n.",
+              "meaning": "报纸"
+            },
+            {
+              "word": "magazine",
+              "phonetic": "/ˌmæɡəˈziːn/",
+              "pos": "n.",
+              "meaning": "杂志"
+            },
+            {
+              "word": "shelf",
+              "phonetic": "/ʃelf/",
+              "pos": "n.",
+              "meaning": "架子"
+            },
+            {
+              "word": "open up",
+              "phonetic": "/ˈəʊpən ʌp/",
+              "pos": "phr.",
+              "meaning": "打开；开放"
+            },
+            {
+              "word": "print",
+              "phonetic": "/prɪnt/",
+              "pos": "v./n.",
+              "meaning": "打印；印刷品"
+            },
+            {
+              "word": "e-book",
+              "phonetic": "/ˈiː bʊk/",
+              "pos": "n.",
+              "meaning": "电子书"
+            },
+            {
+              "word": "schoolwork",
+              "phonetic": "/ˈskuːlwɜːk/",
+              "pos": "n.",
+              "meaning": "学校作业"
+            },
+            {
+              "word": "recent",
+              "phonetic": "/ˈriːsnt/",
+              "pos": "adj.",
+              "meaning": "最近的；最新的"
+            },
+            {
+              "word": "Frank",
+              "phonetic": "/fræŋk/",
+              "pos": "n.",
+              "meaning": "弗兰克"
+            },
+            {
+              "word": "HSK",
+              "phonetic": "/ˌeɪtʃ es ˈkeɪ/",
+              "pos": "abbr.",
+              "meaning": "汉语水平考试"
+            },
+            {
+              "word": "Cathy",
+              "phonetic": "/ˈkæθi/",
+              "pos": "n.",
+              "meaning": "凯茜"
+            },
+            {
+              "word": "Terry",
+              "phonetic": "/ˈteri/",
+              "pos": "n.",
+              "meaning": "特里；特丽"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 4",
+          "title": "Our Memory",
+          "words": [
+            {
+              "word": "position",
+              "phonetic": "/pəˈzɪʃn/",
+              "pos": "n./v.",
+              "meaning": "位置；安置"
+            },
+            {
+              "word": "sadness",
+              "phonetic": "/ˈsædnəs/",
+              "pos": "n.",
+              "meaning": "悲伤"
+            },
+            {
+              "word": "run out",
+              "phonetic": "/rʌn aʊt/",
+              "pos": "phr.",
+              "meaning": "用完"
+            },
+            {
+              "word": "lecture",
+              "phonetic": "/ˈlektʃə(r)/",
+              "pos": "n./v.",
+              "meaning": "讲座"
+            },
+            {
+              "word": "react",
+              "phonetic": "/riˈækt/",
+              "pos": "v.",
+              "meaning": "作出反应"
+            },
+            {
+              "word": "mix up",
+              "phonetic": "/mɪks ʌp/",
+              "pos": "phr.",
+              "meaning": "混淆"
+            },
+            {
+              "word": "brain",
+              "phonetic": "/breɪn/",
+              "pos": "n.",
+              "meaning": "大脑"
+            },
+            {
+              "word": "chain",
+              "phonetic": "/tʃeɪn/",
+              "pos": "n.",
+              "meaning": "链条"
+            },
+            {
+              "word": "stable",
+              "phonetic": "/ˈsteɪbl/",
+              "pos": "adj.",
+              "meaning": "稳定的"
+            },
+            {
+              "word": "retell",
+              "phonetic": "/ˌriːˈtel/",
+              "pos": "v.",
+              "meaning": "复述"
+            },
+            {
+              "word": "memorize",
+              "phonetic": "/ˈmeməraɪz/",
+              "pos": "v.",
+              "meaning": "记住"
+            },
+            {
+              "word": "tick",
+              "phonetic": "/tɪk/",
+              "pos": "v.",
+              "meaning": "给……打钩"
+            },
+            {
+              "word": "grandson",
+              "phonetic": "/ˈɡrænsʌn/",
+              "pos": "n.",
+              "meaning": "孙子；外孙"
+            },
+            {
+              "word": "go through",
+              "phonetic": "/ɡəʊ θruː/",
+              "pos": "phr.",
+              "meaning": "经历；仔细查看"
+            },
+            {
+              "word": "happen to",
+              "phonetic": "/ˈhæpən tuː/",
+              "pos": "phr.",
+              "meaning": "发生在……身上"
+            },
+            {
+              "word": "keep in mind",
+              "phonetic": "/kiːp ɪn maɪnd/",
+              "pos": "phr.",
+              "meaning": "记在心中"
+            },
+            {
+              "word": "case",
+              "phonetic": "/keɪs/",
+              "pos": "n.",
+              "meaning": "情况；事实"
+            },
+            {
+              "word": "opera",
+              "phonetic": "/ˈɒprə/",
+              "pos": "n.",
+              "meaning": "歌剧"
+            },
+            {
+              "word": "picnic",
+              "phonetic": "/ˈpɪknɪk/",
+              "pos": "n./v.",
+              "meaning": "野餐"
+            },
+            {
+              "word": "pardon",
+              "phonetic": "/ˈpɑːdn/",
+              "pos": "v./n.",
+              "meaning": "原谅；请再说一遍"
+            },
+            {
+              "word": "gunshot",
+              "phonetic": "/ˈɡʌnʃɒt/",
+              "pos": "n.",
+              "meaning": "枪声"
+            },
+            {
+              "word": "grown-up",
+              "phonetic": "/ˈɡrəʊn ʌp/",
+              "pos": "adj./n.",
+              "meaning": "成年的"
+            },
+            {
+              "word": "recall",
+              "phonetic": "/rɪˈkɔːl/",
+              "pos": "v.",
+              "meaning": "回想"
+            },
+            {
+              "word": "grapevine",
+              "phonetic": "/ˈɡreɪpvaɪn/",
+              "pos": "n.",
+              "meaning": "葡萄藤"
+            },
+            {
+              "word": "boost",
+              "phonetic": "/buːst/",
+              "pos": "v./n.",
+              "meaning": "促进；提高"
+            },
+            {
+              "word": "to start with",
+              "phonetic": "/tə stɑːt wɪð/",
+              "pos": "phr.",
+              "meaning": "首先"
+            },
+            {
+              "word": "short-term",
+              "phonetic": "/ˌʃɔːt ˈtɜːm/",
+              "pos": "adj.",
+              "meaning": "短期的"
+            },
+            {
+              "word": "long-term",
+              "phonetic": "/ˌlɒŋ ˈtɜːm/",
+              "pos": "adj.",
+              "meaning": "长期的"
+            },
+            {
+              "word": "technique",
+              "phonetic": "/tekˈniːk/",
+              "pos": "n.",
+              "meaning": "技巧"
+            },
+            {
+              "word": "passage",
+              "phonetic": "/ˈpæsɪdʒ/",
+              "pos": "n.",
+              "meaning": "段落；走廊"
+            },
+            {
+              "word": "likely",
+              "phonetic": "/ˈlaɪkli/",
+              "pos": "adj./adv.",
+              "meaning": "可能的"
+            },
+            {
+              "word": "wear out",
+              "phonetic": "/weə(r) aʊt/",
+              "pos": "phr.",
+              "meaning": "使疲乏；磨损"
+            },
+            {
+              "word": "discuss",
+              "phonetic": "/dɪˈskʌs/",
+              "pos": "v.",
+              "meaning": "讨论"
+            },
+            {
+              "word": "image",
+              "phonetic": "/ˈɪmɪdʒ/",
+              "pos": "n.",
+              "meaning": "图像；形象"
+            },
+            {
+              "word": "graph",
+              "phonetic": "/ɡrɑːf/",
+              "pos": "n.",
+              "meaning": "图"
+            },
+            {
+              "word": "organize",
+              "phonetic": "/ˈɔːɡənaɪz/",
+              "pos": "v.",
+              "meaning": "处理"
+            },
+            {
+              "word": "view",
+              "phonetic": "/vjuː/",
+              "pos": "n./v.",
+              "meaning": "观点；视野"
+            },
+            {
+              "word": "effective",
+              "phonetic": "/ɪˈfektɪv/",
+              "pos": "adj.",
+              "meaning": "有效的"
+            },
+            {
+              "word": "engine",
+              "phonetic": "/ˈendʒɪn/",
+              "pos": "n.",
+              "meaning": "发动机"
+            },
+            {
+              "word": "fuel",
+              "phonetic": "/ˈfjuːəl/",
+              "pos": "n./v.",
+              "meaning": "燃料"
+            },
+            {
+              "word": "anxiety",
+              "phonetic": "/æŋˈzaɪəti/",
+              "pos": "n.",
+              "meaning": "焦虑"
+            },
+            {
+              "word": "address",
+              "phonetic": "/əˈdres/",
+              "pos": "n.",
+              "meaning": "地址"
+            },
+            {
+              "word": "password",
+              "phonetic": "/ˈpɑːswɜːd/",
+              "pos": "n.",
+              "meaning": "密码"
+            },
+            {
+              "word": "account",
+              "phonetic": "/əˈkaʊnt/",
+              "pos": "n.",
+              "meaning": "账户"
+            },
+            {
+              "word": "increase",
+              "phonetic": "/ɪnˈkriːs/",
+              "pos": "v./n.",
+              "meaning": "增长"
+            },
+            {
+              "word": "blood",
+              "phonetic": "/blʌd/",
+              "pos": "n.",
+              "meaning": "血液"
+            },
+            {
+              "word": "wound",
+              "phonetic": "/wuːnd/",
+              "pos": "n./v.",
+              "meaning": "伤口；使受伤"
+            },
+            {
+              "word": "mall",
+              "phonetic": "/mɔːl/",
+              "pos": "n.",
+              "meaning": "购物中心"
+            },
+            {
+              "word": "notebook",
+              "phonetic": "/ˈnəʊtbʊk/",
+              "pos": "n.",
+              "meaning": "笔记本；笔记本电脑"
+            },
+            {
+              "word": "squirrel",
+              "phonetic": "/ˈskwɪrəl/",
+              "pos": "n.",
+              "meaning": "松鼠"
+            },
+            {
+              "word": "nut",
+              "phonetic": "/nʌt/",
+              "pos": "n.",
+              "meaning": "坚果"
+            },
+            {
+              "word": "wild",
+              "phonetic": "/waɪld/",
+              "pos": "adj.",
+              "meaning": "野生的"
+            },
+            {
+              "word": "dolphin",
+              "phonetic": "/ˈdɒlfɪn/",
+              "pos": "n.",
+              "meaning": "海豚"
+            },
+            {
+              "word": "recognize",
+              "phonetic": "/ˈrekəɡnaɪz/",
+              "pos": "v.",
+              "meaning": "认出；认可"
+            },
+            {
+              "word": "outline",
+              "phonetic": "/ˈaʊtlaɪn/",
+              "pos": "n./v.",
+              "meaning": "提纲；概述"
+            },
+            {
+              "word": "divide",
+              "phonetic": "/dɪˈvaɪd/",
+              "pos": "v.",
+              "meaning": "分成"
+            },
+            {
+              "word": "fully",
+              "phonetic": "/ˈfʊli/",
+              "pos": "adv.",
+              "meaning": "完全地"
+            },
+            {
+              "word": "one-size-fits-all",
+              "phonetic": "/ˌwʌn saɪz fɪts ˈɔːl/",
+              "pos": "adj.",
+              "meaning": "通用的"
+            },
+            {
+              "word": "Rick",
+              "phonetic": "/rɪk/",
+              "pos": "n.",
+              "meaning": "里克"
+            },
+            {
+              "word": "Johnny",
+              "phonetic": "/ˈdʒɒni/",
+              "pos": "n.",
+              "meaning": "约翰尼"
+            },
+            {
+              "word": "Bob",
+              "phonetic": "/bɒb/",
+              "pos": "n.",
+              "meaning": "鲍勃"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 5",
+          "title": "Power of Ideas",
+          "words": [
+            {
+              "word": "invention",
+              "phonetic": "/ɪnˈvenʃn/",
+              "pos": "n.",
+              "meaning": "发明；创造"
+            },
+            {
+              "word": "camera",
+              "phonetic": "/ˈkæmərə/",
+              "pos": "n.",
+              "meaning": "照相机"
+            },
+            {
+              "word": "laptop",
+              "phonetic": "/ˈlæptɒp/",
+              "pos": "n.",
+              "meaning": "笔记本电脑"
+            },
+            {
+              "word": "high-speed train",
+              "phonetic": "/ˌhaɪ spiːd ˈtreɪn/",
+              "pos": "phr.",
+              "meaning": "高速列车"
+            },
+            {
+              "word": "super",
+              "phonetic": "/ˈsuːpə(r)/",
+              "pos": "adj.",
+              "meaning": "超级的"
+            },
+            {
+              "word": "sunglasses",
+              "phonetic": "/ˈsʌnɡlɑːsɪz/",
+              "pos": "n.",
+              "meaning": "墨镜"
+            },
+            {
+              "word": "button",
+              "phonetic": "/ˈbʌtn/",
+              "pos": "n.",
+              "meaning": "按钮；纽扣"
+            },
+            {
+              "word": "itself",
+              "phonetic": "/ɪtˈself/",
+              "pos": "pron.",
+              "meaning": "它自己"
+            },
+            {
+              "word": "hundreds",
+              "phonetic": "/ˈhʌndrədz/",
+              "pos": "n.",
+              "meaning": "许多；大量"
+            },
+            {
+              "word": "printer",
+              "phonetic": "/ˈprɪntə(r)/",
+              "pos": "n.",
+              "meaning": "打印机"
+            },
+            {
+              "word": "produce",
+              "phonetic": "/prəˈdjuːs/",
+              "pos": "v.",
+              "meaning": "生产"
+            },
+            {
+              "word": "file",
+              "phonetic": "/faɪl/",
+              "pos": "n.",
+              "meaning": "文件"
+            },
+            {
+              "word": "plastic",
+              "phonetic": "/ˈplæstɪk/",
+              "pos": "n./adj.",
+              "meaning": "塑料"
+            },
+            {
+              "word": "invent",
+              "phonetic": "/ɪnˈvent/",
+              "pos": "v.",
+              "meaning": "发明"
+            },
+            {
+              "word": "telephone",
+              "phonetic": "/ˈtelɪfəʊn/",
+              "pos": "n.",
+              "meaning": "电话"
+            },
+            {
+              "word": "suppose",
+              "phonetic": "/səˈpəʊz/",
+              "pos": "v.",
+              "meaning": "认为；推断"
+            },
+            {
+              "word": "be supposed to do",
+              "phonetic": "/bi səˈpəʊzd tə duː/",
+              "pos": "phr.",
+              "meaning": "应该做"
+            },
+            {
+              "word": "wheel",
+              "phonetic": "/wiːl/",
+              "pos": "n.",
+              "meaning": "车轮"
+            },
+            {
+              "word": "eastern",
+              "phonetic": "/ˈiːstən/",
+              "pos": "adj.",
+              "meaning": "东部的；东方的"
+            },
+            {
+              "word": "layer",
+              "phonetic": "/ˈleɪə(r)/",
+              "pos": "n.",
+              "meaning": "层"
+            },
+            {
+              "word": "frozen",
+              "phonetic": "/ˈfrəʊzn/",
+              "pos": "adj.",
+              "meaning": "冻硬的"
+            },
+            {
+              "word": "melt",
+              "phonetic": "/melt/",
+              "pos": "v.",
+              "meaning": "融化"
+            },
+            {
+              "word": "pipe",
+              "phonetic": "/paɪp/",
+              "pos": "n.",
+              "meaning": "管道"
+            },
+            {
+              "word": "tourism",
+              "phonetic": "/ˈtʊərɪzəm/",
+              "pos": "n.",
+              "meaning": "旅游业"
+            },
+            {
+              "word": "economic",
+              "phonetic": "/ˌiːkəˈnɒmɪk/",
+              "pos": "adj.",
+              "meaning": "经济的"
+            },
+            {
+              "word": "gain",
+              "phonetic": "/ɡeɪn/",
+              "pos": "v./n.",
+              "meaning": "获得"
+            },
+            {
+              "word": "reality",
+              "phonetic": "/riˈæləti/",
+              "pos": "n.",
+              "meaning": "现实"
+            },
+            {
+              "word": "papermaking",
+              "phonetic": "/ˈpeɪpəmeɪkɪŋ/",
+              "pos": "n.",
+              "meaning": "造纸术；造纸业"
+            },
+            {
+              "word": "responsible",
+              "phonetic": "/rɪˈspɒnsəbl/",
+              "pos": "adj.",
+              "meaning": "有责任的"
+            },
+            {
+              "word": "rapid",
+              "phonetic": "/ˈræpɪd/",
+              "pos": "adj.",
+              "meaning": "迅速的"
+            },
+            {
+              "word": "shape",
+              "phonetic": "/ʃeɪp/",
+              "pos": "n./v.",
+              "meaning": "形状；塑造"
+            },
+            {
+              "word": "bronze",
+              "phonetic": "/brɒnz/",
+              "pos": "n.",
+              "meaning": "青铜"
+            },
+            {
+              "word": "ware",
+              "phonetic": "/weə(r)/",
+              "pos": "n.",
+              "meaning": "陶器；制品"
+            },
+            {
+              "word": "stone",
+              "phonetic": "/stəʊn/",
+              "pos": "n.",
+              "meaning": "石头"
+            },
+            {
+              "word": "jute",
+              "phonetic": "/dʒuːt/",
+              "pos": "n.",
+              "meaning": "黄麻纤维"
+            },
+            {
+              "word": "fibre",
+              "phonetic": "/ˈfaɪbə(r)/",
+              "pos": "n.",
+              "meaning": "纤维"
+            },
+            {
+              "word": "expensive",
+              "phonetic": "/ɪkˈspensɪv/",
+              "pos": "adj.",
+              "meaning": "昂贵的"
+            },
+            {
+              "word": "officer",
+              "phonetic": "/ˈɒfɪsə(r)/",
+              "pos": "n.",
+              "meaning": "官员；军官"
+            },
+            {
+              "word": "workshop",
+              "phonetic": "/ˈwɜːkʃɒp/",
+              "pos": "n.",
+              "meaning": "作坊；讲习班"
+            },
+            {
+              "word": "none",
+              "phonetic": "/nʌn/",
+              "pos": "pron.",
+              "meaning": "没有一个；毫无"
+            },
+            {
+              "word": "ideal",
+              "phonetic": "/aɪˈdiːəl/",
+              "pos": "adj./n.",
+              "meaning": "理想的"
+            },
+            {
+              "word": "bark",
+              "phonetic": "/bɑːk/",
+              "pos": "n.",
+              "meaning": "树皮"
+            },
+            {
+              "word": "certain",
+              "phonetic": "/ˈsɜːtn/",
+              "pos": "adj.",
+              "meaning": "某些；确定的"
+            },
+            {
+              "word": "suitable",
+              "phonetic": "/ˈsuːtəbl/",
+              "pos": "adj.",
+              "meaning": "合适的"
+            },
+            {
+              "word": "liquid",
+              "phonetic": "/ˈlɪkwɪd/",
+              "pos": "n./adj.",
+              "meaning": "液体"
+            },
+            {
+              "word": "cheap",
+              "phonetic": "/tʃiːp/",
+              "pos": "adj.",
+              "meaning": "便宜的"
+            },
+            {
+              "word": "creation",
+              "phonetic": "/kriˈeɪʃn/",
+              "pos": "n.",
+              "meaning": "创造；作品"
+            },
+            {
+              "word": "later on",
+              "phonetic": "/ˈleɪtə(r) ɒn/",
+              "pos": "phr.",
+              "meaning": "后来"
+            },
+            {
+              "word": "speed up",
+              "phonetic": "/spiːd ʌp/",
+              "pos": "phr.",
+              "meaning": "加速"
+            },
+            {
+              "word": "Arab",
+              "phonetic": "/ˈærəb/",
+              "pos": "adj./n.",
+              "meaning": "阿拉伯的；阿拉伯人"
+            },
+            {
+              "word": "result in",
+              "phonetic": "/rɪˈzʌlt ɪn/",
+              "pos": "phr.",
+              "meaning": "造成"
+            },
+            {
+              "word": "lead to",
+              "phonetic": "/liːd tuː/",
+              "pos": "phr.",
+              "meaning": "导致"
+            },
+            {
+              "word": "birth",
+              "phonetic": "/bɜːθ/",
+              "pos": "n.",
+              "meaning": "诞生；出现"
+            },
+            {
+              "word": "rapidly",
+              "phonetic": "/ˈræpɪdli/",
+              "pos": "adv.",
+              "meaning": "迅速地"
+            },
+            {
+              "word": "afford",
+              "phonetic": "/əˈfɔːd/",
+              "pos": "v.",
+              "meaning": "买得起"
+            },
+            {
+              "word": "company",
+              "phonetic": "/ˈkʌmpəni/",
+              "pos": "n.",
+              "meaning": "公司；陪伴"
+            },
+            {
+              "word": "sticky",
+              "phonetic": "/ˈstɪki/",
+              "pos": "adj.",
+              "meaning": "黏的；闷热的"
+            },
+            {
+              "word": "songbook",
+              "phonetic": "/ˈsɒŋbʊk/",
+              "pos": "n.",
+              "meaning": "歌曲集"
+            },
+            {
+              "word": "production",
+              "phonetic": "/prəˈdʌkʃn/",
+              "pos": "n.",
+              "meaning": "生产；制作"
+            },
+            {
+              "word": "gradually",
+              "phonetic": "/ˈɡrædʒuəli/",
+              "pos": "adv.",
+              "meaning": "逐渐地"
+            },
+            {
+              "word": "widely",
+              "phonetic": "/ˈwaɪdli/",
+              "pos": "adv.",
+              "meaning": "广泛地"
+            },
+            {
+              "word": "glider",
+              "phonetic": "/ˈɡlaɪdə(r)/",
+              "pos": "n.",
+              "meaning": "滑翔机"
+            },
+            {
+              "word": "Guglielmo Marconi",
+              "phonetic": "/ɡuːˈljelmoʊ mɑːˈkəʊni/",
+              "pos": "n.",
+              "meaning": "古列尔莫·马科尼"
+            },
+            {
+              "word": "Alexander Bell",
+              "phonetic": "/ˌælɪɡˈzɑːndə(r) bel/",
+              "pos": "n.",
+              "meaning": "亚历山大·贝尔"
+            },
+            {
+              "word": "Europe",
+              "phonetic": "/ˈjʊərəp/",
+              "pos": "n.",
+              "meaning": "欧洲"
+            },
+            {
+              "word": "Lhasa",
+              "phonetic": "/ˈlɑːsə/",
+              "pos": "n.",
+              "meaning": "拉萨"
+            },
+            {
+              "word": "Tanggula Pass",
+              "phonetic": "/ˈtɑːŋɡʊlə pɑːs/",
+              "pos": "phr.",
+              "meaning": "唐古拉山口"
+            },
+            {
+              "word": "CE",
+              "phonetic": "/ˌsiː ˈiː/",
+              "pos": "abbr.",
+              "meaning": "公元"
+            },
+            {
+              "word": "Oakland",
+              "phonetic": "/ˈəʊklənd/",
+              "pos": "n.",
+              "meaning": "奥克兰"
+            },
+            {
+              "word": "Spencer Silver",
+              "phonetic": "/ˈspensə(r) ˈsɪlvə(r)/",
+              "pos": "n.",
+              "meaning": "斯潘塞·西尔弗"
+            },
+            {
+              "word": "Arthur Fry",
+              "phonetic": "/ˈɑːθə(r) fraɪ/",
+              "pos": "n.",
+              "meaning": "亚瑟·弗赖伊"
+            },
+            {
+              "word": "Orville Wright",
+              "phonetic": "/ˈɔːvɪl raɪt/",
+              "pos": "n.",
+              "meaning": "奥维尔·赖特"
+            },
+            {
+              "word": "Wilbur Wright",
+              "phonetic": "/ˈwɪlbə(r) raɪt/",
+              "pos": "n.",
+              "meaning": "威尔伯·赖特"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 6",
+          "title": "Beyond Earth",
+          "words": [
+            {
+              "word": "beyond",
+              "phonetic": "/bɪˈjɒnd/",
+              "pos": "prep./adv.",
+              "meaning": "超出；在更远处"
+            },
+            {
+              "word": "mission",
+              "phonetic": "/ˈmɪʃn/",
+              "pos": "n.",
+              "meaning": "任务；使命"
+            },
+            {
+              "word": "telescope",
+              "phonetic": "/ˈtelɪskəʊp/",
+              "pos": "n.",
+              "meaning": "望远镜"
+            },
+            {
+              "word": "rover",
+              "phonetic": "/ˈrəʊvə(r)/",
+              "pos": "n.",
+              "meaning": "探测器"
+            },
+            {
+              "word": "manned",
+              "phonetic": "/mænd/",
+              "pos": "adj.",
+              "meaning": "载人的"
+            },
+            {
+              "word": "launch",
+              "phonetic": "/lɔːntʃ/",
+              "pos": "v./n.",
+              "meaning": "发射；发起"
+            },
+            {
+              "word": "weightless",
+              "phonetic": "/ˈweɪtləs/",
+              "pos": "adj.",
+              "meaning": "失重的"
+            },
+            {
+              "word": "movement",
+              "phonetic": "/ˈmuːvmənt/",
+              "pos": "n.",
+              "meaning": "运动；活动"
+            },
+            {
+              "word": "asleep",
+              "phonetic": "/əˈsliːp/",
+              "pos": "adj.",
+              "meaning": "睡着的"
+            },
+            {
+              "word": "fall asleep",
+              "phonetic": "/fɔːl əˈsliːp/",
+              "pos": "phr.",
+              "meaning": "入睡"
+            },
+            {
+              "word": "tie",
+              "phonetic": "/taɪ/",
+              "pos": "v./n.",
+              "meaning": "系；领带"
+            },
+            {
+              "word": "geology",
+              "phonetic": "/dʒiˈɒlədʒi/",
+              "pos": "n.",
+              "meaning": "地质学"
+            },
+            {
+              "word": "satellite",
+              "phonetic": "/ˈsætəlaɪt/",
+              "pos": "n.",
+              "meaning": "卫星"
+            },
+            {
+              "word": "crazy",
+              "phonetic": "/ˈkreɪzi/",
+              "pos": "adj.",
+              "meaning": "疯狂的"
+            },
+            {
+              "word": "human being",
+              "phonetic": "/ˌhjuːmən ˈbiːɪŋ/",
+              "pos": "phr.",
+              "meaning": "人；人类"
+            },
+            {
+              "word": "require",
+              "phonetic": "/rɪˈkwaɪə(r)/",
+              "pos": "v.",
+              "meaning": "要求；需要"
+            },
+            {
+              "word": "cancel",
+              "phonetic": "/ˈkænsl/",
+              "pos": "v.",
+              "meaning": "取消"
+            },
+            {
+              "word": "publish",
+              "phonetic": "/ˈpʌblɪʃ/",
+              "pos": "v.",
+              "meaning": "刊登"
+            },
+            {
+              "word": "rocket",
+              "phonetic": "/ˈrɒkɪt/",
+              "pos": "n.",
+              "meaning": "火箭"
+            },
+            {
+              "word": "exoplanet",
+              "phonetic": "/ˈeksəʊplænɪt/",
+              "pos": "n.",
+              "meaning": "系外行星"
+            },
+            {
+              "word": "solar",
+              "phonetic": "/ˈsəʊlə(r)/",
+              "pos": "adj.",
+              "meaning": "太阳的；太阳能的"
+            },
+            {
+              "word": "god",
+              "phonetic": "/ɡɒd/",
+              "pos": "n.",
+              "meaning": "神"
+            },
+            {
+              "word": "mysterious",
+              "phonetic": "/mɪˈstɪəriəs/",
+              "pos": "adj.",
+              "meaning": "神秘的"
+            },
+            {
+              "word": "spacecraft",
+              "phonetic": "/ˈspeɪskrɑːft/",
+              "pos": "n.",
+              "meaning": "宇宙飞船"
+            },
+            {
+              "word": "in case",
+              "phonetic": "/ɪn keɪs/",
+              "pos": "phr.",
+              "meaning": "以防万一"
+            },
+            {
+              "word": "board",
+              "phonetic": "/bɔːd/",
+              "pos": "n.",
+              "meaning": "板；牌子"
+            },
+            {
+              "word": "on board",
+              "phonetic": "/ɒn bɔːd/",
+              "pos": "phr.",
+              "meaning": "在船、车、飞机上"
+            },
+            {
+              "word": "billion",
+              "phonetic": "/ˈbɪljən/",
+              "pos": "num.",
+              "meaning": "十亿"
+            },
+            {
+              "word": "trillion",
+              "phonetic": "/ˈtrɪljən/",
+              "pos": "num.",
+              "meaning": "万亿"
+            },
+            {
+              "word": "cooperate",
+              "phonetic": "/kəʊˈɒpəreɪt/",
+              "pos": "v.",
+              "meaning": "合作"
+            },
+            {
+              "word": "cooperate with",
+              "phonetic": "/kəʊˈɒpəreɪt wɪð/",
+              "pos": "phr.",
+              "meaning": "与……合作"
+            },
+            {
+              "word": "galaxy",
+              "phonetic": "/ˈɡæləksi/",
+              "pos": "n.",
+              "meaning": "星系"
+            },
+            {
+              "word": "set foot on",
+              "phonetic": "/set fʊt ɒn/",
+              "pos": "phr.",
+              "meaning": "踏足；到访"
+            },
+            {
+              "word": "imagination",
+              "phonetic": "/ɪˌmædʒɪˈneɪʃn/",
+              "pos": "n.",
+              "meaning": "想象力"
+            },
+            {
+              "word": "expectation",
+              "phonetic": "/ˌekspekˈteɪʃn/",
+              "pos": "n.",
+              "meaning": "期望"
+            },
+            {
+              "word": "craft",
+              "phonetic": "/krɑːft/",
+              "pos": "n.",
+              "meaning": "工艺；飞行器"
+            },
+            {
+              "word": "spaceship",
+              "phonetic": "/ˈspeɪsʃɪp/",
+              "pos": "n.",
+              "meaning": "宇宙飞船"
+            },
+            {
+              "word": "survey",
+              "phonetic": "/ˈsɜːveɪ/",
+              "pos": "n./v.",
+              "meaning": "调查；测绘"
+            },
+            {
+              "word": "crowded",
+              "phonetic": "/ˈkraʊdɪd/",
+              "pos": "adj.",
+              "meaning": "拥挤的"
+            },
+            {
+              "word": "operate",
+              "phonetic": "/ˈɒpəreɪt/",
+              "pos": "v.",
+              "meaning": "操作；运行"
+            },
+            {
+              "word": "Mars",
+              "phonetic": "/mɑːz/",
+              "pos": "n.",
+              "meaning": "火星"
+            },
+            {
+              "word": "Proxima Centauri",
+              "phonetic": "/ˈprɒksɪmə senˈtɔːraɪ/",
+              "pos": "phr.",
+              "meaning": "比邻星"
+            },
+            {
+              "word": "Ann",
+              "phonetic": "/æn/",
+              "pos": "n.",
+              "meaning": "安"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 7",
+          "title": "Feel the Rhythm",
+          "words": [
+            {
+              "word": "rhythm",
+              "phonetic": "/ˈrɪðəm/",
+              "pos": "n.",
+              "meaning": "节奏"
+            },
+            {
+              "word": "folk",
+              "phonetic": "/fəʊk/",
+              "pos": "adj./n.",
+              "meaning": "民间的；民间音乐"
+            },
+            {
+              "word": "classical",
+              "phonetic": "/ˈklæsɪkl/",
+              "pos": "adj.",
+              "meaning": "古典音乐的"
+            },
+            {
+              "word": "pop",
+              "phonetic": "/pɒp/",
+              "pos": "n./adj.",
+              "meaning": "流行音乐"
+            },
+            {
+              "word": "jazz",
+              "phonetic": "/dʒæz/",
+              "pos": "n.",
+              "meaning": "爵士乐"
+            },
+            {
+              "word": "rap",
+              "phonetic": "/ræp/",
+              "pos": "n./v.",
+              "meaning": "说唱"
+            },
+            {
+              "word": "traditional",
+              "phonetic": "/trəˈdɪʃənl/",
+              "pos": "adj.",
+              "meaning": "传统的"
+            },
+            {
+              "word": "dance to",
+              "phonetic": "/dɑːns tuː/",
+              "pos": "phr.",
+              "meaning": "随着……跳舞"
+            },
+            {
+              "word": "sing along to",
+              "phonetic": "/sɪŋ əˈlɒŋ tuː/",
+              "pos": "phr.",
+              "meaning": "跟着……唱"
+            },
+            {
+              "word": "lyric",
+              "phonetic": "/ˈlɪrɪk/",
+              "pos": "n.",
+              "meaning": "歌词"
+            },
+            {
+              "word": "electric",
+              "phonetic": "/ɪˈlektrɪk/",
+              "pos": "adj.",
+              "meaning": "电的；令人激动的"
+            },
+            {
+              "word": "electric guitar",
+              "phonetic": "/ɪˌlektrɪk ɡɪˈtɑː(r)/",
+              "pos": "phr.",
+              "meaning": "电吉他"
+            },
+            {
+              "word": "keyboard",
+              "phonetic": "/ˈkiːbɔːd/",
+              "pos": "n.",
+              "meaning": "键盘；电子琴"
+            },
+            {
+              "word": "trumpet",
+              "phonetic": "/ˈtrʌmpɪt/",
+              "pos": "n.",
+              "meaning": "小号"
+            },
+            {
+              "word": "style",
+              "phonetic": "/staɪl/",
+              "pos": "n.",
+              "meaning": "风格"
+            },
+            {
+              "word": "piece",
+              "phonetic": "/piːs/",
+              "pos": "n.",
+              "meaning": "一首；一篇"
+            },
+            {
+              "word": "performance",
+              "phonetic": "/pəˈfɔːməns/",
+              "pos": "n.",
+              "meaning": "演出"
+            },
+            {
+              "word": "golden",
+              "phonetic": "/ˈɡəʊldən/",
+              "pos": "adj.",
+              "meaning": "金色的"
+            },
+            {
+              "word": "lover",
+              "phonetic": "/ˈlʌvə(r)/",
+              "pos": "n.",
+              "meaning": "爱好者"
+            },
+            {
+              "word": "romantic",
+              "phonetic": "/rəʊˈmæntɪk/",
+              "pos": "adj.",
+              "meaning": "浪漫的"
+            },
+            {
+              "word": "performer",
+              "phonetic": "/pəˈfɔːmə(r)/",
+              "pos": "n.",
+              "meaning": "演奏者"
+            },
+            {
+              "word": "purple",
+              "phonetic": "/ˈpɜːpl/",
+              "pos": "n./adj.",
+              "meaning": "紫色"
+            },
+            {
+              "word": "gifted",
+              "phonetic": "/ˈɡɪftɪd/",
+              "pos": "adj.",
+              "meaning": "有天赋的"
+            },
+            {
+              "word": "poet",
+              "phonetic": "/ˈpəʊɪt/",
+              "pos": "n.",
+              "meaning": "诗人"
+            },
+            {
+              "word": "policewoman",
+              "phonetic": "/pəˈliːswʊmən/",
+              "pos": "n.",
+              "meaning": "女警察"
+            },
+            {
+              "word": "deaf",
+              "phonetic": "/def/",
+              "pos": "adj.",
+              "meaning": "聋的"
+            },
+            {
+              "word": "composer",
+              "phonetic": "/kəmˈpəʊzə(r)/",
+              "pos": "n.",
+              "meaning": "作曲家"
+            },
+            {
+              "word": "electronic",
+              "phonetic": "/ɪˌlekˈtrɒnɪk/",
+              "pos": "adj.",
+              "meaning": "电子的"
+            },
+            {
+              "word": "download",
+              "phonetic": "/ˌdaʊnˈləʊd/",
+              "pos": "v./n.",
+              "meaning": "下载"
+            },
+            {
+              "word": "rating",
+              "phonetic": "/ˈreɪtɪŋ/",
+              "pos": "n.",
+              "meaning": "评分；等级"
+            },
+            {
+              "word": "hats off",
+              "phonetic": "/hæts ɒf/",
+              "pos": "phr.",
+              "meaning": "表示敬佩"
+            },
+            {
+              "word": "genius",
+              "phonetic": "/ˈdʒiːniəs/",
+              "pos": "n.",
+              "meaning": "天才"
+            },
+            {
+              "word": "pianist",
+              "phonetic": "/ˈpiːənɪst/",
+              "pos": "n.",
+              "meaning": "钢琴家"
+            },
+            {
+              "word": "outdo",
+              "phonetic": "/aʊtˈduː/",
+              "pos": "v.",
+              "meaning": "超过"
+            },
+            {
+              "word": "widen",
+              "phonetic": "/ˈwaɪdn/",
+              "pos": "v.",
+              "meaning": "拓宽；扩展"
+            },
+            {
+              "word": "soul",
+              "phonetic": "/səʊl/",
+              "pos": "n.",
+              "meaning": "灵魂"
+            },
+            {
+              "word": "look down on",
+              "phonetic": "/lʊk daʊn ɒn/",
+              "pos": "phr.",
+              "meaning": "看不起"
+            },
+            {
+              "word": "Polish",
+              "phonetic": "/ˈpəʊlɪʃ/",
+              "pos": "adj./n.",
+              "meaning": "波兰的；波兰人"
+            },
+            {
+              "word": "characteristic",
+              "phonetic": "/ˌkærəktəˈrɪstɪk/",
+              "pos": "n./adj.",
+              "meaning": "特征；独特的"
+            },
+            {
+              "word": "proudly",
+              "phonetic": "/ˈpraʊdli/",
+              "pos": "adv.",
+              "meaning": "自豪地"
+            },
+            {
+              "word": "funeral",
+              "phonetic": "/ˈfjuːnərəl/",
+              "pos": "n.",
+              "meaning": "葬礼"
+            },
+            {
+              "word": "young and old",
+              "phonetic": "/jʌŋ ənd əʊld/",
+              "pos": "phr.",
+              "meaning": "老老少少"
+            },
+            {
+              "word": "profession",
+              "phonetic": "/prəˈfeʃn/",
+              "pos": "n.",
+              "meaning": "职业；行业"
+            },
+            {
+              "word": "contribution",
+              "phonetic": "/ˌkɒntrɪˈbjuːʃn/",
+              "pos": "n.",
+              "meaning": "贡献；捐款"
+            },
+            {
+              "word": "cartoon",
+              "phonetic": "/kɑːˈtuːn/",
+              "pos": "n.",
+              "meaning": "动画片；漫画"
+            },
+            {
+              "word": "fair",
+              "phonetic": "/feə(r)/",
+              "pos": "adj./n.",
+              "meaning": "公平的；集市"
+            },
+            {
+              "word": "fair and square",
+              "phonetic": "/ˌfeə(r) ənd ˈskweə(r)/",
+              "pos": "phr.",
+              "meaning": "光明正大"
+            },
+            {
+              "word": "tape",
+              "phonetic": "/teɪp/",
+              "pos": "n.",
+              "meaning": "磁带"
+            },
+            {
+              "word": "tap",
+              "phonetic": "/tæp/",
+              "pos": "v./n.",
+              "meaning": "轻敲；水龙头"
+            },
+            {
+              "word": "champion",
+              "phonetic": "/ˈtʃæmpiən/",
+              "pos": "n.",
+              "meaning": "冠军"
+            },
+            {
+              "word": "flowing",
+              "phonetic": "/ˈfləʊɪŋ/",
+              "pos": "adj.",
+              "meaning": "流畅的"
+            },
+            {
+              "word": "finger",
+              "phonetic": "/ˈfɪŋɡə(r)/",
+              "pos": "n.",
+              "meaning": "手指"
+            },
+            {
+              "word": "schoolmate",
+              "phonetic": "/ˈskuːlmeɪt/",
+              "pos": "n.",
+              "meaning": "同学"
+            },
+            {
+              "word": "nowadays",
+              "phonetic": "/ˈnaʊədeɪz/",
+              "pos": "adv.",
+              "meaning": "现在"
+            },
+            {
+              "word": "Clarice",
+              "phonetic": "/kləˈriːs/",
+              "pos": "n.",
+              "meaning": "克拉丽斯"
+            },
+            {
+              "word": "Debbie",
+              "phonetic": "/ˈdebi/",
+              "pos": "n.",
+              "meaning": "黛比"
+            },
+            {
+              "word": "Robert Schumann",
+              "phonetic": "/ˈrɒbət ˈʃuːmɑːn/",
+              "pos": "n.",
+              "meaning": "罗伯特·舒曼"
+            },
+            {
+              "word": "Poland",
+              "phonetic": "/ˈpəʊlənd/",
+              "pos": "n.",
+              "meaning": "波兰"
+            },
+            {
+              "word": "Vienna",
+              "phonetic": "/viˈenə/",
+              "pos": "n.",
+              "meaning": "维也纳"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 8",
+          "title": "More than a Game",
+          "words": [
+            {
+              "word": "pull-up",
+              "phonetic": "/ˈpʊl ʌp/",
+              "pos": "n.",
+              "meaning": "引体向上"
+            },
+            {
+              "word": "relay",
+              "phonetic": "/ˈriːleɪ/",
+              "pos": "n.",
+              "meaning": "接力赛"
+            },
+            {
+              "word": "shot-put",
+              "phonetic": "/ˈʃɒt pʊt/",
+              "pos": "n.",
+              "meaning": "推铅球"
+            },
+            {
+              "word": "boxing",
+              "phonetic": "/ˈbɒksɪŋ/",
+              "pos": "n.",
+              "meaning": "拳击"
+            },
+            {
+              "word": "competition",
+              "phonetic": "/ˌkɒmpəˈtɪʃn/",
+              "pos": "n.",
+              "meaning": "比赛"
+            },
+            {
+              "word": "tryout",
+              "phonetic": "/ˈtraɪaʊt/",
+              "pos": "n.",
+              "meaning": "预赛"
+            },
+            {
+              "word": "handoff",
+              "phonetic": "/ˈhændɒf/",
+              "pos": "n.",
+              "meaning": "递传"
+            },
+            {
+              "word": "baton",
+              "phonetic": "/ˈbætɒn/",
+              "pos": "n.",
+              "meaning": "接力棒"
+            },
+            {
+              "word": "judge",
+              "phonetic": "/dʒʌdʒ/",
+              "pos": "n./v.",
+              "meaning": "裁判员；判断"
+            },
+            {
+              "word": "runner",
+              "phonetic": "/ˈrʌnə(r)/",
+              "pos": "n.",
+              "meaning": "赛跑者"
+            },
+            {
+              "word": "take the lead",
+              "phonetic": "/teɪk ðə liːd/",
+              "pos": "phr.",
+              "meaning": "带头"
+            },
+            {
+              "word": "smooth",
+              "phonetic": "/smuːð/",
+              "pos": "adj.",
+              "meaning": "顺利的；光滑的"
+            },
+            {
+              "word": "catch up with",
+              "phonetic": "/kætʃ ʌp wɪð/",
+              "pos": "phr.",
+              "meaning": "赶上"
+            },
+            {
+              "word": "figure",
+              "phonetic": "/ˈfɪɡə(r)/",
+              "pos": "n.",
+              "meaning": "花样；数字"
+            },
+            {
+              "word": "figure skating",
+              "phonetic": "/ˈfɪɡə(r) ˈskeɪtɪŋ/",
+              "pos": "phr.",
+              "meaning": "花样滑冰"
+            },
+            {
+              "word": "amaze",
+              "phonetic": "/əˈmeɪz/",
+              "pos": "v.",
+              "meaning": "使惊讶"
+            },
+            {
+              "word": "truly",
+              "phonetic": "/ˈtruːli/",
+              "pos": "adv.",
+              "meaning": "真正地"
+            },
+            {
+              "word": "swimming",
+              "phonetic": "/ˈswɪmɪŋ/",
+              "pos": "n.",
+              "meaning": "游泳"
+            },
+            {
+              "word": "anyway",
+              "phonetic": "/ˈeniweɪ/",
+              "pos": "adv.",
+              "meaning": "无论如何"
+            },
+            {
+              "word": "ceremony",
+              "phonetic": "/ˈserəməni/",
+              "pos": "n.",
+              "meaning": "典礼"
+            },
+            {
+              "word": "neither",
+              "phonetic": "/ˈnaɪðə(r)/",
+              "pos": "pron./adv.",
+              "meaning": "两者都不；也不"
+            },
+            {
+              "word": "nor",
+              "phonetic": "/nɔː(r)/",
+              "pos": "conj./adv.",
+              "meaning": "也不"
+            },
+            {
+              "word": "try out",
+              "phonetic": "/traɪ aʊt/",
+              "pos": "phr.",
+              "meaning": "参加选拔；试用"
+            },
+            {
+              "word": "unique",
+              "phonetic": "/juˈniːk/",
+              "pos": "adj.",
+              "meaning": "独一无二的"
+            },
+            {
+              "word": "bouldering",
+              "phonetic": "/ˈbəʊldərɪŋ/",
+              "pos": "n.",
+              "meaning": "攀岩"
+            },
+            {
+              "word": "compete",
+              "phonetic": "/kəmˈpiːt/",
+              "pos": "v.",
+              "meaning": "竞争；比赛"
+            },
+            {
+              "word": "compete against",
+              "phonetic": "/kəmˈpiːt əˈɡenst/",
+              "pos": "phr.",
+              "meaning": "与……竞争"
+            },
+            {
+              "word": "mascot",
+              "phonetic": "/ˈmæskɒt/",
+              "pos": "n.",
+              "meaning": "吉祥物"
+            },
+            {
+              "word": "motto",
+              "phonetic": "/ˈmɒtəʊ/",
+              "pos": "n.",
+              "meaning": "口号；格言"
+            },
+            {
+              "word": "dramatic",
+              "phonetic": "/drəˈmætɪk/",
+              "pos": "adj.",
+              "meaning": "激动人心的"
+            },
+            {
+              "word": "freestyle",
+              "phonetic": "/ˈfriːstaɪl/",
+              "pos": "n.",
+              "meaning": "自由式体育比赛"
+            },
+            {
+              "word": "talented",
+              "phonetic": "/ˈtæləntɪd/",
+              "pos": "adj.",
+              "meaning": "有才能的"
+            },
+            {
+              "word": "in wonder",
+              "phonetic": "/ɪn ˈwʌndə(r)/",
+              "pos": "phr.",
+              "meaning": "惊奇地"
+            },
+            {
+              "word": "set a record",
+              "phonetic": "/set ə ˈrekɔːd/",
+              "pos": "phr.",
+              "meaning": "创造纪录"
+            },
+            {
+              "word": "gold",
+              "phonetic": "/ɡəʊld/",
+              "pos": "n./adj.",
+              "meaning": "金牌；金色"
+            },
+            {
+              "word": "medal",
+              "phonetic": "/ˈmedl/",
+              "pos": "n.",
+              "meaning": "奖牌"
+            },
+            {
+              "word": "reform",
+              "phonetic": "/rɪˈfɔːm/",
+              "pos": "n./v.",
+              "meaning": "改革"
+            },
+            {
+              "word": "reform and opening-up",
+              "phonetic": "/rɪˈfɔːm ənd ˈəʊpənɪŋ ʌp/",
+              "pos": "phr.",
+              "meaning": "改革开放"
+            },
+            {
+              "word": "worldwide",
+              "phonetic": "/ˌwɜːldˈwaɪd/",
+              "pos": "adj./adv.",
+              "meaning": "全世界的"
+            },
+            {
+              "word": "citizen",
+              "phonetic": "/ˈsɪtɪzn/",
+              "pos": "n.",
+              "meaning": "市民"
+            },
+            {
+              "word": "pride",
+              "phonetic": "/praɪd/",
+              "pos": "n.",
+              "meaning": "自豪"
+            },
+            {
+              "word": "harmony",
+              "phonetic": "/ˈhɑːməni/",
+              "pos": "n.",
+              "meaning": "和谐"
+            },
+            {
+              "word": "deeply",
+              "phonetic": "/ˈdiːpli/",
+              "pos": "adv.",
+              "meaning": "深深地；非常"
+            },
+            {
+              "word": "master",
+              "phonetic": "/ˈmɑːstə(r)/",
+              "pos": "n./v.",
+              "meaning": "能手；掌握"
+            },
+            {
+              "word": "satisfy",
+              "phonetic": "/ˈsætɪsfaɪ/",
+              "pos": "v.",
+              "meaning": "使满意"
+            },
+            {
+              "word": "Greek",
+              "phonetic": "/ɡriːk/",
+              "pos": "adj./n.",
+              "meaning": "希腊的；希腊人"
+            },
+            {
+              "word": "Roman",
+              "phonetic": "/ˈrəʊmən/",
+              "pos": "adj./n.",
+              "meaning": "罗马的；罗马人"
+            },
+            {
+              "word": "drown",
+              "phonetic": "/draʊn/",
+              "pos": "v.",
+              "meaning": "淹死"
+            },
+            {
+              "word": "cheer",
+              "phonetic": "/tʃɪə(r)/",
+              "pos": "v./n.",
+              "meaning": "欢呼；喝彩"
+            },
+            {
+              "word": "crowd",
+              "phonetic": "/kraʊd/",
+              "pos": "n.",
+              "meaning": "人群；观众"
+            },
+            {
+              "word": "Bing Dwen Dwen",
+              "phonetic": "/bɪŋ dwen dwen/",
+              "pos": "n.",
+              "meaning": "冰墩墩"
+            },
+            {
+              "word": "Usain Bolt",
+              "phonetic": "/juːˈseɪn bəʊlt/",
+              "pos": "n.",
+              "meaning": "尤塞恩·博尔特"
+            },
+            {
+              "word": "Greece",
+              "phonetic": "/ɡriːs/",
+              "pos": "n.",
+              "meaning": "希腊"
+            },
+            {
+              "word": "Eric Moussambani",
+              "phonetic": "/ˈerɪk muːsəmˈbɑːni/",
+              "pos": "n.",
+              "meaning": "埃里克·穆桑巴尼"
+            },
+            {
+              "word": "Equatorial Guinea",
+              "phonetic": "/ˌekwəˈtɔːriəl ˈɡɪni/",
+              "pos": "phr.",
+              "meaning": "赤道几内亚"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "grade": "九年级",
+      "book": "下册",
+      "units": [
+        {
+          "unit": "Unit 1",
+          "title": "Let's Celebrate!",
+          "words": [
+            {
+              "word": "lantern",
+              "phonetic": "/ˈlæntən/",
+              "pos": "n.",
+              "meaning": "灯笼；提灯"
+            },
+            {
+              "word": "eve",
+              "phonetic": "/iːv/",
+              "pos": "n.",
+              "meaning": "前夜；前夕"
+            },
+            {
+              "word": "tomb",
+              "phonetic": "/tuːm/",
+              "pos": "n.",
+              "meaning": "坟墓；冢"
+            },
+            {
+              "word": "parade",
+              "phonetic": "/pəˈreɪd/",
+              "pos": "n.",
+              "meaning": "游行；阅兵"
+            },
+            {
+              "word": "ancestor",
+              "phonetic": "/ˈænsestə(r)/",
+              "pos": "n.",
+              "meaning": "祖宗；祖先"
+            },
+            {
+              "word": "costume",
+              "phonetic": "/ˈkɒstjuːm/",
+              "pos": "n.",
+              "meaning": "戏装；服装"
+            },
+            {
+              "word": "row",
+              "phonetic": "/rəʊ/",
+              "pos": "v./n.",
+              "meaning": "划（船）；一排；一列"
+            },
+            {
+              "word": "wash away",
+              "phonetic": "/wɒʃ əˈweɪ/",
+              "pos": "phr.",
+              "meaning": "洗掉；冲走"
+            },
+            {
+              "word": "princess",
+              "phonetic": "/ˌprɪnˈses/",
+              "pos": "n.",
+              "meaning": "公主"
+            },
+            {
+              "word": "pale",
+              "phonetic": "/peɪl/",
+              "pos": "adj.",
+              "meaning": "苍白的；白皙的"
+            },
+            {
+              "word": "policeman",
+              "phonetic": "/pəˈliːsmən/",
+              "pos": "n.",
+              "meaning": "（男）警察"
+            },
+            {
+              "word": "shame",
+              "phonetic": "/ʃeɪm/",
+              "pos": "n.",
+              "meaning": "让人遗憾的事；羞愧"
+            },
+            {
+              "word": "president",
+              "phonetic": "/ˈprezɪdənt/",
+              "pos": "n.",
+              "meaning": "（公司）董事长；主席；总统"
+            },
+            {
+              "word": "go all out",
+              "phonetic": "/ɡəʊ ɔːl aʊt/",
+              "pos": "phr.",
+              "meaning": "全力以赴；竭尽全力"
+            },
+            {
+              "word": "regret",
+              "phonetic": "/rɪˈɡret/",
+              "pos": "v./n.",
+              "meaning": "遗憾；懊悔"
+            },
+            {
+              "word": "sofa",
+              "phonetic": "/ˈsəʊfə/",
+              "pos": "n.",
+              "meaning": "长沙发"
+            },
+            {
+              "word": "compound",
+              "phonetic": "/ˈkɒmpaʊnd/",
+              "pos": "adj./n.",
+              "meaning": "复合的；复合词；混合物"
+            },
+            {
+              "word": "complex",
+              "phonetic": "/ˈkɒmpleks/",
+              "pos": "adj.",
+              "meaning": "复杂的"
+            },
+            {
+              "word": "lunar",
+              "phonetic": "/ˈluːnə(r)/",
+              "pos": "adj.",
+              "meaning": "月亮的"
+            },
+            {
+              "word": "reunite",
+              "phonetic": "/ˌriːjuːˈnaɪt/",
+              "pos": "v.",
+              "meaning": "（使）再次相聚"
+            },
+            {
+              "word": "mooncake",
+              "phonetic": "/ˈmuːnkeɪk/",
+              "pos": "n.",
+              "meaning": "月饼"
+            },
+            {
+              "word": "steal",
+              "phonetic": "/stiːl/",
+              "pos": "v.",
+              "meaning": "偷；窃取"
+            },
+            {
+              "word": "bring together",
+              "phonetic": "/brɪŋ təˈɡeðə(r)/",
+              "pos": "phr.",
+              "meaning": "把……召集起来"
+            },
+            {
+              "word": "couplet",
+              "phonetic": "/ˈkʌplɪt/",
+              "pos": "n.",
+              "meaning": "对联"
+            },
+            {
+              "word": "firework",
+              "phonetic": "/ˈfaɪəwɜːk/",
+              "pos": "n.",
+              "meaning": "烟火；烟花"
+            },
+            {
+              "word": "gather",
+              "phonetic": "/ˈɡæðə(r)/",
+              "pos": "v.",
+              "meaning": "聚集；集合"
+            },
+            {
+              "word": "count down",
+              "phonetic": "/kaʊnt daʊn/",
+              "pos": "phr.",
+              "meaning": "倒计时"
+            },
+            {
+              "word": "midnight",
+              "phonetic": "/ˈmɪdnaɪt/",
+              "pos": "n.",
+              "meaning": "午夜；子夜"
+            },
+            {
+              "word": "Scottish",
+              "phonetic": "/ˈskɒtɪʃ/",
+              "pos": "adj.",
+              "meaning": "苏格兰的；苏格兰人的"
+            },
+            {
+              "word": "set off",
+              "phonetic": "/set ɒf/",
+              "pos": "phr.",
+              "meaning": "点燃；动身"
+            },
+            {
+              "word": "Chinese lunar calendar",
+              "phonetic": "/ˌtʃaɪˈniːz ˈluːnə(r) ˈkælɪndə(r)/",
+              "pos": "phr.",
+              "meaning": "中国农历"
+            },
+            {
+              "word": "sweep out",
+              "phonetic": "/swiːp aʊt/",
+              "pos": "phr.",
+              "meaning": "清扫干净（房间等）"
+            },
+            {
+              "word": "dust",
+              "phonetic": "/dʌst/",
+              "pos": "n./v.",
+              "meaning": "尘土；擦去"
+            },
+            {
+              "word": "breeze",
+              "phonetic": "/briːz/",
+              "pos": "n.",
+              "meaning": "微风；和风"
+            },
+            {
+              "word": "throughout",
+              "phonetic": "/θruːˈaʊt/",
+              "pos": "prep./adv.",
+              "meaning": "遍及；自始至终"
+            },
+            {
+              "word": "fool",
+              "phonetic": "/fuːl/",
+              "pos": "n./v.",
+              "meaning": "蠢人；傻瓜；欺骗"
+            },
+            {
+              "word": "powder",
+              "phonetic": "/ˈpaʊdə(r)/",
+              "pos": "n.",
+              "meaning": "粉末；细面"
+            },
+            {
+              "word": "background",
+              "phonetic": "/ˈbækɡraʊnd/",
+              "pos": "n.",
+              "meaning": "背景"
+            },
+            {
+              "word": "carnival",
+              "phonetic": "/ˈkɑːnɪvl/",
+              "pos": "n.",
+              "meaning": "狂欢节；嘉年华"
+            },
+            {
+              "word": "samba",
+              "phonetic": "/ˈsæmbə/",
+              "pos": "n.",
+              "meaning": "桑巴舞"
+            },
+            {
+              "word": "Tomb-sweeping Day",
+              "phonetic": "/ˈtuːm swiːpɪŋ deɪ/",
+              "pos": "phr.",
+              "meaning": "清明节"
+            },
+            {
+              "word": "Victor",
+              "phonetic": "/ˈvɪktə(r)/",
+              "pos": "n.",
+              "meaning": "维克托"
+            },
+            {
+              "word": "Malaysia",
+              "phonetic": "/məˈleɪʒə/",
+              "pos": "n.",
+              "meaning": "马来西亚"
+            },
+            {
+              "word": "Italy",
+              "phonetic": "/ˈɪtəli/",
+              "pos": "n.",
+              "meaning": "意大利"
+            },
+            {
+              "word": "Mid-Autumn Festival",
+              "phonetic": "/ˌmɪd ˈɔːtəm ˈfestɪvl/",
+              "pos": "phr.",
+              "meaning": "中秋节"
+            },
+            {
+              "word": "Big Ben",
+              "phonetic": "/ˌbɪɡ ˈben/",
+              "pos": "phr.",
+              "meaning": "大本钟"
+            },
+            {
+              "word": "Auld Lang Syne",
+              "phonetic": "/ˌɔːld læŋ ˈsaɪn/",
+              "pos": "phr.",
+              "meaning": "《友谊地久天长》"
+            },
+            {
+              "word": "Times Square",
+              "phonetic": "/ˈtaɪmz skweə(r)/",
+              "pos": "phr.",
+              "meaning": "时代广场"
+            },
+            {
+              "word": "Sham El-Nessim",
+              "phonetic": "/ʃæm el nəˈsiːm/",
+              "pos": "phr.",
+              "meaning": "（埃及）闻风节"
+            },
+            {
+              "word": "April Fool's Day",
+              "phonetic": "/ˌeɪprəl ˈfuːlz deɪ/",
+              "pos": "phr.",
+              "meaning": "愚人节"
+            },
+            {
+              "word": "Holi",
+              "phonetic": "/ˈhəʊli/",
+              "pos": "n.",
+              "meaning": "（印度）洒红节"
+            },
+            {
+              "word": "Rio de Janeiro",
+              "phonetic": "/ˌriːəʊ də dʒəˈnɪərəʊ/",
+              "pos": "phr.",
+              "meaning": "里约热内卢（巴西城市）"
+            },
+            {
+              "word": "Brazil",
+              "phonetic": "/brəˈzɪl/",
+              "pos": "n.",
+              "meaning": "巴西"
+            },
+            {
+              "word": "Jason",
+              "phonetic": "/ˈdʒeɪsn/",
+              "pos": "n.",
+              "meaning": "贾森"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 2",
+          "title": "A Look into the Past",
+          "words": [
+            {
+              "word": "site",
+              "phonetic": "/saɪt/",
+              "pos": "n.",
+              "meaning": "场所；地方"
+            },
+            {
+              "word": "artefact",
+              "phonetic": "/ˈɑːtɪfækt/",
+              "pos": "n.",
+              "meaning": "（有史学价值的）人工制品"
+            },
+            {
+              "word": "horn",
+              "phonetic": "/hɔːn/",
+              "pos": "n.",
+              "meaning": "（羊、牛等动物的）角"
+            },
+            {
+              "word": "Egyptian",
+              "phonetic": "/ɪˈdʒɪpʃn/",
+              "pos": "adj./n.",
+              "meaning": "埃及的；埃及人的；埃及人"
+            },
+            {
+              "word": "empress",
+              "phonetic": "/ˈemprəs/",
+              "pos": "n.",
+              "meaning": "女皇；皇后"
+            },
+            {
+              "word": "queen",
+              "phonetic": "/kwiːn/",
+              "pos": "n.",
+              "meaning": "女王；王后"
+            },
+            {
+              "word": "mummy",
+              "phonetic": "/ˈmʌmi/",
+              "pos": "n.",
+              "meaning": "木乃伊；（儿语）妈妈"
+            },
+            {
+              "word": "archaeologist",
+              "phonetic": "/ˌɑːkiˈɒlədʒɪst/",
+              "pos": "n.",
+              "meaning": "考古学家"
+            },
+            {
+              "word": "wealthy",
+              "phonetic": "/ˈwelθi/",
+              "pos": "adj.",
+              "meaning": "富有的；富裕的"
+            },
+            {
+              "word": "clothing",
+              "phonetic": "/ˈkləʊðɪŋ/",
+              "pos": "n.",
+              "meaning": "衣服；服装"
+            },
+            {
+              "word": "cotton",
+              "phonetic": "/ˈkɒtn/",
+              "pos": "n.",
+              "meaning": "棉；棉花；棉织物"
+            },
+            {
+              "word": "gram",
+              "phonetic": "/ɡræm/",
+              "pos": "n.",
+              "meaning": "克（重量单位）"
+            },
+            {
+              "word": "pound",
+              "phonetic": "/paʊnd/",
+              "pos": "n.",
+              "meaning": "磅（重量单位）；镑（货币单位）"
+            },
+            {
+              "word": "matchbox",
+              "phonetic": "/ˈmætʃbɒks/",
+              "pos": "n.",
+              "meaning": "火柴盒"
+            },
+            {
+              "word": "ash",
+              "phonetic": "/æʃ/",
+              "pos": "n.",
+              "meaning": "灰烬；废墟"
+            },
+            {
+              "word": "unlikely",
+              "phonetic": "/ʌnˈlaɪkli/",
+              "pos": "adj.",
+              "meaning": "不大可能发生的"
+            },
+            {
+              "word": "jade",
+              "phonetic": "/dʒeɪd/",
+              "pos": "n.",
+              "meaning": "玉；翡翠"
+            },
+            {
+              "word": "wealth",
+              "phonetic": "/welθ/",
+              "pos": "n.",
+              "meaning": "财产；财富"
+            },
+            {
+              "word": "trade",
+              "phonetic": "/treɪd/",
+              "pos": "n.",
+              "meaning": "贸易；买卖"
+            },
+            {
+              "word": "repair",
+              "phonetic": "/rɪˈpeə(r)/",
+              "pos": "v./n.",
+              "meaning": "修理；修补"
+            },
+            {
+              "word": "bring ... to life",
+              "phonetic": "/brɪŋ tuː laɪf/",
+              "pos": "phr.",
+              "meaning": "使……鲜活起来；赋予生命"
+            },
+            {
+              "word": "archaeological",
+              "phonetic": "/ˌɑːkiəˈlɒdʒɪkl/",
+              "pos": "adj.",
+              "meaning": "考古学的"
+            },
+            {
+              "word": "millions (of ...)",
+              "phonetic": "/ˈmɪljənz əv/",
+              "pos": "phr.",
+              "meaning": "数百万的；大量的"
+            },
+            {
+              "word": "gate",
+              "phonetic": "/ɡeɪt/",
+              "pos": "n.",
+              "meaning": "门；大门"
+            },
+            {
+              "word": "aware",
+              "phonetic": "/əˈweə(r)/",
+              "pos": "adj.",
+              "meaning": "知道的；意识到的"
+            },
+            {
+              "word": "aware of",
+              "phonetic": "/əˈweə(r) əv/",
+              "pos": "phr.",
+              "meaning": "知道；意识到"
+            },
+            {
+              "word": "underground",
+              "phonetic": "/ˌʌndəˈɡraʊnd/",
+              "pos": "adv./adj./n.",
+              "meaning": "在地（面）下；地（面）下的；地铁"
+            },
+            {
+              "word": "pit",
+              "phonetic": "/pɪt/",
+              "pos": "n.",
+              "meaning": "深坑；深洞"
+            },
+            {
+              "word": "world-famous",
+              "phonetic": "/ˌwɜːld ˈfeɪməs/",
+              "pos": "adj.",
+              "meaning": "举世闻名的"
+            },
+            {
+              "word": "dig",
+              "phonetic": "/dɪɡ/",
+              "pos": "v.",
+              "meaning": "挖（土）；掘（地）"
+            },
+            {
+              "word": "remains",
+              "phonetic": "/rɪˈmeɪnz/",
+              "pos": "n.",
+              "meaning": "遗迹；残留物"
+            },
+            {
+              "word": "era",
+              "phonetic": "/ˈɪərə/",
+              "pos": "n.",
+              "meaning": "时代；年代"
+            },
+            {
+              "word": "highly",
+              "phonetic": "/ˈhaɪli/",
+              "pos": "adv.",
+              "meaning": "非常；极"
+            },
+            {
+              "word": "skilled",
+              "phonetic": "/skɪld/",
+              "pos": "adj.",
+              "meaning": "有技能的；熟练的"
+            },
+            {
+              "word": "skilled in",
+              "phonetic": "/skɪld ɪn/",
+              "pos": "phr.",
+              "meaning": "善于；精通"
+            },
+            {
+              "word": "metal",
+              "phonetic": "/ˈmetl/",
+              "pos": "n.",
+              "meaning": "金属"
+            },
+            {
+              "word": "carve",
+              "phonetic": "/kɑːv/",
+              "pos": "v.",
+              "meaning": "雕刻"
+            },
+            {
+              "word": "style",
+              "phonetic": "/staɪl/",
+              "pos": "n.",
+              "meaning": "样式；款式"
+            },
+            {
+              "word": "unique",
+              "phonetic": "/juˈniːk/",
+              "pos": "adj.",
+              "meaning": "独特的；罕见的"
+            },
+            {
+              "word": "evidence",
+              "phonetic": "/ˈevɪdəns/",
+              "pos": "n.",
+              "meaning": "证据；证明"
+            },
+            {
+              "word": "aim",
+              "phonetic": "/eɪm/",
+              "pos": "n./v.",
+              "meaning": "目的；目标；力求达到；力争做到"
+            },
+            {
+              "word": "dollar",
+              "phonetic": "/ˈdɒlə(r)/",
+              "pos": "n.",
+              "meaning": "元（美国、加拿大等国的货币单位）"
+            },
+            {
+              "word": "cent",
+              "phonetic": "/sent/",
+              "pos": "n.",
+              "meaning": "分；分币"
+            },
+            {
+              "word": "statue",
+              "phonetic": "/ˈstætʃuː/",
+              "pos": "n.",
+              "meaning": "雕塑；雕像"
+            },
+            {
+              "word": "Mayan",
+              "phonetic": "/ˈmaɪən/",
+              "pos": "adj./n.",
+              "meaning": "玛雅人的；玛雅语的；玛雅人；玛雅语"
+            },
+            {
+              "word": "shadow",
+              "phonetic": "/ˈʃædəʊ/",
+              "pos": "n.",
+              "meaning": "影子；阴影"
+            },
+            {
+              "word": "crawl",
+              "phonetic": "/krɔːl/",
+              "pos": "v.",
+              "meaning": "爬行"
+            },
+            {
+              "word": "interestingly",
+              "phonetic": "/ˈɪntrəstɪŋli/",
+              "pos": "adv.",
+              "meaning": "有趣地"
+            },
+            {
+              "word": "Asia",
+              "phonetic": "/ˈeɪʒə/",
+              "pos": "n.",
+              "meaning": "亚洲"
+            },
+            {
+              "word": "Sphinx",
+              "phonetic": "/sfɪŋks/",
+              "pos": "n.",
+              "meaning": "斯芬克斯"
+            },
+            {
+              "word": "King Tut",
+              "phonetic": "/kɪŋ tʌt/",
+              "pos": "phr.",
+              "meaning": "图坦卡蒙国王"
+            },
+            {
+              "word": "Great Pyramid",
+              "phonetic": "/ˌɡreɪt ˈpɪrəmɪd/",
+              "pos": "phr.",
+              "meaning": "大金字塔"
+            },
+            {
+              "word": "CT scan",
+              "phonetic": "/ˌsiː ˈtiː skæn/",
+              "pos": "phr.",
+              "meaning": "计算机层析成像扫描"
+            },
+            {
+              "word": "DNA test",
+              "phonetic": "/ˌdiː en ˈeɪ test/",
+              "pos": "phr.",
+              "meaning": "脱氧核糖核酸检测"
+            },
+            {
+              "word": "Cairo",
+              "phonetic": "/ˈkaɪrəʊ/",
+              "pos": "n.",
+              "meaning": "开罗（埃及首都）"
+            },
+            {
+              "word": "Terracotta Army",
+              "phonetic": "/ˌterəˈkɒtə ˈɑːmi/",
+              "pos": "phr.",
+              "meaning": "兵马俑"
+            },
+            {
+              "word": "Stonehenge",
+              "phonetic": "/ˌstəʊnˈhendʒ/",
+              "pos": "n.",
+              "meaning": "巨石阵"
+            },
+            {
+              "word": "Central America",
+              "phonetic": "/ˌsentrəl əˈmerɪkə/",
+              "pos": "phr.",
+              "meaning": "中美洲"
+            },
+            {
+              "word": "Kukulkan",
+              "phonetic": "/ˌkuːkʊlˈkɑːn/",
+              "pos": "n.",
+              "meaning": "库库尔坎"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 3",
+          "title": "A Taste of Art",
+          "words": [
+            {
+              "word": "shrimp",
+              "phonetic": "/ʃrɪmp/",
+              "pos": "n.",
+              "meaning": "虾"
+            },
+            {
+              "word": "burst",
+              "phonetic": "/bɜːst/",
+              "pos": "v./n.",
+              "meaning": "冲；（使）爆裂；迸发"
+            },
+            {
+              "word": "brushstroke",
+              "phonetic": "/ˈbrʌʃstrəʊk/",
+              "pos": "n.",
+              "meaning": "一笔；一画"
+            },
+            {
+              "word": "lifelike",
+              "phonetic": "/ˈlaɪflaɪk/",
+              "pos": "adj.",
+              "meaning": "生动的，逼真的"
+            },
+            {
+              "word": "combine",
+              "phonetic": "/kəmˈbaɪn/",
+              "pos": "v.",
+              "meaning": "（使）结合；（使）组合"
+            },
+            {
+              "word": "combine ... with ...",
+              "phonetic": "/kəmˈbaɪn wɪð/",
+              "pos": "phr.",
+              "meaning": "把……与……结合起来"
+            },
+            {
+              "word": "opposite",
+              "phonetic": "/ˈɒpəzɪt/",
+              "pos": "adj./n.",
+              "meaning": "截然相反的；对立的；反面"
+            },
+            {
+              "word": "scene",
+              "phonetic": "/siːn/",
+              "pos": "n.",
+              "meaning": "景色；情景"
+            },
+            {
+              "word": "empty",
+              "phonetic": "/ˈempti/",
+              "pos": "adj./v.",
+              "meaning": "空的；倒空"
+            },
+            {
+              "word": "cover ... in",
+              "phonetic": "/ˈkʌvə(r) ɪn/",
+              "pos": "phr.",
+              "meaning": "覆盖"
+            },
+            {
+              "word": "perfectly",
+              "phonetic": "/ˈpɜːfɪktli/",
+              "pos": "adv.",
+              "meaning": "完美地；完全地"
+            },
+            {
+              "word": "beauty",
+              "phonetic": "/ˈbjuːti/",
+              "pos": "n.",
+              "meaning": "美人；美丽"
+            },
+            {
+              "word": "sculptor",
+              "phonetic": "/ˈskʌlptə(r)/",
+              "pos": "n.",
+              "meaning": "雕塑家"
+            },
+            {
+              "word": "skin",
+              "phonetic": "/skɪn/",
+              "pos": "n.",
+              "meaning": "皮肤；皮"
+            },
+            {
+              "word": "lab",
+              "phonetic": "/læb/",
+              "pos": "n.",
+              "meaning": "实验室"
+            },
+            {
+              "word": "diet",
+              "phonetic": "/ˈdaɪət/",
+              "pos": "n.",
+              "meaning": "节食；规定饮食"
+            },
+            {
+              "word": "on a diet",
+              "phonetic": "/ɒn ə ˈdaɪət/",
+              "pos": "phr.",
+              "meaning": "节食"
+            },
+            {
+              "word": "knock",
+              "phonetic": "/nɒk/",
+              "pos": "v./n.",
+              "meaning": "敲门（窗）；碰撞；敲击"
+            },
+            {
+              "word": "model",
+              "phonetic": "/ˈmɒdl/",
+              "pos": "v./n.",
+              "meaning": "做模特儿；模拟；模特；模型"
+            },
+            {
+              "word": "porcelain",
+              "phonetic": "/ˈpɔːsəlɪn/",
+              "pos": "n.",
+              "meaning": "瓷器"
+            },
+            {
+              "word": "rare",
+              "phonetic": "/reə(r)/",
+              "pos": "adj.",
+              "meaning": "稀有的；罕见的"
+            },
+            {
+              "word": "commonly",
+              "phonetic": "/ˈkɒmənli/",
+              "pos": "adv.",
+              "meaning": "通常；一般"
+            },
+            {
+              "word": "china",
+              "phonetic": "/ˈtʃaɪnə/",
+              "pos": "n.",
+              "meaning": "瓷；瓷器"
+            },
+            {
+              "word": "artistic",
+              "phonetic": "/ɑːˈtɪstɪk/",
+              "pos": "adj.",
+              "meaning": "美术的；艺术的"
+            },
+            {
+              "word": "on show",
+              "phonetic": "/ɒn ʃəʊ/",
+              "pos": "phr.",
+              "meaning": "在展出"
+            },
+            {
+              "word": "calligrapher",
+              "phonetic": "/kəˈlɪɡrəfə(r)/",
+              "pos": "n.",
+              "meaning": "书法家"
+            },
+            {
+              "word": "recreate",
+              "phonetic": "/ˌriːkriˈeɪt/",
+              "pos": "v.",
+              "meaning": "使再现"
+            },
+            {
+              "word": "pity",
+              "phonetic": "/ˈpɪti/",
+              "pos": "n./v.",
+              "meaning": "遗憾；同情"
+            },
+            {
+              "word": "original",
+              "phonetic": "/əˈrɪdʒənl/",
+              "pos": "adj.",
+              "meaning": "真迹的；最初的"
+            },
+            {
+              "word": "version",
+              "phonetic": "/ˈvɜːʃn/",
+              "pos": "n.",
+              "meaning": "版本"
+            },
+            {
+              "word": "copy",
+              "phonetic": "/ˈkɒpi/",
+              "pos": "v./n.",
+              "meaning": "模仿；复制；复制件"
+            },
+            {
+              "word": "apart",
+              "phonetic": "/əˈpɑːt/",
+              "pos": "adv.",
+              "meaning": "除外；分开"
+            },
+            {
+              "word": "apart from",
+              "phonetic": "/əˈpɑːt frəm/",
+              "pos": "phr.",
+              "meaning": "除了……（还有）；除了……（别无）"
+            },
+            {
+              "word": "postman",
+              "phonetic": "/ˈpəʊstmən/",
+              "pos": "n.",
+              "meaning": "邮递员"
+            },
+            {
+              "word": "packet",
+              "phonetic": "/ˈpækɪt/",
+              "pos": "n.",
+              "meaning": "小件包裹；小袋"
+            },
+            {
+              "word": "chalk",
+              "phonetic": "/tʃɔːk/",
+              "pos": "n.",
+              "meaning": "粉笔"
+            },
+            {
+              "word": "boss",
+              "phonetic": "/bɒs/",
+              "pos": "n.",
+              "meaning": "老板；上司"
+            },
+            {
+              "word": "within",
+              "phonetic": "/wɪˈðɪn/",
+              "pos": "prep.",
+              "meaning": "在……时间之内；不到……"
+            },
+            {
+              "word": "noisy",
+              "phonetic": "/ˈnɔɪzi/",
+              "pos": "adj.",
+              "meaning": "喧闹的；吵闹的"
+            },
+            {
+              "word": "pond",
+              "phonetic": "/pɒnd/",
+              "pos": "n.",
+              "meaning": "池塘"
+            },
+            {
+              "word": "sunflower",
+              "phonetic": "/ˈsʌnflaʊə(r)/",
+              "pos": "n.",
+              "meaning": "向日葵"
+            },
+            {
+              "word": "starry",
+              "phonetic": "/ˈstɑːri/",
+              "pos": "adj.",
+              "meaning": "布满星星的"
+            },
+            {
+              "word": "passion",
+              "phonetic": "/ˈpæʃn/",
+              "pos": "n.",
+              "meaning": "激情；热爱"
+            },
+            {
+              "word": "Joe",
+              "phonetic": "/dʒəʊ/",
+              "pos": "n.",
+              "meaning": "乔"
+            },
+            {
+              "word": "Betty",
+              "phonetic": "/ˈbeti/",
+              "pos": "n.",
+              "meaning": "贝蒂"
+            },
+            {
+              "word": "Dave",
+              "phonetic": "/deɪv/",
+              "pos": "n.",
+              "meaning": "戴夫"
+            },
+            {
+              "word": "Venus de Milo",
+              "phonetic": "/ˌviːnəs də ˈmaɪləʊ/",
+              "pos": "phr.",
+              "meaning": "《米洛的维纳斯》（雕塑）"
+            },
+            {
+              "word": "Mona Lisa",
+              "phonetic": "/ˌməʊnə ˈliːsə/",
+              "pos": "phr.",
+              "meaning": "《蒙娜丽莎》（油画）"
+            },
+            {
+              "word": "Da Vinci",
+              "phonetic": "/də ˈvɪntʃi/",
+              "pos": "phr.",
+              "meaning": "达·芬奇"
+            },
+            {
+              "word": "Hong Kong SAR, China",
+              "phonetic": "/ˌhɒŋ ˈkɒŋ ˌes eɪ ˈɑː(r) ˈtʃaɪnə/",
+              "pos": "phr.",
+              "meaning": "中华人民共和国香港特别行政区"
+            },
+            {
+              "word": "Orchid Pavilion",
+              "phonetic": "/ˈɔːkɪd pəˈvɪliən/",
+              "pos": "phr.",
+              "meaning": "兰亭"
+            },
+            {
+              "word": "Astor Garden Court",
+              "phonetic": "/ˈæstə(r) ˈɡɑːdn kɔːt/",
+              "pos": "phr.",
+              "meaning": "明轩"
+            },
+            {
+              "word": "Metropolitan Museum of Art",
+              "phonetic": "/ˌmetrəˈpɒlɪtən mjuˈziːəm əv ɑːt/",
+              "pos": "phr.",
+              "meaning": "大都会艺术博物馆"
+            },
+            {
+              "word": "Vincent van Gogh",
+              "phonetic": "/ˈvɪnsnt væn ˈɡɒf/",
+              "pos": "phr.",
+              "meaning": "文森特·梵高"
+            },
+            {
+              "word": "Netherlands",
+              "phonetic": "/ˈneðələndz/",
+              "pos": "n.",
+              "meaning": "荷兰"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 4",
+          "title": "Reduce, Reuse, Recycle",
+          "words": [
+            {
+              "word": "reuse",
+              "phonetic": "/ˌriːˈjuːz/",
+              "pos": "v.",
+              "meaning": "再次使用；重复使用"
+            },
+            {
+              "word": "recycle",
+              "phonetic": "/ˌriːˈsaɪkl/",
+              "pos": "v.",
+              "meaning": "回收利用"
+            },
+            {
+              "word": "pollution",
+              "phonetic": "/pəˈluːʃn/",
+              "pos": "n.",
+              "meaning": "污染；污染物"
+            },
+            {
+              "word": "chemical",
+              "phonetic": "/ˈkemɪkl/",
+              "pos": "n./adj.",
+              "meaning": "化学制品；化学品；化学的；化学品的"
+            },
+            {
+              "word": "smog",
+              "phonetic": "/smɒɡ/",
+              "pos": "n.",
+              "meaning": "烟雾"
+            },
+            {
+              "word": "global",
+              "phonetic": "/ˈɡləʊbl/",
+              "pos": "adj.",
+              "meaning": "全球的；全世界的"
+            },
+            {
+              "word": "global warming",
+              "phonetic": "/ˌɡləʊbl ˈwɔːmɪŋ/",
+              "pos": "phr.",
+              "meaning": "全球（气候）变暖；地球大气层变暖"
+            },
+            {
+              "word": "pollute",
+              "phonetic": "/pəˈluːt/",
+              "pos": "v.",
+              "meaning": "污染；弄脏"
+            },
+            {
+              "word": "disposal",
+              "phonetic": "/dɪˈspəʊzl/",
+              "pos": "n.",
+              "meaning": "去掉；清除"
+            },
+            {
+              "word": "package",
+              "phonetic": "/ˈpækɪdʒ/",
+              "pos": "v./n.",
+              "meaning": "把……包装好；包裹；包装好的东西"
+            },
+            {
+              "word": "environmental",
+              "phonetic": "/ɪnˌvaɪrənˈmentl/",
+              "pos": "adj.",
+              "meaning": "自然环境的；生态环境的"
+            },
+            {
+              "word": "well-known",
+              "phonetic": "/ˌwel ˈnəʊn/",
+              "pos": "adj.",
+              "meaning": "众所周知的；著名的"
+            },
+            {
+              "word": "disturb",
+              "phonetic": "/dɪˈstɜːb/",
+              "pos": "v.",
+              "meaning": "打扰；使焦虑"
+            },
+            {
+              "word": "trap",
+              "phonetic": "/træp/",
+              "pos": "v./n.",
+              "meaning": "设陷阱捕捉；卡住；陷阱；罗网"
+            },
+            {
+              "word": "lamp",
+              "phonetic": "/læmp/",
+              "pos": "n.",
+              "meaning": "台灯"
+            },
+            {
+              "word": "bother",
+              "phonetic": "/ˈbɒðə(r)/",
+              "pos": "v.",
+              "meaning": "使（某人）烦恼；花费时间精力（做某事）"
+            },
+            {
+              "word": "loss",
+              "phonetic": "/lɒs/",
+              "pos": "n.",
+              "meaning": "丧失；亏损；丢失"
+            },
+            {
+              "word": "guardian",
+              "phonetic": "/ˈɡɑːdiən/",
+              "pos": "n.",
+              "meaning": "保护者；守卫者"
+            },
+            {
+              "word": "beside",
+              "phonetic": "/bɪˈsaɪd/",
+              "pos": "prep.",
+              "meaning": "在旁边；在近旁"
+            },
+            {
+              "word": "smelly",
+              "phonetic": "/ˈsmeli/",
+              "pos": "adj.",
+              "meaning": "有难闻气味的；有臭味的"
+            },
+            {
+              "word": "ban",
+              "phonetic": "/bæn/",
+              "pos": "v.",
+              "meaning": "明令禁止；禁止做某事"
+            },
+            {
+              "word": "riverbank",
+              "phonetic": "/ˈrɪvəbæŋk/",
+              "pos": "n.",
+              "meaning": "河岸；河堤"
+            },
+            {
+              "word": "steady",
+              "phonetic": "/ˈstedi/",
+              "pos": "adj.",
+              "meaning": "稳定的；持续的"
+            },
+            {
+              "word": "income",
+              "phonetic": "/ˈɪnkʌm/",
+              "pos": "n.",
+              "meaning": "收入；收益"
+            },
+            {
+              "word": "clean-up",
+              "phonetic": "/ˈkliːn ʌp/",
+              "pos": "n.",
+              "meaning": "清扫；清除"
+            },
+            {
+              "word": "generation",
+              "phonetic": "/ˌdʒenəˈreɪʃn/",
+              "pos": "n.",
+              "meaning": "一代人；同辈人"
+            },
+            {
+              "word": "protection",
+              "phonetic": "/prəˈtekʃn/",
+              "pos": "n.",
+              "meaning": "保护；保护物"
+            },
+            {
+              "word": "tyre",
+              "phonetic": "/ˈtaɪə(r)/",
+              "pos": "n.",
+              "meaning": "轮胎"
+            },
+            {
+              "word": "bury",
+              "phonetic": "/ˈberi/",
+              "pos": "v.",
+              "meaning": "覆盖；埋葬"
+            },
+            {
+              "word": "landfill",
+              "phonetic": "/ˈlændfɪl/",
+              "pos": "n.",
+              "meaning": "垃圾填埋地（或场）；垃圾填埋"
+            },
+            {
+              "word": "leave behind",
+              "phonetic": "/liːv bɪˈhaɪnd/",
+              "pos": "phr.",
+              "meaning": "丢下；忘了带"
+            },
+            {
+              "word": "come up with",
+              "phonetic": "/kʌm ʌp wɪð/",
+              "pos": "phr.",
+              "meaning": "找到；想到"
+            },
+            {
+              "word": "outdoor",
+              "phonetic": "/ˈaʊtdɔː(r)/",
+              "pos": "adj.",
+              "meaning": "户外的；室外的"
+            },
+            {
+              "word": "wash up",
+              "phonetic": "/wɒʃ ʌp/",
+              "pos": "phr.",
+              "meaning": "把……冲到陆地上；洗刷"
+            },
+            {
+              "word": "bin",
+              "phonetic": "/bɪn/",
+              "pos": "n.",
+              "meaning": "垃圾箱；（有盖）大容器"
+            }
+          ]
+        },
+        {
+          "unit": "Unit 5",
+          "title": "Open to New Beginnings",
+          "words": [
+            {
+              "word": "graduation",
+              "phonetic": "/ˌɡrædʒuˈeɪʃn/",
+              "pos": "n.",
+              "meaning": "毕业"
+            },
+            {
+              "word": "vote",
+              "phonetic": "/vəʊt/",
+              "pos": "v./n.",
+              "meaning": "投票；选举"
+            },
+            {
+              "word": "leader",
+              "phonetic": "/ˈliːdə(r)/",
+              "pos": "n.",
+              "meaning": "领导者；领袖"
+            },
+            {
+              "word": "presentation",
+              "phonetic": "/ˌpreznˈteɪʃn/",
+              "pos": "n.",
+              "meaning": "演出；介绍"
+            },
+            {
+              "word": "lifelong",
+              "phonetic": "/ˈlaɪflɒŋ/",
+              "pos": "adj.",
+              "meaning": "终身的；毕生的"
+            },
+            {
+              "word": "projector",
+              "phonetic": "/prəˈdʒektə(r)/",
+              "pos": "n.",
+              "meaning": "放映机；投影仪"
+            },
+            {
+              "word": "vocational",
+              "phonetic": "/vəʊˈkeɪʃənl/",
+              "pos": "adj.",
+              "meaning": "职业的；职业技术的"
+            },
+            {
+              "word": "whatever",
+              "phonetic": "/wɒtˈevə(r)/",
+              "pos": "pron./adv.",
+              "meaning": "任何；无论什么"
+            },
+            {
+              "word": "path",
+              "phonetic": "/pɑːθ/",
+              "pos": "n.",
+              "meaning": "路线；道路"
+            },
+            {
+              "word": "mainly",
+              "phonetic": "/ˈmeɪnli/",
+              "pos": "adv.",
+              "meaning": "主要地；首要地"
+            },
+            {
+              "word": "silent",
+              "phonetic": "/ˈsaɪlənt/",
+              "pos": "adj.",
+              "meaning": "不说话的；沉默的"
+            },
+            {
+              "word": "pronounce",
+              "phonetic": "/prəˈnaʊns/",
+              "pos": "v.",
+              "meaning": "发（音）；读（音）"
+            },
+            {
+              "word": "abroad",
+              "phonetic": "/əˈbrɔːd/",
+              "pos": "adv.",
+              "meaning": "在国外；到国外"
+            },
+            {
+              "word": "graduate",
+              "phonetic": "/ˈɡrædʒueɪt/",
+              "pos": "v./n.",
+              "meaning": "毕业；毕业生"
+            },
+            {
+              "word": "continuous",
+              "phonetic": "/kənˈtɪnjuəs/",
+              "pos": "adj.",
+              "meaning": "持续的；连续的"
+            },
+            {
+              "word": "madam",
+              "phonetic": "/ˈmædəm/",
+              "pos": "n.",
+              "meaning": "女士；夫人"
+            },
+            {
+              "word": "translate",
+              "phonetic": "/trænsˈleɪt/",
+              "pos": "v.",
+              "meaning": "翻译"
+            },
+            {
+              "word": "part-time",
+              "phonetic": "/ˌpɑːt ˈtaɪm/",
+              "pos": "adj.",
+              "meaning": "兼职的"
+            },
+            {
+              "word": "full-time",
+              "phonetic": "/ˌfʊl ˈtaɪm/",
+              "pos": "adj.",
+              "meaning": "全职的"
+            },
+            {
+              "word": "senior",
+              "phonetic": "/ˈsiːniə(r)/",
+              "pos": "adj.",
+              "meaning": "高级别的；年级大的"
+            },
+            {
+              "word": "technical",
+              "phonetic": "/ˈteknɪkl/",
+              "pos": "adj.",
+              "meaning": "技术的；技能的"
+            },
+            {
+              "word": "grateful",
+              "phonetic": "/ˈɡreɪtfl/",
+              "pos": "adj.",
+              "meaning": "感激的；表示感谢的"
+            },
+            {
+              "word": "encouragement",
+              "phonetic": "/ɪnˈkʌrɪdʒmənt/",
+              "pos": "n.",
+              "meaning": "鼓舞；鼓励"
+            },
+            {
+              "word": "line of work",
+              "phonetic": "/laɪn əv wɜːk/",
+              "pos": "phr.",
+              "meaning": "行业"
+            },
+            {
+              "word": "bear ... in mind",
+              "phonetic": "/beə(r) ɪn maɪnd/",
+              "pos": "phr.",
+              "meaning": "记住；将……记在心中"
+            },
+            {
+              "word": "diligence",
+              "phonetic": "/ˈdɪlɪdʒəns/",
+              "pos": "n.",
+              "meaning": "勤勉；勤奋"
+            },
+            {
+              "word": "equally",
+              "phonetic": "/ˈiːkwəli/",
+              "pos": "adv.",
+              "meaning": "平等地；同样地"
+            },
+            {
+              "word": "cherish",
+              "phonetic": "/ˈtʃerɪʃ/",
+              "pos": "v.",
+              "meaning": "珍视；珍爱"
+            },
+            {
+              "word": "lemon",
+              "phonetic": "/ˈlemən/",
+              "pos": "n.",
+              "meaning": "柠檬"
+            },
+            {
+              "word": "lemonade",
+              "phonetic": "/ˌleməˈneɪd/",
+              "pos": "n.",
+              "meaning": "柠檬水；柠檬汽水"
+            },
+            {
+              "word": "cheat",
+              "phonetic": "/tʃiːt/",
+              "pos": "v.",
+              "meaning": "欺骗；作弊"
+            },
+            {
+              "word": "till",
+              "phonetic": "/tɪl/",
+              "pos": "prep./conj.",
+              "meaning": "直到；到……为止"
+            },
+            {
+              "word": "inform",
+              "phonetic": "/ɪnˈfɔːm/",
+              "pos": "v.",
+              "meaning": "通知；知会"
+            },
+            {
+              "word": "vocation",
+              "phonetic": "/vəʊˈkeɪʃn/",
+              "pos": "n.",
+              "meaning": "职业；工作"
+            },
+            {
+              "word": "patience",
+              "phonetic": "/ˈpeɪʃns/",
+              "pos": "n.",
+              "meaning": "耐心；忍耐力"
+            },
+            {
+              "word": "honestly",
+              "phonetic": "/ˈɒnɪstli/",
+              "pos": "adv.",
+              "meaning": "真的；诚实地"
+            },
+            {
+              "word": "fall behind",
+              "phonetic": "/fɔːl bɪˈhaɪnd/",
+              "pos": "phr.",
+              "meaning": "落在后面"
+            },
+            {
+              "word": "achievable",
+              "phonetic": "/əˈtʃiːvəbl/",
+              "pos": "adj.",
+              "meaning": "可达到的"
+            },
+            {
+              "word": "fellow",
+              "phonetic": "/ˈfeləʊ/",
+              "pos": "adj.",
+              "meaning": "一同……的"
+            },
+            {
+              "word": "unforgettable",
+              "phonetic": "/ˌʌnfəˈɡetəbl/",
+              "pos": "adj.",
+              "meaning": "难以忘怀的；令人难忘的"
+            },
+            {
+              "word": "from the (bottom of one's) heart",
+              "phonetic": "/frəm ðə ˈbɒtəm əv wʌnz hɑːt/",
+              "pos": "phr.",
+              "meaning": "真诚地；从内心（深处）"
+            },
+            {
+              "word": "worth doing sth",
+              "phonetic": "/wɜːθ ˈduːɪŋ/",
+              "pos": "phr.",
+              "meaning": "值得做某事"
+            },
+            {
+              "word": "Hauptschule",
+              "phonetic": "/ˈhaʊptʃuːlə/",
+              "pos": "n.",
+              "meaning": "普通中学（德语）"
+            },
+            {
+              "word": "Gymnasium",
+              "phonetic": "/ɡɪmˈnɑːziʊm/",
+              "pos": "n.",
+              "meaning": "文理中学（德语）"
+            },
+            {
+              "word": "Realschule",
+              "phonetic": "/reˈɑːlʃuːlə/",
+              "pos": "n.",
+              "meaning": "实科中学（德语）"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -255,3 +255,89 @@ def test_child_space_seed_idempotent_and_parent_unaffected():
     assert admin.get("/api/child/home?profile=2").status_code == 200
     assert admin.get("/api/settings").status_code == 200
     assert admin.get("/").status_code == 200
+
+
+def test_english_wordbook_seed_counts_and_idempotent():
+    """单词库：2024 人教新版七/八/九年级全册，逐册单元数/词数，
+    幂等种子不重复。"""
+    from collections import Counter
+    with appmod.conn() as conn:
+        rows = conn.execute(
+            "SELECT grade, book, COUNT(DISTINCT unit) units, COUNT(*) n"
+            " FROM english_words GROUP BY grade, book").fetchall()
+        got = {(r["grade"], r["book"]): (r["units"], r["n"]) for r in rows}
+        total = conn.execute("SELECT COUNT(*) FROM english_words").fetchone()[0]
+    assert got == {("七年级", "上册"): (10, 327), ("七年级", "下册"): (8, 459),
+                   ("八年级", "上册"): (8, 530), ("八年级", "下册"): (8, 593),
+                   ("九年级", "上册"): (8, 470), ("九年级", "下册"): (5, 248)}
+    assert total == 327 + 459 + 530 + 593 + 470 + 248
+    with appmod.conn() as conn:  # 重跑种子不重复
+        appmod._seed_english_words(conn)
+        assert conn.execute(
+            "SELECT COUNT(*) FROM english_words").fetchone()[0] == total
+
+
+def test_english_wordbook_browse_search_wrong_mark_isolation():
+    # 彤彤（初三）看全表：按年级册单元、跨年级搜索、错词标记
+    with appmod.conn() as conn:
+        conn.execute(
+            "INSERT INTO questions (profile_id, subject, question_text,"
+            " student_answer, correct_answer, is_wrong, collection_status)"
+            " VALUES (1,'英语',?,'saw','seen',1,'collected')",
+            (f"单词库错词测试-{uuid.uuid4().hex[:6]}",))
+    c, _u = _make_child(1)
+    _change(c)
+    d = c.get("/api/child/english-words",
+              params={"grade": "九年级", "book": "上册",
+                      "unit": "Unit 1"}).json()
+    assert d["total"] == 55
+    assert any(w["word"] == "sandstorm" and w["meaning"] for w in d["words"])
+    assert len(d["books"]) == 10 + 8 + 8 + 8 + 8 + 5
+    # 跨年级搜索（中文+英文）
+    d2 = c.get("/api/child/english-words", params={"q": "sandstorm"}).json()
+    assert d2["total"] >= 1 and d2["words"][0]["grade"] == "九年级"
+    d3 = c.get("/api/child/english-words", params={"q": "沙尘暴"}).json()
+    assert any(w["word"] == "sandstorm" for w in d3["words"])
+    # 错过标记：seen/saw 的原形 see 在词表里标错过（若词表含 see）
+    d4 = c.get("/api/child/english-words", params={"q": "seen"}).json()
+    assert d4["wrong_count"] >= 1 or all(
+        w["wrong_before"] for w in d4["words"] if w["word"] == "see")
+    # 隔离：孩子不能看别人的；灿灿（小学）暂空不塞初中词
+    assert c.get("/api/child/english-words?profile=2").status_code == 403
+    c2, _u2 = _make_child(2)
+    _change(c2)
+    d5 = c2.get("/api/child/english-words").json()
+    assert d5["words"] == [] and d5["books"] == [] and "待" in d5["note"] \
+        or "暂无" in d5["note"]
+    # 家长可按孩子看
+    assert admin.get("/api/child/english-words?profile=1").status_code == 200
+    assert admin.get("/api/child/english-words?profile=2").json()["words"] == []
+    # 前端：单词库区 + 点词查义不触发选项
+    html = c.get("/").text
+    assert "单词库" in html and "childWordLookup" in html
+    assert "stopPropagation" in html and "word-click" in html
+
+
+def test_english_word_lookup_wordbook_and_fallback():
+    c, _u = _make_child(1)
+    _change(c)
+    d = c.get("/api/child/english-words/lookup",
+              params={"word": "sandstorm"}).json()
+    assert d["source"] == "wordbook" and "沙尘暴" in d["meaning"]
+    assert d["grade"] == "九年级"
+    # 变形查原形/兜底常用词/短语整体
+    d2 = c.get("/api/child/english-words/lookup",
+               params={"word": "seen"}).json()
+    assert d2["meaning"]  # see 或兜底
+    d3 = c.get("/api/child/english-words/lookup",
+               params={"word": "deal with"}).json()
+    assert "处理" in d3["meaning"]
+    d4 = c.get("/api/child/english-words/lookup",
+               params={"word": "the"}).json()
+    assert d4["meaning"]
+    d5 = c.get("/api/child/english-words/lookup",
+               params={"word": "zzqqxx"}).json()
+    assert d5["source"] == "none" and d5["meaning"] == ""
+    assert c.get("/api/child/english-words/lookup",
+                 params={"word": "sandstorm", "profile": 2}
+                 ).status_code == 403

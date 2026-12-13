@@ -1533,6 +1533,18 @@ CREATE TABLE IF NOT EXISTS child_quiz_history (
   updated_at TEXT NOT NULL DEFAULT (datetime('now','localtime')),
   PRIMARY KEY(profile_id, item_id)
 );
+-- 英语单词库（2026-12-13 Tristan 定）：2024 人教新版七/八/九年级全册词表，
+-- 按年级→册→单元组织；词表本身全员共享，错过标记按孩子错题卡算。
+CREATE TABLE IF NOT EXISTS english_words (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  grade TEXT NOT NULL, book TEXT NOT NULL,
+  unit TEXT NOT NULL, unit_title TEXT NOT NULL DEFAULT '',
+  word TEXT NOT NULL, phonetic TEXT NOT NULL DEFAULT '',
+  pos TEXT NOT NULL DEFAULT '', meaning TEXT NOT NULL DEFAULT '',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  seed_key TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 """
 
 
@@ -2109,6 +2121,45 @@ with conn() as _c:
     _seed_child_space(_c)
 
 
+# 英语单词库种子：seed_english_words_g7/g8/g9.json（2024 人教新版，
+# 公开词表核对整理，只含单词/短语、音标、词性、释义、单元），
+# INSERT OR IGNORE 幂等导入，不覆盖已有行。
+def _seed_english_words(c):
+    order = 0
+    for fname in ("seed_english_words_g7.json", "seed_english_words_g8.json",
+                  "seed_english_words_g9.json"):
+        path = BASE / fname
+        if not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError):
+            continue
+        for book in data.get("books") or []:
+            grade, book_name = book.get("grade", ""), book.get("book", "")
+            for unit in book.get("units") or []:
+                for w in unit.get("words") or []:
+                    word = (w.get("word") or "").strip()
+                    if not word:
+                        continue
+                    order += 1
+                    c.execute(
+                        "INSERT OR IGNORE INTO english_words"
+                        " (grade, book, unit, unit_title, word, phonetic, pos,"
+                        "  meaning, sort_order, seed_key)"
+                        " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                        (grade, book_name, unit.get("unit", ""),
+                         unit.get("title", ""), word,
+                         w.get("phonetic", ""), w.get("pos", ""),
+                         w.get("meaning", ""), order,
+                         f"{grade}|{book_name}|{unit.get('unit','')}|"
+                         f"{word.lower()}"))
+
+
+with conn() as _c:
+    _seed_english_words(_c)
+
+
 def _utcnow():
     return datetime.now(timezone.utc)
 
@@ -2166,7 +2217,8 @@ _CHILD_GET_EXACT = {
     "/api/knowledge-points/library", "/api/knowledge-points/library/meta",
     "/api/admin/manage/overview", "/api/admin/manage/questions",
     "/api/admin/manage/stats", "/api/admin/manage/knowledge-points",
-    "/api/child/home",
+    "/api/child/home", "/api/child/english-words",
+    "/api/child/english-words/lookup",
 }
 _CHILD_GET_PATTERNS = (
     re.compile(r"^/static/.+"),
@@ -2771,6 +2823,187 @@ def child_home(request: Request, profile: int | None = None):
             "quiz": quiz,
             "quiz_attempts": attempts,
         }
+
+
+# 英语单词库：2024 人教新版七/八/九年级全册，按年级→册→单元；
+# 初中孩子（彤彤）看全表，小学孩子（灿灿）暂空待积累，不塞九年级词。
+# 错过标记：与该孩子英语错题卡的答案词匹配（原形/变形都算）。
+_WORD_IRREGULAR = {
+    "seen": "see", "saw": "see", "grown": "grow", "grew": "grow",
+    "was": "be", "were": "be", "been": "be", "went": "go", "gone": "go",
+    "took": "take", "taken": "take", "made": "make", "did": "do",
+    "done": "do", "had": "have", "children": "child", "men": "man",
+    "women": "woman", "better": "good", "best": "good",
+}
+
+
+def _word_variants(token: str) -> set:
+    t = token.lower().strip(" .,;:!?()[]'\"")
+    out = {t}
+    if t in _WORD_IRREGULAR:
+        out.add(_WORD_IRREGULAR[t])
+    for suf in ("ies", "es", "s", "ed", "d", "ing"):
+        if t.endswith(suf) and len(t) - len(suf) >= 2:
+            base = t[:-len(suf)]
+            out.add(base)
+            if suf == "ies":
+                out.add(base + "y")
+            if suf in ("ed", "ing"):
+                out.add(base + "e")
+    if t.endswith("lled"):
+        out.add(t[:-3])  # cancelled -> cancel
+    return {x for x in out if x}
+
+
+def _wrong_word_set(c, pid: int) -> set:
+    """该孩子英语错题卡里出现过的答案词（含短语整串与单词变形）。"""
+    out = set()
+    for r in c.execute(
+            "SELECT student_answer, correct_answer FROM questions"
+            " WHERE profile_id=? AND subject='英语' AND is_wrong=1"
+            " AND deleted_at IS NULL", (pid,)):
+        for field in (r["student_answer"], r["correct_answer"]):
+            text = (field or "").strip().lower()
+            if not text or not re.search(r"[a-z]", text):
+                continue
+            out.add(re.sub(r"\s+", " ", text))
+            for tok in re.findall(r"[a-z][a-z'-]*", text):
+                out |= _word_variants(tok)
+    return out
+
+
+@app.get("/api/child/english-words")
+def child_english_words(request: Request, profile: int | None = None,
+                        grade: str = "", book: str = "", unit: str = "",
+                        q: str = ""):
+    pid = _child_pid(request, profile)
+    with conn() as c:
+        prof = get_profile(c, pid)
+        is_junior = any(k in (prof["grade"] or "")
+                        for k in ("初", "七年级", "八年级", "九年级"))
+        if not is_junior:
+            return {"profile": pid, "books": [], "words": [], "total": 0,
+                    "wrong_count": 0,
+                    "note": "暂无英语单词积累，批到英语错题后自动补充"}
+        books = []
+        for r in c.execute(
+                "SELECT grade, book, unit, unit_title, COUNT(*) n"
+                " FROM english_words GROUP BY grade, book, unit, unit_title"
+                " ORDER BY MIN(sort_order)"):
+            books.append(dict(r))
+        where, args = [], []
+        if grade:
+            where.append("grade=?"); args.append(grade)
+        if book:
+            where.append("book=?"); args.append(book)
+        if unit:
+            where.append("unit=?"); args.append(unit)
+        if q.strip():
+            where.append("(word LIKE ? OR meaning LIKE ?)")
+            args += [f"%{q.strip()}%", f"%{q.strip()}%"]
+        sql = "SELECT * FROM english_words"
+        if where:
+            sql += " WHERE " + " AND ".join(where)
+        sql += " ORDER BY sort_order LIMIT 3000"
+        wrong = _wrong_word_set(c, pid)
+        words = []
+        for r in c.execute(sql, args):
+            d = dict(r)
+            d.pop("seed_key", None)
+            wl = d["word"].lower()
+            d["wrong_before"] = bool(
+                wl in wrong or _word_variants(wl) & wrong
+                or any(tok in wrong for tok in wl.split()))
+            words.append(d)
+        return {"profile": pid, "books": books, "words": words,
+                "total": len(words),
+                "wrong_count": sum(1 for w in words if w["wrong_before"])}
+
+
+# 点词查义兜底常用词表（单词库查不到时用；只放高频功能词/常用词）
+_WORD_FALLBACK = {
+    "the": "这；那", "a": "一个", "an": "一个", "is": "是", "are": "是",
+    "was": "是（过去）", "were": "是（过去）", "be": "是", "been": "是（过去分词）",
+    "have": "有", "has": "有", "had": "有（过去）", "do": "做；助动词",
+    "does": "做；助动词", "did": "做（过去）", "can": "能；可以",
+    "could": "能（过去）；可以", "will": "将要", "would": "将会；愿意",
+    "should": "应该", "must": "必须", "may": "可以；可能", "might": "可能",
+    "i": "我", "you": "你；你们", "he": "他", "she": "她", "it": "它",
+    "we": "我们", "they": "他们", "my": "我的", "your": "你的", "his": "他的",
+    "her": "她的", "its": "它的", "our": "我们的", "their": "他们的",
+    "me": "我（宾格）", "him": "他（宾格）", "them": "他们（宾格）",
+    "this": "这个", "that": "那个；那", "these": "这些", "those": "那些",
+    "what": "什么", "when": "什么时候；当…时", "where": "哪里",
+    "which": "哪一个", "who": "谁", "why": "为什么", "how": "怎样；多么",
+    "and": "和；而且", "or": "或者", "but": "但是", "if": "如果",
+    "because": "因为", "so": "所以；如此", "than": "比", "then": "然后",
+    "in": "在…里", "on": "在…上", "at": "在", "to": "到；向", "of": "…的",
+    "for": "为了；给", "with": "和…一起；用", "from": "从", "by": "通过；在…旁",
+    "about": "关于；大约", "into": "进入", "over": "在…上方；超过",
+    "after": "在…之后", "before": "在…之前", "between": "在…之间",
+    "not": "不", "no": "不；没有", "yes": "是的", "very": "非常",
+    "more": "更多", "most": "最；大多数", "much": "许多；非常",
+    "many": "许多", "some": "一些", "any": "任何；一些", "all": "全部",
+    "every": "每一个", "each": "每个", "other": "其他的", "another": "另一个",
+    "same": "相同的", "different": "不同的", "good": "好的", "bad": "坏的",
+    "big": "大的", "small": "小的", "new": "新的", "old": "旧的；老的",
+    "first": "第一", "last": "最后的；上一个", "next": "下一个",
+    "now": "现在", "today": "今天", "yesterday": "昨天", "tomorrow": "明天",
+    "always": "总是", "often": "经常", "usually": "通常", "sometimes": "有时",
+    "never": "从不", "already": "已经", "still": "仍然", "just": "刚刚；只是",
+    "also": "也", "too": "也；太", "only": "只", "really": "真的；非常",
+    "see": "看见", "look": "看", "watch": "观看", "listen": "听",
+    "speak": "说", "say": "说", "tell": "告诉", "talk": "交谈",
+    "go": "去", "come": "来", "get": "得到；变得", "take": "拿；带",
+    "make": "做；使", "know": "知道", "think": "想；认为", "want": "想要",
+    "like": "喜欢", "love": "爱", "need": "需要", "help": "帮助",
+    "use": "使用", "work": "工作", "play": "玩；播放", "read": "读",
+    "write": "写", "learn": "学习", "study": "学习", "teach": "教",
+    "people": "人们", "man": "男人；人", "woman": "女人", "child": "孩子",
+    "children": "孩子们", "friend": "朋友", "family": "家庭",
+    "school": "学校", "home": "家", "day": "天；日子", "time": "时间",
+    "year": "年", "way": "方法；路", "thing": "东西；事情", "life": "生活；生命",
+    "world": "世界", "country": "国家；乡村", "city": "城市",
+    "hundred": "百", "thousand": "千", "million": "百万",
+    "used to": "过去常常", "be used to": "被用来；习惯于",
+    "deal with": "处理；应付", "fall asleep": "入睡",
+    "human being": "人；人类", "human beings": "人；人类",
+    "hundreds of": "成百上千的", "work with": "与…一起工作",
+    "work in": "在…工作", "look up": "查阅", "take place": "发生",
+}
+
+
+@app.get("/api/child/english-words/lookup")
+def child_english_word_lookup(request: Request, word: str = "",
+                              profile: int | None = None):
+    """点词查义：优先单词库（整短语→单词→变形原形），查不到用常用词兜底。"""
+    pid = _child_pid(request, profile)
+    w = re.sub(r"\s+", " ", (word or "").strip().lower()).strip(" .,;:!?()[]")
+    if not w:
+        raise HTTPException(400, "缺少 word")
+    cands = [w] + sorted(_word_variants(w.split()[-1])) if " " in w else \
+        [w] + sorted(_word_variants(w))
+    with conn() as c:
+        for cand in dict.fromkeys(cands):
+            row = c.execute(
+                "SELECT * FROM english_words WHERE lower(word)=?"
+                " ORDER BY sort_order LIMIT 1", (cand,)).fetchone()
+            if row:
+                d = dict(row)
+                d.pop("seed_key", None)
+                d["source"] = "wordbook"
+                d["wrong_before"] = bool(
+                    w in _wrong_word_set(c, pid)
+                    or _word_variants(w.split()[-1]) & _wrong_word_set(c, pid))
+                return d
+    for cand in dict.fromkeys(cands):
+        if cand in _WORD_FALLBACK:
+            return {"word": cand, "phonetic": "", "pos": "",
+                    "meaning": _WORD_FALLBACK[cand], "source": "common",
+                    "grade": "", "book": "", "unit": "", "wrong_before": False}
+    return {"word": w, "phonetic": "", "pos": "", "meaning": "",
+            "source": "none", "grade": "", "book": "", "unit": "",
+            "wrong_before": False}
 
 
 class ChildQuizAnswerBody(BaseModel):

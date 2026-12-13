@@ -264,6 +264,7 @@ def test_hidden_entries_not_reachable():
     titles = re.search(r"const TITLES=\{([^}]*)\}", HTML).group(1)
     keys = set(re.findall(r"(\w+):", titles))
     # 2026-12-05 Tristan 定：主菜单加“错题管理”（孩子、错题重练、错题管理、设置中心），TITLES 跟着多一个 manage；其余隐藏入口口径不变。
-    assert keys == {"home", "review", "manage", "settings"}, keys
+    # 2026-12-13 Tristan 定：家长端加“单词库”菜单，TITLES 多一个 words。
+    assert keys == {"home", "review", "manage", "words", "settings"}, keys
     assert "cleanupEmpty" in HTML and "cleanup-empty-drafts" in HTML  # 收集线的清理空题保留
     assert 'id="review-history"' not in HTML  # 2026-12-05 23:43：复习历史卡片去掉

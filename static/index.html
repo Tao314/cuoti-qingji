@@ -170,6 +170,7 @@ body.child-mode [onclick*="openEdit"],body.child-mode [onclick*="mgDel"],body.ch
 /* 孩子端空间同款（2026-12-13）：六菜单分区、绿系、学科筛选胶囊、题库选项 */
 .child-chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}
 .child-chip{background:#EEF2E6;color:#344054;border:1px solid #D9E2C8;border-radius:999px;padding:6px 14px;min-height:34px;font-size:13px}
+.word-click{cursor:pointer;text-decoration:underline dotted #7a9a5b;text-underline-offset:3px}
 .child-chip.on{background:#15803d;color:#fff;border-color:#15803d;font-weight:600}
 .child-chip:hover{background:#DCFCE7}.child-chip.on:hover{background:#166534}
 .child-bar-row{display:flex;align-items:center;gap:10px;padding:7px 0;border-bottom:1px dashed #E7E5D9}
@@ -200,6 +201,7 @@ body.child-mode [onclick*="openEdit"],body.child-mode [onclick*="mgDel"],body.ch
     <a data-page="home" onclick="show('home')">错题录入</a>
     <a data-page="review" onclick="show('review')">错题重做</a>
     <a data-page="manage" onclick="show('manage')">错题管理</a>
+    <a data-page="words" onclick="show('words')">单词库</a>
     <a data-page="settings" onclick="show('settings')">设置中心</a>
   </nav>
   <div id="profile-nav" class="nav-drop-menu" style="display:none"></div>
@@ -356,6 +358,11 @@ body.child-mode [onclick*="openEdit"],body.child-mode [onclick*="mgDel"],body.ch
   <section id="sec-manage-detail" style="display:none">
     <div style="margin-bottom:12px"><button class="ghost" onclick="mgBackToList()">← 返回错题管理</button></div>
     <div id="mg-detail-page"></div>
+  </section>
+
+  <!-- 单词库（家长）：与孩子端同一份词表，按当前孩子看错过标记 -->
+  <section id="sec-words" style="display:none">
+    <div id="parent-words"><div class="card">单词库加载中…</div></div>
   </section>
 
   <!-- 系统设置（家长） -->
@@ -576,7 +583,7 @@ function mathPreview(id,t){ return `<div class="math-view" id="${id}">${mathPrev
 function syncMathPreview(ta,prevId){ const p=$(prevId); if(!p) return; p.innerHTML=mathPreviewInner(ta.value); tex(p); }
 async function api(p,o){const r=await fetch(p,o);if(r.status===401){location.href='/login';throw new Error('请先登录');}const t=await r.json().catch(()=>({}));if(!r.ok)throw new Error(t.detail||t.message||('HTTP '+r.status));return t}
 async function withBtn(btn,fn){ if(!btn){ try{ await fn(); }catch(e){ alert(e.message); } return; } if(btn.disabled) return; btn.disabled=true; try{ await fn(); }catch(e){ alert(e.message); } finally{ btn.disabled=false; } }
-const TITLES={home:'错题录入',review:'错题重做',manage:'错题管理',settings:'设置中心'};
+const TITLES={home:'错题录入',review:'错题重做',manage:'错题管理',words:'单词库',settings:'设置中心'};
 // 错因分类动态读 /api/error-types（下面这份新 10 类 + 待判断只是接口没回来前的兜底，
 // 真正来源是数据库 error_types 表；ERR_TYPE_INFO 存每类的解释/案例，供下拉提示用）。
 let ERR_TYPES=['概念不清','公式规则不熟','知识点遗漏','方法不会','知识迁移困难','审题理解错误','思路判断错误','计算操作错误','书写表达错误','注意检查不足','待判断'];
@@ -719,6 +726,7 @@ function show(s){ if(window.ME&&window.ME.profile_id){ if(window.CHILD) childSho
   setTitle(''); // 页面大标题去掉，导航栏里的名字就是标题
   document.querySelectorAll('aside a').forEach(a=>a.classList.toggle('on',a.dataset.page===s));
   if(s==='home')loadHome(); if(s==='review')loadReview(); if(s==='manage')loadManage();
+  if(s==='words')loadParentWords();
   if(s==='settings'){ showSettingsMenu(); loadSettings(); } window.scrollTo(0,0); }
 async function loadMe(){ const me=await api('/api/auth/me'); window.ME=me;
   $('me-name').textContent=me.username;
@@ -2485,6 +2493,48 @@ async function loadVersion(){ try{ const r=await fetch('/api/health'); const h=a
   const t=`错题轻记 v${h.version} · 发布于 ${h.released_at}`;
   const f=$('version-line'); if(f) f.textContent=t;
   const s=$('version-line-settings'); if(s) s.textContent=t; }catch(e){} }
+// 单词库（家长端）：2024 人教新版七/八/九年级全册，按当前孩子（pid）
+// 显示错过标记；年级→册→单元切换，搜索跨年级。
+window.PWORDS={grade:'九年级',book:'上册',unit:'',q:''};
+async function loadParentWords(){
+  const box=$('parent-words'); if(!box) return;
+  const u=window.PWORDS, qs=new URLSearchParams({profile:pid});
+  if(u.q) qs.set('q',u.q);
+  else { qs.set('grade',u.grade); qs.set('book',u.book);
+    if(u.unit) qs.set('unit',u.unit); }
+  let d;
+  try{ d=await api('/api/child/english-words?'+qs.toString()); }
+  catch(e){ box.innerHTML=`<div class="card"><p class="warn">${esc(e.message)}</p></div>`; return; }
+  const kid=(profiles.find(p=>p.id===pid)||{}).name||'';
+  if(!(d.books||[]).length){ box.innerHTML=`<div class="card">${esc(kid)}：${esc(d.note||'暂无英语单词积累，批到英语错题后自动补充')}</div>`; return; }
+  const grades=[...new Set(d.books.map(b=>b.grade))];
+  const bookNames=[...new Set(d.books.filter(b=>b.grade===u.grade).map(b=>b.book))];
+  const units=d.books.filter(b=>b.grade===u.grade&&b.book===u.book);
+  const chip=(cur,val,fn,label)=>`<button class="child-chip${cur===val?' on':''}" onclick="${fn}('${esc(val)}')">${esc(label||val)}</button>`;
+  box.innerHTML=`<div class="child-chips">${grades.map(g=>chip(u.grade,g,'pwGrade')).join('')}
+    ${bookNames.map(b=>chip(u.book,b,'pwBook')).join('')}</div>
+    <div class="child-chips">${chip(u.unit,'','pwUnit','全部单元')}
+    ${units.map(b=>chip(u.unit,b.unit,'pwUnit',b.unit+' '+b.unit_title+'（'+b.n+'）')).join('')}</div>
+    <div class="card" style="display:flex;gap:8px;align-items:center">
+      <input id="pw-q" placeholder="搜单词或中文（跨年级）" value="${esc(u.q)}" style="flex:1"
+        onkeydown="if(event.key==='Enter')pwSearch()">
+      <button onclick="pwSearch()">搜索</button>
+      ${u.q?'<button class="ghost" onclick="pwClear()">清除</button>':''}
+      <span class="muted">${esc(kid)} · 共 ${d.total} 词${d.wrong_count?' · 错过 '+d.wrong_count+' 词':''}</span></div>`
+    +(d.words.map(w=>`<div class="card" style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap">
+      <b style="font-size:17px">${esc(w.word)}</b>
+      ${w.phonetic?`<span class="muted">${esc(w.phonetic)}</span>`:''}
+      ${w.pos?`<span class="tag">${esc(w.pos)}</span>`:''}
+      <span>${esc(w.meaning)}</span>
+      <span class="muted">${esc(w.grade)}${esc(w.book)} ${esc(w.unit)}</span>
+      ${w.wrong_before?'<span class="tag" style="background:#fde8e8;color:#b42318">错过</span>':''}
+    </div>`).join('')||'<div class="card">没搜到这个词</div>');
+}
+function pwGrade(g){ window.PWORDS.grade=g; window.PWORDS.unit=''; window.PWORDS.q=''; loadParentWords(); }
+function pwBook(b){ window.PWORDS.book=b; window.PWORDS.unit=''; window.PWORDS.q=''; loadParentWords(); }
+function pwUnit(x){ window.PWORDS.unit=x; window.PWORDS.q=''; loadParentWords(); }
+function pwSearch(){ window.PWORDS.q=($('pw-q')||{}).value||''; loadParentWords(); }
+function pwClear(){ window.PWORDS.q=''; loadParentWords(); }
 // ---------- 孩子端空间同款界面（2026-12-13 Tristan 定） ----------
 // 六菜单：总览、已录入错题、复习、错因与知识点、题库、知识库，与 Muse
 // 错题空间一模一样；当前板块/筛选持久化，刷新停在原地不自动跳转。
@@ -2635,6 +2685,46 @@ async function childQuizFinish(){
     }catch(e){} }
   R.finished=true; childShow('quiz');
 }
+// 英语题点词查义：题干/选项英文单词（及常见短语整体）可点，弹中文释义；
+// 点词 stopPropagation，不触发选项选择。释义优先单词库，常用词兜底。
+const CHILD_PHRASES=['be used to','used to','deal with','fall asleep',
+  'human beings','human being','hundreds of','work with','work in',
+  'look up','take place','bring about','be covered with','with ease',
+  'in general','in addition','step by step','come across','build up',
+  'take advantage of','run out','mix up','go through','keep in mind',
+  'drop out','leave behind','live on','above all','in part','open up'];
+function childWordClickHtml(text){
+  let h=esc(text||'');
+  for(const p of CHILD_PHRASES){
+    const re=new RegExp('\\b('+p.replace(/ /g,'\\s+')+')\\b','gi');
+    h=h.replace(re,m=>`<span class="word-click" onclick="event.stopPropagation();childWordLookup('${p}',event)">${m}</span>`);
+  }
+  // 已包短语的 span 内部不再包单词：按标签切分，只处理标签外文本
+  return h.split(/(<span class="word-click"[^>]*>.*?<\/span>)/g).map(part=>
+    part.startsWith('<span')?part:part.replace(/[A-Za-z][A-Za-z'-]*/g,m=>
+      `<span class="word-click" onclick="event.stopPropagation();childWordLookup('${m.toLowerCase()}',event)">${m}</span>`)
+  ).join('');
+}
+async function childWordLookup(word,ev){
+  if(ev) ev.stopPropagation();
+  let pop=$('word-pop');
+  if(!pop){ pop=document.createElement('div'); pop.id='word-pop';
+    if(pop) pop.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);'+
+      'background:#14532d;color:#fff;padding:12px 16px;border-radius:12px;z-index:999;'+
+      'max-width:88vw;box-shadow:0 6px 24px rgba(0,0,0,.25);font-size:15px';
+    pop.onclick=()=>{if(pop) pop.style.display='none';};
+    document.body.appendChild(pop); }
+  if(pop) pop.style.display='block'; pop.textContent=word+' …';
+  try{
+    const d=await api('/api/child/english-words/lookup?word='+encodeURIComponent(word));
+    pop.innerHTML=`<b>${esc(d.word||word)}</b>${d.phonetic?' <span style="opacity:.85">'+esc(d.phonetic)+'</span>':''}`+
+      `${d.pos?' <span style="opacity:.85">'+esc(d.pos)+'</span>':''}<br>`+
+      (d.meaning?esc(d.meaning):'单词库里没查到这个词')+
+      (d.grade?`<br><span style="opacity:.8;font-size:13px">${esc(d.grade)}${esc(d.book)} ${esc(d.unit)}</span>`:'')+
+      (d.wrong_before?' <span style="background:#fde8e8;color:#b42318;border-radius:6px;padding:1px 6px;font-size:13px">错过</span>':'')+
+      '<br><span style="opacity:.7;font-size:12px">点这里关闭</span>';
+  }catch(e){ pop.textContent='查词失败：'+e.message; }
+}
 function childQuiz(){
   const d=window.CHILD.data,cur=window.CHILD.ui.quizSubject,R=window.CHILD.quizRound;
   const subs=['全部',...new Set(d.quiz.map(q=>q.subject))];
@@ -2663,12 +2753,14 @@ function childQuiz(){
       <button class="ghost" onclick="window.CHILD.quizRound=null;childShow('quiz')">回题库</button></div></div>`;
   }
   const it=R.items[R.idx],letters='ABCD';
-  return head+`<div class="card"><p class="muted">${esc(it.q.subject)} · ${esc(it.q.knowledge_point)} · 第 ${R.idx+1}/${R.items.length} 题 · 已答 ${done.length} · 得分 ${right}</p>
-    <div class="qtext">${mathHtml(it.q.question)}</div>
+  const qHtml=it.q.subject==='英语'?childWordClickHtml(it.q.question):mathHtml(it.q.question);
+  return head+`<div class="card"><p class="muted">${esc(it.q.subject)} · ${esc(it.q.knowledge_point)} · 第 ${R.idx+1}/${R.items.length} 题 · 已答 ${done.length} · 得分 ${right}${it.q.subject==='英语'?' · 点单词看中文意思':''}</p>
+    <div class="qtext">${qHtml}</div>
     ${it.opts.map((o,i)=>{ let cls='child-opt';
       if(it.result){ if(o.i===it.result.answer_index) cls+=' right';
         else if(o.i===it.picked) cls+=' wrong'; }
-      return `<button class="${cls}" ${it.result?'disabled':''} onclick="childQuizPick(${o.i})">${letters[i]}. ${mathHtml(o.t)}</button>`;}).join('')}
+      const ot=it.q.subject==='英语'?childWordClickHtml(o.t):mathHtml(o.t);
+      return `<button class="${cls}" onclick="childQuizPick(${o.i})">${letters[i]}. ${ot}</button>`;}).join('')}
     ${it.result?`<p class="${it.result.correct?'':'warn'}"><b>${it.result.correct?'答对了 ✓':'答错了 ✗'}</b> 正确答案：${mathHtml(it.result.correct_answer)}</p>
       ${it.result.explanation?`<p class="expl"><b>正确用法/解法：</b>${mathHtml(it.result.explanation)}</p>`:''}
       ${it.result.error_analysis?`<p class="err-line"><b>错因分析：</b>${mathHtml(it.result.error_analysis)}</p>`:''}`:''}
@@ -2693,16 +2785,66 @@ function childLibEntry(e){
 function childLibrary(){
   const d=window.CHILD.data,u=window.CHILD.ui;
   const subs=[...new Set(d.knowledge_library.map(e=>e.subject))];
-  if(!subs.length) return '<div class="card">暂无知识积累，批到错题后自动补充</div>';
+  if(!subs.includes('英语')) subs.push('英语');  // 单词库入口常在，结构一致
   if(!subs.includes(u.libSubject)) u.libSubject=subs[0];
   const secs=[['concepts','核心概念/词汇'],['rules','规则与方法'],['contrasts','易错区分']];
+  if(u.libSubject==='英语') secs.push(['words','单词库']);
+  if(!secs.some(([k])=>k===u.libSection)) u.libSection='concepts';
   const rulesLabel=(d.knowledge_library.find(e=>e.subject===u.libSubject&&e.section==='rules')||{}).section_label;
-  const entries=d.knowledge_library.filter(e=>e.subject===u.libSubject&&e.section===u.libSection);
-  return childChips(u.libSubject,subs,'childSetLibSubject')
+  const head=childChips(u.libSubject,subs,'childSetLibSubject')
     +childChips(u.libSection,secs.map(([k])=>k),'childSetLibSection')
-      .replace(/>(concepts|rules|contrasts)</g,(m,k)=>'>'+(k==='rules'&&rulesLabel?esc(rulesLabel):secs.find(([x])=>x===k)[1])+'<')
-    +(entries.map(childLibEntry).join('')||'<div class="card">这一区暂无内容，批到错题后自动补充</div>');
+      .replace(/>(concepts|rules|contrasts|words)</g,(m,k)=>'>'+(k==='rules'&&rulesLabel?esc(rulesLabel):secs.find(([x])=>x===k)[1])+'<');
+  if(u.libSection==='words'){
+    setTimeout(childLoadWords,0);
+    return head+'<div id="child-words"><div class="card">单词库加载中…</div></div>';
+  }
+  const entries=d.knowledge_library.filter(e=>e.subject===u.libSubject&&e.section===u.libSection);
+  return head+(entries.map(childLibEntry).join('')||'<div class="card">这一区暂无内容，批到错题后自动补充</div>');
 }
+// 单词库：2024 人教新版七/八/九年级全册，年级→册→单元，搜索跨年级，
+// 错过的词标“错过”。数据走 /api/child/english-words（按孩子隔离）。
+function childWordUi(){ const u=window.CHILD.ui;
+  u.wordGrade=u.wordGrade||'九年级'; u.wordBook=u.wordBook||'上册';
+  u.wordUnit=u.wordUnit||''; u.wordQ=u.wordQ||''; return u; }
+async function childLoadWords(){
+  const box=$('child-words'); if(!box) return;
+  const u=childWordUi();
+  const qs=new URLSearchParams();
+  if(u.wordQ){ qs.set('q',u.wordQ); }
+  else { qs.set('grade',u.wordGrade); qs.set('book',u.wordBook);
+    if(u.wordUnit) qs.set('unit',u.wordUnit); }
+  let d;
+  try{ d=await api('/api/child/english-words?'+qs.toString()); }
+  catch(e){ box.innerHTML=`<div class="card"><p class="warn">${esc(e.message)}</p></div>`; return; }
+  if(!(d.books||[]).length){ box.innerHTML=`<div class="card">${esc(d.note||'暂无英语单词积累，批到英语错题后自动补充')}</div>`; return; }
+  const grades=[...new Set(d.books.map(b=>b.grade))];
+  const bookNames=[...new Set(d.books.filter(b=>b.grade===u.wordGrade).map(b=>b.book))];
+  const units=d.books.filter(b=>b.grade===u.wordGrade&&b.book===u.wordBook);
+  const chip=(cur,val,fn,label)=>`<button class="child-chip${cur===val?' on':''}" onclick="${fn}('${esc(val)}')">${esc(label||val)}</button>`;
+  box.innerHTML=`<div class="child-chips">${grades.map(g=>chip(u.wordGrade,g,'childSetWordGrade')).join('')}
+    ${bookNames.map(b=>chip(u.wordBook,b,'childSetWordBook')).join('')}</div>
+    <div class="child-chips">${chip(u.wordUnit,'','childSetWordUnit','全部单元')}
+    ${units.map(b=>chip(u.wordUnit,b.unit,'childSetWordUnit',b.unit+' '+b.unit_title+'（'+b.n+'）')).join('')}</div>
+    <div class="card" style="display:flex;gap:8px;align-items:center">
+      <input id="child-word-q" placeholder="搜单词或中文（跨年级）" value="${esc(u.wordQ)}"
+        style="flex:1" onkeydown="if(event.key==='Enter')childSearchWords()">
+      <button onclick="childSearchWords()">搜索</button>
+      ${u.wordQ?'<button class="ghost" onclick="childClearWordSearch()">清除</button>':''}
+      <span class="muted">共 ${d.total} 词${d.wrong_count?' · 错过 '+d.wrong_count+' 词':''}</span></div>`
+    +(d.words.map(w=>`<div class="card" style="display:flex;gap:10px;align-items:baseline;flex-wrap:wrap">
+      <b style="font-size:17px">${esc(w.word)}</b>
+      ${w.phonetic?`<span class="muted">${esc(w.phonetic)}</span>`:''}
+      ${w.pos?`<span class="tag">${esc(w.pos)}</span>`:''}
+      <span>${esc(w.meaning)}</span>
+      <span class="muted">${esc(w.grade)}${esc(w.book)} ${esc(w.unit)}</span>
+      ${w.wrong_before?'<span class="tag" style="background:#fde8e8;color:#b42318">错过</span>':''}
+    </div>`).join('')||'<div class="card">没搜到这个词</div>');
+}
+function childSetWordGrade(g){ const u=childWordUi(); u.wordGrade=g; u.wordUnit=''; u.wordQ=''; childUiSave(); childLoadWords(); }
+function childSetWordBook(b){ const u=childWordUi(); u.wordBook=b; u.wordUnit=''; u.wordQ=''; childUiSave(); childLoadWords(); }
+function childSetWordUnit(x){ const u=childWordUi(); u.wordUnit=x; u.wordQ=''; childUiSave(); childLoadWords(); }
+function childSearchWords(){ const u=childWordUi(); u.wordQ=($('child-word-q')||{}).value||''; childUiSave(); childLoadWords(); }
+function childClearWordSearch(){ const u=childWordUi(); u.wordQ=''; childUiSave(); childLoadWords(); }
 // 图片原图查看：点击放大、双指缩放、拖动、双击、+/- 按钮、关闭回原地。
 function childOpenImage(src){
   const v=$('child-img-viewer');
