@@ -136,6 +136,94 @@ Key，日志不打 Key。环境变量只作本地开发后备，设置页的值�
 - `GET /api/admin/review-queue?profile=&subject=`（待审校：needs_review / 识别失败 / AI 推测错因的草稿题；家长与 Muse 后台同一处看；空题不进队列）/ `POST /api/admin/review/{id}`（通过并进复习 + 留审校日志 admin_reviews）
 - `GET /api/weekly?profile=&week=`（每周小结：新增/复习数/做对率/薄弱 Top3/连续天数，只读；新增只算有题干的真题）
 - `GET /api/weak-points?profile=` / `GET /api/health`（含 DB、uploads、密钥文件存在性）
+- `GET /api/assistant/wrong-question-context` / `POST /api/assistant/wrong-questions`（Kristen 批卷错题输入口，见下节）
+
+## Kristen 批卷录入口
+
+以后由 Kristen 批试卷、只录错题时，走专门的结构化批量 API，不走图片识别流程。两个接口都必须登录（沿用现有 Cookie 登录态）：
+
+1. 先查上下文，确认孩子、学科和当前错因分类：
+
+```bash
+curl -b cookies.txt 'http://127.0.0.1:8100/api/assistant/wrong-question-context?profile_id=2&subject=数学'
+```
+
+返回可用孩子 `profiles`（`id/name/grade/subjects`）、当前错因分类 `error_types`、难度可选值、提交说明、完整示例，以及该孩子年级 + 学科下可对接的标准库知识点候选 `knowledge_point_candidates`（每项含 `id/name/external_id/domain/aliases`）。不带参数时按第一个孩子及其第一门学科给候选；批卷时应带上本次的 `profile_id` 和 `subject`。
+
+2. 再批量提交错题（一次 1–50 道）。有图片时优先用 multipart，这样整张试卷图不用转成 base64 塞进对话上下文：`payload` 字段放 JSON，每个图片文件字段名就是 payload 里引用的 `attachment_key`。
+
+```bash
+curl -b cookies.txt \
+  -F 'payload=@wrong-questions.json;type=application/json' \
+  -F 'source-1=@paper.jpg;type=image/jpeg' \
+  -F 'figure-1=@figure.png;type=image/png' \
+  -X POST http://127.0.0.1:8100/api/assistant/wrong-questions
+```
+
+浏览器里调用时同样用 `FormData`：`form.append('payload', JSON.stringify(payload))`，再 `form.append('source-1', paperFile)`、`form.append('figure-1', figureFile)`；文件字段名必须和 payload 里的 `attachment_key` 一致。批次级整页/整卷图放 `source_images`，题目配图、几何图、图表、孩子作答局部图放每题的 `figure_images`。
+
+没有图片或图片很小时也可继续用 JSON；图片对象内嵌 `data_base64` 或 `data_url`：
+
+```bash
+curl -b cookies.txt -H 'Content-Type: application/json' \
+  -X POST http://127.0.0.1:8100/api/assistant/wrong-questions \
+  --data @wrong-questions.json
+```
+
+完整 JSON 示例：
+
+```json
+{
+  "profile_id": 2,
+  "subject": "数学",
+  "source_title": "四年级数学单元卷",
+  "source_date": "2026-12-13",
+  "request_id": "kristen-2026-12-13-math-001",
+  "confirm": false,
+  "source_images": [
+    {"attachment_key": "source-1", "filename": "paper.jpg", "content_type": "image/jpeg"}
+  ],
+  "questions": [
+    {
+      "card_no": "1",
+      "question_no": "5",
+      "question_text": "北京到青岛全程 653 千米……第二段路程的速度是多少？",
+      "options": ["①②③", "①②③④", "①③⑤", "①②⑤"],
+      "figure_text": "",
+      "figure_images": [
+        {"attachment_key": "figure-1", "filename": "figure.png", "content_type": "image/png"}
+      ],
+      "student_answer": "D",
+      "correct_answer": "C",
+      "error_reason": "漏用了第一段已行驶的 188 千米，误选了无关的第一段行驶时间。",
+      "error_type": "知识点遗漏",
+      "error_type_secondary": "",
+      "explanation": "第二段路程为 653-188=465 千米，再除以第二段行驶时间 5 小时。",
+      "topic_knowledge_points": ["筛选有用信息", "速度=路程÷时间"],
+      "knowledge_points": [],
+      "solution_steps": ["653-188=465（千米）", "465÷5=93（千米/时）"],
+      "difficulty": "normal",
+      "user_note": ""
+    }
+  ]
+}
+```
+
+口径：
+
+- 只录批改后确认做错或漏做的题，系统固定 `is_wrong=1`；每题 `question_text`、`correct_answer`、`error_reason`、`explanation` 必填，漏做时 `student_answer` 可留空。
+- `confirm=false`（默认）建待确认卡（`draft + pending_collected`），家长在系统里核对后点录入；`confirm=true` 才直接入库（`confirmed + collected`）并记录 `collected_at`。
+- 每批必须给唯一 `request_id`。网络重试时原样重发同一 `request_id`，接口返回第一次建的 `question_ids` 并标 `idempotent_replay=true`，不会重复建卡。
+- 整批一个事务：任一题校验失败，整批不入库；改好后可用同一 `request_id` 重发。
+- `difficulty` 只收 `easy` / `normal` / `hard`（`easy` 在库内沿用现有值 `simple`）；非法值返回 400。
+- `error_type` 优先从 context 返回的清单里选；不在清单时按现有规则归一/分类，`error_reason` 原文保留。
+- 题干与已有题重复时不拦截，响应每题给 `duplicate_of` 警告并建重复关联，沿用现有“重复只提醒”规则。
+- Kristen 已给解析、错因和知识点，卡片直接记 `analysis_status='success'`，不建 AI 分析任务；来源、试卷名、日期、提交账号和原题号记在 `ai_raw_json` 里追溯。
+- **图片附件**：`source_images` 是批次级整页/整卷图，最多 10 张；第一张存每道题的 `source_image`，其余全部路径记入每道题 `ai_raw_json.source_images` 并建 `source` 附件关联，不丢图。每题 `figure_images` 最多 5 张，存入卡片现有 `figure_images` 字段，现有卡片展示可直接显示，并建 `figure` 附件关联。不要只写 `figure_text` 代替真实配图。
+- 图片两种传法：multipart 时 payload 只写 `{"attachment_key": "source-1"}`，文件字段名写 `source-1`；JSON 时每项写 `{"filename": "paper.jpg", "content_type": "image/jpeg", "data_base64": "<base64>"}`，或 `{"data_url": "data:image/jpeg;base64,<base64>"}`，也可直接把 data URL 字符串放进数组。同一 `attachment_key` 多次引用只落盘一份。
+- 图片只收真实 JPG/JPEG/PNG/WebP/GIF/HEIC/HEIF，服务端按图片内容校验，不只看扩展名；单张最多 5MB，整批最多 60 张、总计最多 30MB。原图不压缩、不裁剪（HEIC/HEIF 沿用现有转 JPEG）；原文件名只作追溯记录并净化路径，落盘文件名用 uuid，数据库只存 `uploads/<profile>/...` 相对路径，可通过 `/uploads/<相对路径>` 访问。非法图片、缺附件或 multipart 有未引用文件时整批返回 400，不建卡、不留孤儿文件，改好后可同 `request_id` 重发。
+- **知识点对接知识库**：`knowledge_points` 和 `topic_knowledge_points` 都走现有标准库匹配与关联逻辑。提交时可直接带 context 候选的 `id`（或 `external_id`），也可带标准库名称/别名；能匹配上的建 `question_knowledge_points` ID 关联，卡片文字换成标准库正式名。匹配不上的保留原文、标待归类（`kp_match_status='unmatched'`），不丢词、不编造 ID。响应逐题回报 `knowledge_point_links`（已关联的 `id/name/external_id/is_primary`）、`knowledge_points_unlinked`（未匹配待归类的原文）和 `kp_match_status`。
+- 响应包含 `created_count`、`question_ids`、每题 `id/card_no/question_no/duplicate_of/collection_status`、整批 `collection_status` 和 `message`；逐题另含 `source_image`、`source_images`、`figure_images`、`source_image_count`、`figure_image_count`、`attachment_count`，整批另含 `source_images` 与附件数量。相同 `request_id` 重放返回第一次的路径，不重复建卡、不重复写图片。
 
 ## 审校规则
 

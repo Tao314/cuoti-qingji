@@ -7,6 +7,8 @@ APP_VERSION = "0.1.0"
 # 前端页脚/设置页从 /api/health 读，不写死；README 版本条目同步改。
 RELEASE_DATE = "2026-12-02"
 import asyncio
+import base64
+import binascii
 import hashlib
 import io
 import hmac
@@ -23,11 +25,13 @@ import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.middleware.base import BaseHTTPMiddleware
 
 try:
@@ -442,9 +446,10 @@ def _extract_external_id(s):
 
 
 def _match_kp_id(c, subject, kp_name, grade=None):
-    """在标准库里按 external_id / 名字 / 别名匹配（同科目内）；找不到返回
-    None（待归类，不新建）。external_id 优先：AI 回“配方法（cnm_221）”
-    或只回“cnm_221”都能直接链上；名字匹配不上也不猜、不编 ID。
+    """在标准库里按内部 id / external_id / 名字 / 别名匹配（同科目内）；
+    找不到返回 None（待归类，不新建）。ID 优先：Kristen 批卷入口可直接带
+    context 给的 id，AI 回“配方法（cnm_221）”或只回“cnm_221”也能链上；
+    名字匹配不上也不猜、不编 ID。
     grade 给了还要校验适用年级：AI 不能把四年级的点安到初三题上，也不能编 ID
     ——编的名字匹配不上就不建关联。"""
     norm = _norm_kp_name(kp_name)
@@ -452,6 +457,17 @@ def _match_kp_id(c, subject, kp_name, grade=None):
         return None
     rows = c.execute("SELECT id, external_id, name, aliases, grades FROM knowledge_points"
                      " WHERE subject=? AND is_active=1", (subject,)).fetchall()
+    raw = str(kp_name or "").strip()
+    for r in rows:
+        if raw == r["id"]:
+            if grade:
+                try:
+                    grades = json.loads(r["grades"] or "[]")
+                except (json.JSONDecodeError, TypeError):
+                    grades = []
+                if grades and grade not in grades:
+                    return None
+            return r["id"]
     ext = _extract_external_id(kp_name)
     if ext:
         for r in rows:
@@ -552,8 +568,10 @@ def _attach_kp_links_batch(c, ds):
     return ds
 
 
-def _sync_question_kps(c, qid):
-    """按题目当前的 knowledge_points（自由文本）匹配标准库，重建关联：
+def _sync_question_kps(c, qid, names=None):
+    """按题目当前的 knowledge_points（自由文本）匹配标准库，重建关联；
+    names 显式传入时按传入清单匹配（Kristen 批卷入口把 knowledge_points
+    与 topic_knowledge_points 合并对接知识库时用，现有识别流程不传、不变）：
     第一个匹配到的是主知识点，最多再带 4 个辅助（共 5 个）；一个都匹配不到
     就不建关联（待归类，自由文字保留，允许自定义知识点；匹配失败不算分析失败）。
     同时写匹配状态：matched=已链上标准库，pending=还没分析完，
@@ -563,10 +581,11 @@ def _sync_question_kps(c, qid):
         return
     prof = c.execute("SELECT * FROM profiles WHERE id=?", (q["profile_id"],)).fetchone()
     grade = prof["grade"] if prof else ""
-    try:
-        names = json.loads(q["knowledge_points"] or "[]")
-    except (json.JSONDecodeError, TypeError):
-        names = []
+    if names is None:
+        try:
+            names = json.loads(q["knowledge_points"] or "[]")
+        except (json.JSONDecodeError, TypeError):
+            names = []
     matched = []
     for n in names:
         kid = _match_kp_id(c, q["subject"], n, grade=grade)
@@ -1453,6 +1472,22 @@ CREATE TABLE IF NOT EXISTS question_edits (
   created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 CREATE INDEX IF NOT EXISTS idx_qedits_question ON question_edits(question_id, created_at);
+-- Kristen 批卷错题输入口（2026-12-13 Tristan 定）：request_id 幂等记录。
+-- 同一 request_id 重复提交只回第一次建的卡，不重复建；整批题目与本行
+-- 在同一事务里落库，任一题校验失败整批回滚。老库靠本段 IF NOT EXISTS
+-- 在 init_db 的 executescript(SCHEMA) 里自动补表。
+CREATE TABLE IF NOT EXISTS assistant_wrong_question_requests (
+  request_id TEXT PRIMARY KEY,
+  profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  subject TEXT NOT NULL DEFAULT '',
+  source_title TEXT NOT NULL DEFAULT '',
+  source_date TEXT NOT NULL DEFAULT '',
+  confirm INTEGER NOT NULL DEFAULT 0,
+  question_ids TEXT NOT NULL DEFAULT '[]',
+  response_json TEXT NOT NULL DEFAULT '{}',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
 """
 
 
@@ -4153,6 +4188,882 @@ def manual_question(body: ManualBody, _user=Depends(current_user)):
         # 手动录入只建草稿、不建分析任务（分析任务在收录确认时建，
         # 第二步单题识别完再建也不晚；第一步不提前建）。
         return row2dict(c.execute("SELECT * FROM questions WHERE id=?", (cur.lastrowid,)).fetchone())
+
+
+# ---------- Kristen 批卷错题输入口（2026-12-13 Tristan 定） ----------
+# 以后由 Kristen 批试卷、只录错题：先 GET context 确认孩子/学科/错因清单，
+# 再 POST 结构化批量提交。默认建待确认卡，家长在系统里核对后点录入；
+# confirm=true 才直接入库。request_id 幂等，重复提交不重复建卡。
+_ASSISTANT_DIFFICULTY = {"easy": "simple", "normal": "normal", "hard": "hard"}
+_ASSISTANT_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+_ASSISTANT_IMAGE_TOTAL_MAX_BYTES = 30 * 1024 * 1024
+_ASSISTANT_SOURCE_IMAGE_MAX = 10
+_ASSISTANT_FIGURE_IMAGE_MAX = 5
+_ASSISTANT_IMAGE_TOTAL_MAX = 60
+_ASSISTANT_IMAGE_FORMATS = {
+    "JPEG": (".jpg", "image/jpeg"),
+    "PNG": (".png", "image/png"),
+    "WEBP": (".webp", "image/webp"),
+    "GIF": (".gif", "image/gif"),
+}
+
+
+class AssistantWrongQuestionItem(BaseModel):
+    card_no: Any = None
+    question_no: Any = None
+    question_text: Any = None
+    options: Any = None
+    figure_text: Any = ""
+    student_answer: Any = ""
+    correct_answer: Any = None
+    error_reason: Any = None
+    error_type: Any = ""
+    error_type_secondary: Any = ""
+    explanation: Any = None
+    topic_knowledge_points: Any = None
+    knowledge_points: Any = None
+    solution_steps: Any = None
+    difficulty: Any = "normal"
+    user_note: Any = ""
+    figure_images: Any = None
+    # 兼容现有卡片字段；不传不影响批卷输入口的必填口径。
+    question_type: Any = ""
+    observed_error: Any = ""
+    teaching_feedback: Any = ""
+
+
+class AssistantWrongQuestionsBody(BaseModel):
+    profile_id: Any = None
+    subject: Any = None
+    source_title: Any = None
+    source_date: Any = None
+    request_id: Any = None
+    confirm: Any = False
+    source_images: Any = None
+    questions: Any = None
+
+
+def _assistant_text(value, field, *, required=False, index=None):
+    where = f"第 {index} 道题的 " if index is not None else ""
+    if value is None:
+        text = ""
+    elif isinstance(value, bool) or isinstance(value, (dict, list, tuple)):
+        raise HTTPException(400, f"{where}{field} 必须是文本")
+    else:
+        text = str(value).strip()
+    if required and not text:
+        raise HTTPException(400, f"{where}{field} 必填")
+    return text
+
+
+def _assistant_str_list(value, field, index, *, limit=None, split_text=False):
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        parts = (llm_mod._split_kp_text(value, limit=limit or 50) if split_text
+                 else [p.strip() for p in re.split(r"[\n；;]+", value)])
+    elif isinstance(value, (list, tuple)):
+        parts = []
+        for item in value:
+            if isinstance(item, bool) or isinstance(item, (dict, list, tuple)):
+                raise HTTPException(400, f"第 {index} 道题的 {field} 必须是文本数组")
+            parts.append(str(item).strip() if item is not None else "")
+    else:
+        raise HTTPException(400, f"第 {index} 道题的 {field} 必须是数组")
+    out = []
+    for part in parts:
+        if part and part not in out:
+            out.append(part)
+        if limit and len(out) >= limit:
+            break
+    return out
+
+def _assistant_safe_filename(filename, fallback="image"):
+    """附件原文件名只作追溯记录：去掉目录与控制字符，绝不参与落盘路径。"""
+    name = str(filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+    name = re.sub(r"[\x00-\x1f\x7f]+", "", name).strip().strip(".")
+    return (name or fallback)[:180]
+
+
+def _assistant_image_where(where):
+    return f"{where}：" if where else ""
+
+
+def _assistant_validate_image(raw, filename, content_type, where):
+    """校验真实图片并返回待落盘字节/元数据。
+
+    JPG/PNG/WebP/GIF 原字节保存，不压缩、不裁剪；HEIC/HEIF 沿用现有
+    _decode_upload_image 转 JPEG。扩展名和声明的 content_type 只作提示，
+    落盘后缀以 PIL 识别出的真实格式为准。
+    """
+    prefix = _assistant_image_where(where)
+    if not isinstance(raw, (bytes, bytearray)) or not raw:
+        raise HTTPException(400, f"{prefix}图片内容不能为空")
+    raw = bytes(raw)
+    if len(raw) > _ASSISTANT_IMAGE_MAX_BYTES:
+        raise HTTPException(400, f"{prefix}单张图片不能超过 5MB")
+    filename = _assistant_safe_filename(filename)
+    declared_type = str(content_type or "").split(";", 1)[0].strip().lower()
+    if declared_type and not declared_type.startswith("image/"):
+        raise HTTPException(400, f"{prefix}content_type 必须是图片类型")
+    declared_ext = os.path.splitext(filename)[1].lower()
+    if Image is None:
+        raise HTTPException(500, "服务器缺少 Pillow，无法校验图片附件")
+
+    # HEIC/HEIF：先注册 opener 才能识别真实格式；声明为 HEIC 时也走现有转码。
+    try:
+        from pillow_heif import register_heif_opener
+        register_heif_opener()
+    except Exception:
+        pass
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            fmt = (img.format or "").upper()
+            width, height = img.size
+            img.verify()
+    except Exception:
+        fmt = ""
+        width = height = 0
+
+    is_heif = fmt in ("HEIF", "HEIC") or declared_ext in (".heic", ".heif") \
+        or declared_type in ("image/heic", "image/heif")
+    original_sha256 = hashlib.sha256(raw).hexdigest()
+    if is_heif:
+        decode_name = filename if declared_ext in (".heic", ".heif") else "image.heic"
+        try:
+            stored, ext = _decode_upload_image(raw, decode_name)
+        except HTTPException as exc:
+            raise HTTPException(400, f"{prefix}{exc.detail}") from exc
+        try:
+            with Image.open(io.BytesIO(stored)) as img:
+                if (img.format or "").upper() != "JPEG":
+                    raise ValueError("converted image is not JPEG")
+                width, height = img.size
+                img.verify()
+        except Exception as exc:
+            raise HTTPException(400, f"{prefix}HEIC/HEIF 图片无法解码") from exc
+        return {
+            "raw": stored, "ext": ".jpg", "content_type": "image/jpeg",
+            "original_filename": filename, "original_content_type": declared_type,
+            "original_size": len(raw), "size": len(stored),
+            "width": width, "height": height, "sha256": original_sha256,
+            "converted_from": "heic/heif",
+        }
+
+    if fmt not in _ASSISTANT_IMAGE_FORMATS or width <= 0 or height <= 0:
+        raise HTTPException(
+            400, f"{prefix}不是可识别的 JPG/PNG/WebP/GIF/HEIC/HEIF 图片")
+    if width * height > 40_000_000:
+        raise HTTPException(400, f"{prefix}图片像素过大")
+    ext, actual_type = _ASSISTANT_IMAGE_FORMATS[fmt]
+    return {
+        "raw": raw, "ext": ext, "content_type": actual_type,
+        "original_filename": filename, "original_content_type": declared_type,
+        "original_size": len(raw), "size": len(raw),
+        "width": width, "height": height, "sha256": original_sha256,
+        "converted_from": "",
+    }
+
+
+def _assistant_decode_base64(value, where):
+    prefix = _assistant_image_where(where)
+    if not isinstance(value, str) or not value.strip():
+        raise HTTPException(400, f"{prefix}data_base64 不能为空")
+    text = re.sub(r"\s+", "", value.strip())
+    # 5MB 原图 base64 约 7MB；先限长，避免把超大字符串整段解码进内存。
+    if len(text) > ((_ASSISTANT_IMAGE_MAX_BYTES + 2) // 3) * 4 + 8:
+        raise HTTPException(400, f"{prefix}单张图片不能超过 5MB")
+    try:
+        return base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(400, f"{prefix}data_base64 不是合法的 base64") from exc
+
+
+def _assistant_prepare_image(spec, where, multipart_files, registry, totals):
+    """把一个 source/figure 图片引用归一成待落盘图片。
+
+    引用方式：
+    - multipart：{"attachment_key": "source-1"}，文件字段名就是 key；
+      也可直接写字符串 "source-1"。
+    - JSON：{"filename": "...", "content_type": "...", "data_base64": "..."}
+      或 {"data_url": "data:image/png;base64,..."}，也可直接写 data URL 字符串。
+    同一 attachment_key 多次引用只落盘一份；JSON 同 key 内容冲突则 400。
+    """
+    prefix = _assistant_image_where(where)
+    attachment_key = ""
+    filename = ""
+    content_type = ""
+    raw = None
+
+    if isinstance(spec, str):
+        text = spec.strip()
+        if text.lower().startswith("data:"):
+            spec = {"data_url": text}
+        elif text:
+            spec = {"attachment_key": text}
+        else:
+            raise HTTPException(400, f"{prefix}图片附件不能为空")
+    if not isinstance(spec, dict):
+        raise HTTPException(400, f"{prefix}图片附件必须是对象、attachment_key 或 data URL")
+
+    attachment_key = str(
+        spec.get("attachment_key") or spec.get("key") or spec.get("ref") or "").strip()
+    filename = spec.get("filename") or spec.get("name") or ""
+    content_type = spec.get("content_type") or spec.get("mime_type") or ""
+    data_url = spec.get("data_url") or spec.get("dataUrl") or ""
+    data_base64 = spec.get("data_base64") or spec.get("base64") or ""
+    data_value = spec.get("data") or ""
+    if data_value and not data_url and not data_base64:
+        if isinstance(data_value, str) and data_value.strip().lower().startswith("data:"):
+            data_url = data_value
+        else:
+            data_base64 = data_value
+
+    embedded_count = sum(bool(x) for x in (data_url, data_base64))
+    if embedded_count > 1:
+        raise HTTPException(400, f"{prefix}data_url 与 data_base64 只能填一个")
+    if attachment_key and embedded_count and attachment_key in (multipart_files or {}):
+        raise HTTPException(
+            400, f"{prefix}attachment_key 同时指向 multipart 文件和内嵌图片数据")
+
+    if attachment_key:
+        if len(attachment_key) > 200 or any(ch.isspace() for ch in attachment_key):
+            raise HTTPException(400, f"{prefix}attachment_key 不合法")
+        identity = ("attachment_key", attachment_key)
+        if identity in registry:
+            return registry[identity]
+        upload = (multipart_files or {}).get(attachment_key)
+        if upload is None:
+            raise HTTPException(
+                400, f"{prefix}找不到附件 key「{attachment_key}」对应的 multipart 文件")
+        raw = upload["raw"]
+        filename = filename or upload.get("filename") or attachment_key
+        content_type = content_type or upload.get("content_type") or ""
+    elif data_url:
+        if not isinstance(data_url, str):
+            raise HTTPException(400, f"{prefix}data_url 必须是文本")
+        m = re.fullmatch(r"data:([^;,]+)?(;base64)?,(.*)", data_url.strip(),
+                         flags=re.IGNORECASE | re.DOTALL)
+        if not m or not m.group(2):
+            raise HTTPException(400, f"{prefix}data_url 必须是 base64 图片 data URL")
+        content_type = content_type or (m.group(1) or "")
+        raw = _assistant_decode_base64(m.group(3), where)
+        filename = filename or "image"
+        identity = (("attachment_key", attachment_key) if attachment_key
+                    else ("embedded", uuid.uuid4().hex))
+    elif data_base64:
+        raw = _assistant_decode_base64(data_base64, where)
+        filename = filename or "image"
+        identity = (("attachment_key", attachment_key) if attachment_key
+                    else ("embedded", uuid.uuid4().hex))
+    else:
+        raise HTTPException(
+            400, f"{prefix}图片附件要给 attachment_key、data_base64 或 data_url")
+
+    if identity in registry:
+        if registry[identity].get("sha256") != hashlib.sha256(raw).hexdigest():
+            raise HTTPException(
+                400, f"{prefix}attachment_key「{attachment_key}」对应了不同图片")
+        return registry[identity]
+    if totals["count"] >= _ASSISTANT_IMAGE_TOTAL_MAX:
+        raise HTTPException(
+            400, f"整批图片附件最多 {_ASSISTANT_IMAGE_TOTAL_MAX} 张")
+    if totals["bytes"] + len(raw) > _ASSISTANT_IMAGE_TOTAL_MAX_BYTES:
+        raise HTTPException(400, "整批图片附件总大小不能超过 30MB")
+    prepared = _assistant_validate_image(raw, filename, content_type, where)
+    prepared["attachment_key"] = attachment_key
+    prepared["rel"] = ""
+    totals["count"] += 1
+    totals["bytes"] += len(raw)
+    registry[identity] = prepared
+    return prepared
+
+
+def _assistant_prepare_images(value, where, multipart_files, registry, totals,
+                              *, max_count):
+    if value is None or value == "":
+        return []
+    if not isinstance(value, (list, tuple)):
+        raise HTTPException(400, f"{where} 必须是图片附件数组")
+    if len(value) > max_count:
+        raise HTTPException(400, f"{where} 最多 {max_count} 张")
+    return [
+        _assistant_prepare_image(spec, f"{where}[{i}]", multipart_files,
+                                 registry, totals)
+        for i, spec in enumerate(value, start=1)
+    ]
+
+
+def _assistant_image_meta(image):
+    return {
+        "path": image.get("rel") or "",
+        "attachment_key": image.get("attachment_key") or "",
+        "filename": image.get("original_filename") or "",
+        "content_type": image.get("content_type") or "",
+        "size": image.get("size") or 0,
+        "width": image.get("width") or 0,
+        "height": image.get("height") or 0,
+        "sha256": image.get("sha256") or "",
+        "converted_from": image.get("converted_from") or "",
+    }
+
+
+def _assistant_write_images(profile_id, registry, written_paths):
+    """全部校验通过后才落盘；文件名用 uuid，原文件名不参与路径。"""
+    if not registry:
+        return
+    sub = UPLOAD_DIR / str(profile_id)
+    sub.mkdir(parents=True, exist_ok=True)
+    for image in registry.values():
+        name = f"{uuid.uuid4().hex}{image['ext']}"
+        dst = sub / name
+        tmp = sub / f"tmp-{name}"
+        try:
+            tmp.write_bytes(image["raw"])
+            os.replace(tmp, dst)
+        except Exception:
+            tmp.unlink(missing_ok=True)
+            dst.unlink(missing_ok=True)
+            raise
+        image["rel"] = f"{profile_id}/{name}"
+        written_paths.append(dst)
+
+
+def _assistant_kp_candidates(c, prof, subject):
+    """该孩子年级 + 学科下可对接的标准库知识点候选。
+
+    Kristen 提交时可直接带 id（或 external_id），也可带 name/别名；
+    候选只给启用中且适用该年级的点，和 _match_kp_id 的匹配口径一致。
+    """
+    out = []
+    for r in c.execute(
+            "SELECT * FROM knowledge_points WHERE subject=? AND is_active=1 "
+            "ORDER BY domain, name", (subject,)):
+        try:
+            grades = json.loads(r["grades"] or "[]")
+        except (json.JSONDecodeError, TypeError):
+            grades = []
+        if grades and prof["grade"] not in grades:
+            continue
+        try:
+            aliases = json.loads(r["aliases"] or "[]")
+        except (json.JSONDecodeError, TypeError):
+            aliases = []
+        out.append({
+            "id": r["id"], "name": r["name"],
+            "external_id": r["external_id"] if "external_id" in r.keys() else None,
+            "domain": r["domain"], "aliases": aliases,
+        })
+    return out
+
+
+def _assistant_resolve_kps(c, subject, grade, values):
+    """把 Kristen 给的知识点（ID / external_id / 名称 / 别名）对接知识库。
+
+    返回 (stored, links, unlinked)：stored 是写回卡片的文字（匹配上的
+    换成标准库正式名，匹配不上的保留原文）；links 是已关联的标准库点；
+    unlinked 是匹配不上、保留原文待归类的词。不编造 ID、不丢词。
+    """
+    stored, links, unlinked = [], [], []
+    seen_ids = set()
+    for value in values:
+        kid = _match_kp_id(c, subject, value, grade=grade)
+        if kid:
+            row = c.execute(
+                "SELECT id, name, external_id FROM knowledge_points WHERE id=?",
+                (kid,)).fetchone()
+            name = row["name"] if row else value
+            if name not in stored:
+                stored.append(name)
+            if kid not in seen_ids:
+                seen_ids.add(kid)
+                links.append({
+                    "id": kid, "name": name,
+                    "external_id": row["external_id"] if row else None,
+                })
+        else:
+            if value not in stored:
+                stored.append(value)
+            if value not in unlinked:
+                unlinked.append(value)
+    return stored, links, unlinked
+
+
+def _assistant_example(profile_id=1, subject="数学"):
+    return {
+        "profile_id": profile_id,
+        "subject": subject,
+        "source_title": "四年级数学单元卷",
+        "source_date": date.today().isoformat(),
+        "request_id": "kristen-2026-12-13-math-001",
+        "confirm": False,
+        "source_images": [{
+            "attachment_key": "source-1",
+            "filename": "paper.jpg",
+            "content_type": "image/jpeg",
+        }],
+        "questions": [{
+            "card_no": "1",
+            "question_no": "5",
+            "question_text": "北京到青岛全程 653 千米……第二段路程的速度是多少？",
+            "options": ["①②③", "①②③④", "①③⑤", "①②⑤"],
+            "figure_text": "",
+            "figure_images": [{
+                "attachment_key": "figure-1",
+                "filename": "figure.png",
+                "content_type": "image/png",
+            }],
+            "student_answer": "D",
+            "correct_answer": "C",
+            "error_reason": "漏用了第一段已行驶的 188 千米，误选了无关的第一段行驶时间。",
+            "error_type": "知识点遗漏",
+            "error_type_secondary": "",
+            "explanation": "第二段路程为 653-188=465 千米，再除以第二段行驶时间 5 小时。",
+            "topic_knowledge_points": ["筛选有用信息", "速度=路程÷时间"],
+            "knowledge_points": [],  # 有候选时直接填候选 id，如 ["math-alg-distributive"]
+            "solution_steps": ["653-188=465（千米）", "465÷5=93（千米/时）"],
+            "difficulty": "normal",
+            "user_note": "",
+        }],
+    }
+
+
+@app.get("/api/assistant/wrong-question-context")
+def assistant_wrong_question_context(profile_id: int | None = None,
+                                     subject: str | None = None,
+                                     _user=Depends(current_user)):
+    """Kristen 批卷前先查：可用孩子、各自学科、当前错因分类、该孩子
+    年级+学科下的标准库知识点候选和提交示例。
+
+    不带参数时按第一个孩子及其第一门学科给候选；批卷时应带
+    ?profile_id=<孩子>&subject=<学科>，拿到本次真正可用的候选 ID。
+    """
+    with conn() as c:
+        profile_rows = list(c.execute(
+            "SELECT * FROM profiles WHERE active=1 ORDER BY id"))
+        profiles = [{
+            "id": r["id"], "name": r["name"], "grade": r["grade"],
+            "subjects": profile_subjects(r),
+        } for r in profile_rows]
+        error_types = [{
+            "name": t["name"], "is_pending": bool(t["is_pending"]),
+            "description": t.get("description") or "",
+            "example": t.get("example") or "",
+        } for t in _error_types(c)]
+        if profile_id is not None:
+            prof = get_profile(c, profile_id)
+        elif subject:
+            prof = next((r for r in profile_rows if subject in profile_subjects(r)), None)
+            if prof is None:
+                raise HTTPException(400, f"没有孩子可选学科：{subject}")
+        elif profile_rows:
+            prof = profile_rows[0]
+        else:
+            prof = None
+        selected_subject = subject or (
+            (profile_subjects(prof) or ["数学"])[0] if prof else "数学")
+        if prof is not None and selected_subject not in profile_subjects(prof):
+            raise HTTPException(
+                400, f"科目不在该孩子学科范围：{selected_subject}，"
+                     f"可选 {','.join(profile_subjects(prof))}")
+        candidates = (_assistant_kp_candidates(c, prof, selected_subject)
+                      if prof is not None else [])
+        selected = {
+            "profile_id": prof["id"] if prof is not None else None,
+            "name": prof["name"] if prof is not None else "",
+            "grade": prof["grade"] if prof is not None else "",
+            "subject": selected_subject,
+        }
+    return {
+        "profiles": profiles,
+        "error_types": error_types,
+        "difficulty_values": list(_ASSISTANT_DIFFICULTY),
+        "knowledge_point_context": selected,
+        "knowledge_point_candidates": candidates,
+        "instructions": [
+            "先确认 profile_id 和 subject，只提交批改后确认做错或漏做的题。",
+            "知识点先从 knowledge_point_candidates 里选：knowledge_points / topic_knowledge_points 可直接带候选 id（或 external_id），也可带名称/别名，系统会建标准库 ID 关联。",
+            "候选里没有的知识点可写原文，系统保留原文并在响应里标待归类，不丢词、不编造 ID。",
+            "confirm=false（默认）建待确认卡，家长核对后在系统里点录入。",
+            "confirm=true 直接入库并记录 collected_at，只在明确要求直接入库时使用。",
+            "每批使用唯一 request_id；网络重试时原样重发同一 request_id，不会重复建卡。",
+            "每题 question_text、correct_answer、error_reason、explanation 必填；漏做时 student_answer 可留空。",
+            "error_type 优先从 error_types 里选；不在清单时系统按现有规则归一，error_reason 原文保留。",
+            "有整页/整卷图时放批次 source_images；有题目配图、图表或作答局部图时放每题 figure_images，不要只写 figure_text。",
+            "图片优先用 multipart：payload 字段放 JSON，每个图片文件字段名就是 payload 里引用的 attachment_key；也可改用 JSON 内嵌 data_base64/data_url。",
+            "source_images 第一张存每道题的 source_image，其余全部路径记入 ai_raw_json 并建 source 附件关联；figure_images 存入卡片现有配图字段并直接展示。",
+        ],
+        "image_upload": {
+            "preferred": "multipart/form-data",
+            "endpoint": "POST /api/assistant/wrong-questions",
+            "payload_field": "payload",
+            "file_field_rule": "每个图片文件字段名就是 attachment_key，例如 source-1=@paper.jpg、figure-1=@figure.png；payload 的 source_images/figure_images 用 {attachment_key: 'source-1'} 引用。",
+            "json_alternative": "application/json 时，source_images/figure_images 每项可写 {filename, content_type, data_base64} 或 {data_url: 'data:image/png;base64,...'}，也可直接写 data URL 字符串。",
+            "formats": ["jpg", "jpeg", "png", "webp", "gif", "heic", "heif"],
+            "limits": {
+                "source_images_max": _ASSISTANT_SOURCE_IMAGE_MAX,
+                "figure_images_per_question_max": _ASSISTANT_FIGURE_IMAGE_MAX,
+                "total_images_max": _ASSISTANT_IMAGE_TOTAL_MAX,
+                "single_image_max_bytes": _ASSISTANT_IMAGE_MAX_BYTES,
+                "total_images_max_bytes": _ASSISTANT_IMAGE_TOTAL_MAX_BYTES,
+            },
+            "storage": "原图不压缩、不裁剪（HEIC/HEIF 转 JPEG）；数据库只存 uploads 下相对路径。",
+        },
+        "example": _assistant_example(selected["profile_id"] or 1, selected_subject),
+    }
+
+
+async def _assistant_parse_submission(request):
+    """解析批卷提交：优先 multipart（payload JSON + 图片文件），兼容 JSON。
+
+    multipart 约定：payload 字段是 JSON 字符串（或 JSON 文件）；其余每个
+    文件字段名就是 attachment_key，payload 的 source_images/figure_images
+    用 {"attachment_key": "..."} 引用。也兼容重复的 attachments 文件字段，
+    此时 attachment_key 是上传文件名（净化后的 basename）。
+    JSON 约定：图片对象内嵌 data_base64/data_url，不需要文件字段。
+    """
+    content_type = (request.headers.get("content-type") or "").lower()
+    multipart_files = {}
+    if content_type.startswith("multipart/form-data"):
+        form = await request.form()
+        payload_values = form.getlist("payload")
+        if len(payload_values) != 1:
+            raise HTTPException(400, "multipart 必须有且只有一个 payload 字段")
+        payload_value = payload_values[0]
+        if isinstance(payload_value, (UploadFile, StarletteUploadFile)):
+            try:
+                payload_text = (await payload_value.read()).decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise HTTPException(400, "multipart payload 不是合法 JSON") from exc
+        elif isinstance(payload_value, str):
+            payload_text = payload_value
+        else:
+            raise HTTPException(400, "multipart payload 必须是 JSON 文本或 JSON 文件")
+        try:
+            payload = json.loads(payload_text)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise HTTPException(400, "multipart payload 不是合法 JSON") from exc
+        for field_name, value in form.multi_items():
+            if field_name == "payload":
+                continue
+            if not isinstance(value, (UploadFile, StarletteUploadFile)):
+                raise HTTPException(
+                    400, "multipart 除 payload 外只能放图片文件字段，字段名即 attachment_key")
+            attachment_key = (
+                _assistant_safe_filename(value.filename)
+                if field_name == "attachments" else str(field_name).strip())
+            if not attachment_key or len(attachment_key) > 200 or \
+                    any(ch.isspace() for ch in attachment_key):
+                raise HTTPException(400, f"multipart 附件字段名「{field_name}」不合法")
+            if attachment_key in multipart_files:
+                raise HTTPException(
+                    400, f"multipart 附件 key「{attachment_key}」重复")
+            multipart_files[attachment_key] = {
+                "raw": await value.read(),
+                "filename": value.filename or attachment_key,
+                "content_type": value.content_type or "",
+            }
+    else:
+        try:
+            payload = await request.json()
+        except Exception as exc:
+            raise HTTPException(
+                400, "请求体必须是 JSON，或 multipart/form-data（payload + 图片文件）") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(400, "批卷 payload 必须是 JSON 对象")
+    return AssistantWrongQuestionsBody(**payload), multipart_files
+
+
+@app.post("/api/assistant/wrong-questions")
+async def assistant_create_wrong_questions(request: Request,
+                                           _user=Depends(current_user)):
+    """Kristen 批量录入批卷错题：整批事务 + request_id 幂等。
+
+    图片优先 multipart：payload JSON + 以 attachment_key 命名的图片文件
+    字段；也兼容 JSON 内嵌 data_base64/data_url。默认 draft +
+    pending_collected；confirm=true 才 confirmed + collected。Kristen 已给
+    正确答案、错因、解析和知识点，因此 analysis_status 直接 success，
+    不建 AI 分析任务。题干判重只警告并建关联，不拦截。
+    """
+    body, multipart_files = await _assistant_parse_submission(request)
+    request_id = _assistant_text(body.request_id, "request_id", required=True)
+    if len(request_id) > 200:
+        raise HTTPException(400, "request_id 最长 200 个字符")
+    # 先查幂等再校验/落盘图片：重放不重复写文件。事务内还会再查一次防并发。
+    with conn() as c:
+        replay = c.execute(
+            "SELECT response_json FROM assistant_wrong_question_requests WHERE request_id=?",
+            (request_id,)).fetchone()
+        if replay:
+            out = json.loads(replay["response_json"] or "{}")
+            out["idempotent_replay"] = True
+            out["message"] = "相同 request_id 已提交过，返回第一次建的错题，未重复建卡或写图片。"
+            return out
+
+    with conn() as c:
+        # BEGIN IMMEDIATE 先拿写锁：并发重试同一 request_id 时串行处理，
+        # 第二个请求等第一个提交后命中幂等记录，不会各建一批。
+        c.execute("BEGIN IMMEDIATE")
+        replay = c.execute(
+            "SELECT response_json FROM assistant_wrong_question_requests WHERE request_id=?",
+            (request_id,)).fetchone()
+        if replay:
+            out = json.loads(replay["response_json"] or "{}")
+            out["idempotent_replay"] = True
+            out["message"] = "相同 request_id 已提交过，返回第一次建的错题，未重复建卡或写图片。"
+            return out
+
+        if isinstance(body.profile_id, bool) or not isinstance(body.profile_id, int):
+            raise HTTPException(400, "profile_id 必填且必须是整数")
+        prof = get_profile(c, body.profile_id)
+        subject = _assistant_text(body.subject, "subject", required=True)
+        if subject not in profile_subjects(prof):
+            raise HTTPException(
+                400, f"科目不在该孩子学科范围：{subject}，可选 {','.join(profile_subjects(prof))}")
+        source_title = _assistant_text(body.source_title, "source_title", required=True)
+        source_date = _assistant_text(body.source_date, "source_date", required=True)
+        try:
+            date.fromisoformat(source_date)
+        except ValueError:
+            raise HTTPException(400, "source_date 必须是 YYYY-MM-DD 日期")
+        if not isinstance(body.confirm, bool):
+            raise HTTPException(400, "confirm 必须是 true 或 false")
+        if not isinstance(body.questions, list) or not (1 <= len(body.questions) <= 50):
+            raise HTTPException(400, "questions 必须是 1–50 道题的数组")
+
+        # 图片先全部解码/校验到内存，整批都合法后才落盘；非法图片不建卡、
+        # 不留孤儿文件。source_images 是整页/整卷图，figure_images 是每题配图。
+        image_registry = {}
+        image_totals = {"count": 0, "bytes": 0}
+        source_images = _assistant_prepare_images(
+            body.source_images, "source_images", multipart_files,
+            image_registry, image_totals, max_count=_ASSISTANT_SOURCE_IMAGE_MAX)
+
+        # 先把整批校验/归一完，再开始插卡；任一题失败时事务回滚，不留半批。
+        prepared = []
+        for i, raw in enumerate(body.questions, start=1):
+            if isinstance(raw, AssistantWrongQuestionItem):
+                item = raw
+            elif isinstance(raw, dict):
+                item = AssistantWrongQuestionItem(**raw)
+            else:
+                raise HTTPException(400, f"第 {i} 道题必须是对象")
+            difficulty_raw = _assistant_text(item.difficulty, "difficulty", index=i) or "normal"
+            if difficulty_raw not in _ASSISTANT_DIFFICULTY:
+                raise HTTPException(
+                    400, f"第 {i} 道题的 difficulty 只能是 easy、normal、hard")
+            error_reason = _assistant_text(
+                item.error_reason, "error_reason", required=True, index=i)
+            error_type = _resolve_ai_error_type(
+                c, _assistant_text(item.error_type, "error_type", index=i), error_reason)
+            error_type_secondary = _resolve_ai_error_type_secondary(
+                c, _assistant_text(item.error_type_secondary,
+                                   "error_type_secondary", index=i), error_type)
+            card_no = _assistant_text(item.card_no, "card_no", index=i)
+            question_no = _assistant_text(item.question_no, "question_no", index=i)
+            # 知识点对接知识库：knowledge_points 与 topic_knowledge_points
+            # 都认标准库 id / external_id / 名称 / 别名；匹配上的卡片文字
+            # 换成正式名并建 ID 关联，匹配不上的保留原文待归类。
+            kp_stored, kp_links, kp_unlinked = _assistant_resolve_kps(
+                c, subject, prof["grade"],
+                _assistant_str_list(item.knowledge_points, "knowledge_points", i,
+                                    limit=5, split_text=True))
+            tkp_stored, tkp_links, tkp_unlinked = _assistant_resolve_kps(
+                c, subject, prof["grade"],
+                _assistant_str_list(item.topic_knowledge_points,
+                                    "topic_knowledge_points", i,
+                                    limit=3, split_text=True))
+            merged_links, seen_link_ids = [], set()
+            for link in kp_links + tkp_links:
+                if link["id"] not in seen_link_ids:
+                    seen_link_ids.add(link["id"])
+                    merged_links.append(link)
+            merged_unlinked = []
+            for name in kp_unlinked + tkp_unlinked:
+                if name not in merged_unlinked:
+                    merged_unlinked.append(name)
+            prepared.append({
+                "card_no": card_no or question_no or str(i),
+                "question_no": question_no or card_no or str(i),
+                "question_text": _assistant_text(
+                    item.question_text, "question_text", required=True, index=i),
+                "options": llm_mod._normalize_options(
+                    _assistant_str_list(item.options, "options", i, limit=8)),
+                "figure_text": _assistant_text(item.figure_text, "figure_text", index=i),
+                "figure_images": _assistant_prepare_images(
+                    item.figure_images, f"第 {i} 道题的 figure_images",
+                    multipart_files, image_registry, image_totals,
+                    max_count=_ASSISTANT_FIGURE_IMAGE_MAX),
+                "student_answer": _assistant_text(
+                    item.student_answer, "student_answer", index=i),
+                "correct_answer": _assistant_text(
+                    item.correct_answer, "correct_answer", required=True, index=i),
+                "error_reason": error_reason,
+                "error_type": error_type,
+                "error_type_secondary": error_type_secondary,
+                "explanation": _assistant_text(
+                    item.explanation, "explanation", required=True, index=i),
+                "topic_knowledge_points": tkp_stored,
+                "knowledge_points": kp_stored,
+                "knowledge_point_links": merged_links,
+                "knowledge_points_unlinked": merged_unlinked,
+                "solution_steps": _assistant_str_list(
+                    item.solution_steps, "solution_steps", i),
+                "difficulty": _ASSISTANT_DIFFICULTY[difficulty_raw],
+                "user_note": _assistant_text(item.user_note, "user_note", index=i),
+                "question_type": _assistant_text(item.question_type, "question_type", index=i),
+                "observed_error": _assistant_text(
+                    item.observed_error, "observed_error", index=i),
+                "teaching_feedback": _assistant_text(
+                    item.teaching_feedback, "teaching_feedback", index=i),
+            })
+
+        used_attachment_keys = {
+            image.get("attachment_key") for image in image_registry.values()
+            if image.get("attachment_key")}
+        unused_attachment_keys = sorted(set(multipart_files) - used_attachment_keys)
+        if unused_attachment_keys:
+            raise HTTPException(
+                400, "multipart 有未被 payload 引用的图片附件："
+                     + "、".join(unused_attachment_keys))
+
+        written_paths = []
+        try:
+            _assistant_write_images(body.profile_id, image_registry, written_paths)
+            source_image_rels = list(dict.fromkeys(image["rel"] for image in source_images))
+            source_image = source_image_rels[0] if source_image_rels else ""
+            recognition_status = "confirmed" if body.confirm else "draft"
+            collection_status = "collected" if body.confirm else "pending_collected"
+            collected_at = _now_iso() if body.confirm else ""
+            next_review_date = (date.today() + timedelta(days=1)).isoformat() if body.confirm else None
+            created = []
+            for item in prepared:
+                dup = _find_duplicate(c, body.profile_id, item["question_text"])
+                figure_image_rels = list(dict.fromkeys(
+                    image["rel"] for image in item["figure_images"]))
+                ai_raw = json.dumps({
+                    "source": "kristen-grading",
+                    "request_id": request_id,
+                    "source_title": source_title,
+                    "source_date": source_date,
+                    "submitted_by": _user.get("username", ""),
+                    "card_no": item["card_no"],
+                    "question_no": item["question_no"],
+                    # source_image 字段只能存第一张整页图；全部整页图路径和
+                    # 元数据都记在这里，并另建 source 附件关联，不能丢图。
+                    "source_images": source_image_rels,
+                    "source_image_attachments": [
+                        _assistant_image_meta(image) for image in source_images],
+                    "figure_images": figure_image_rels,
+                    "figure_image_attachments": [
+                        _assistant_image_meta(image) for image in item["figure_images"]],
+                }, ensure_ascii=False)
+                cur = c.execute(
+                    """INSERT INTO questions (
+                         profile_id, subject, question_type, question_text, student_answer,
+                         correct_answer, observed_error, error_reason, teaching_feedback,
+                         knowledge_points, explanation, topic_knowledge_points, figure_text,
+                         user_note, card_no, solution_steps, original_image, options,
+                         figure_images, muse_reviewed, parent_reviewed, original_sliced,
+                         needs_manual_crop, source_image, orientation_status,
+                         recognition_status, confidence, difficulty, interval_stage,
+                         next_review_date, needs_review, is_wrong, collection_status,
+                         collected_at, analysis_status, answer_status, bbox_status,
+                         confirmed_answer, error_type, error_type_secondary,
+                         ai_knowledge_points, ai_error_type, ai_raw_json)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (body.profile_id, subject, item["question_type"], item["question_text"],
+                     item["student_answer"], item["correct_answer"], item["observed_error"],
+                     item["error_reason"], item["teaching_feedback"],
+                     json.dumps(item["knowledge_points"], ensure_ascii=False),
+                     item["explanation"],
+                     json.dumps(item["topic_knowledge_points"], ensure_ascii=False),
+                     item["figure_text"], item["user_note"], item["card_no"],
+                     json.dumps(item["solution_steps"], ensure_ascii=False), "",
+                     json.dumps(item["options"], ensure_ascii=False),
+                     json.dumps(figure_image_rels, ensure_ascii=False),
+                     1, 1 if body.confirm else 0, 0, 0, source_image, "ok",
+                     recognition_status, "high", item["difficulty"], 0,
+                     next_review_date, 0, 1, collection_status, collected_at,
+                     "success", "confident", "ok",
+                     item["correct_answer"] if body.confirm else "",
+                     item["error_type"], item["error_type_secondary"],
+                     json.dumps(item["knowledge_points"], ensure_ascii=False),
+                     item["error_type"], ai_raw))
+                qid = cur.lastrowid
+                for rel in source_image_rels:
+                    c.execute(
+                        "INSERT INTO attachments (question_id, file_path, file_type) "
+                        "VALUES (?,?,'source')", (qid, rel))
+                for rel in figure_image_rels:
+                    c.execute(
+                        "INSERT INTO attachments (question_id, file_path, file_type) "
+                        "VALUES (?,?,'figure')", (qid, rel))
+                if dup:
+                    _link_duplicate(c, qid, dup["id"])
+                # 合并两个知识点字段一起对接知识库（去重保序，最多关联 5 个）；
+                # 现有识别流程仍只按 knowledge_points 同步，不受影响。
+                sync_names = []
+                for name in item["knowledge_points"] + item["topic_knowledge_points"]:
+                    if name not in sync_names:
+                        sync_names.append(name)
+                _sync_question_kps(c, qid, names=sync_names)
+                db_links = _kp_links_for(c, [qid]).get(qid, [])
+                ext_by_id = {link["id"]: link.get("external_id")
+                             for link in item["knowledge_point_links"]}
+                kp_status = c.execute(
+                    "SELECT kp_match_status FROM questions WHERE id=?", (qid,)).fetchone()[0]
+                created.append({
+                    "id": qid,
+                    "card_no": item["card_no"],
+                    "question_no": item["question_no"],
+                    "duplicate_of": dup["id"] if dup else None,
+                    "collection_status": collection_status,
+                    "knowledge_point_links": [{
+                        "id": link["id"], "name": link["name"],
+                        "external_id": ext_by_id.get(link["id"]),
+                        "is_primary": link["is_primary"],
+                    } for link in db_links],
+                    "knowledge_points_unlinked": item["knowledge_points_unlinked"],
+                    "kp_match_status": kp_status,
+                    "source_image": source_image,
+                    "source_images": source_image_rels,
+                    "figure_images": figure_image_rels,
+                    "source_image_count": len(source_image_rels),
+                    "figure_image_count": len(figure_image_rels),
+                    "attachment_count": len(set(source_image_rels + figure_image_rels)),
+                })
+
+            out = {
+                "created_count": len(created),
+                "question_ids": [q["id"] for q in created],
+                "questions": created,
+                "collection_status": collection_status,
+                "source_image": source_image,
+                "source_images": source_image_rels,
+                "source_image_count": len(source_image_rels),
+                "figure_image_count": sum(q["figure_image_count"] for q in created),
+                "attachment_count": len(image_registry),
+                "idempotent_replay": False,
+                "message": (
+                    f"已直接入库 {len(created)} 道错题。" if body.confirm else
+                    f"已建 {len(created)} 道待确认错题，请家长在系统里核对后点录入。"),
+            }
+            c.execute(
+                """INSERT INTO assistant_wrong_question_requests (
+                     request_id, profile_id, subject, source_title, source_date,
+                     confirm, question_ids, response_json, created_by)
+                   VALUES (?,?,?,?,?,?,?,?,?)""",
+                (request_id, body.profile_id, subject, source_title, source_date,
+                 1 if body.confirm else 0,
+                 json.dumps(out["question_ids"]), json.dumps(out, ensure_ascii=False),
+                 _user.get("username", "")))
+            c.commit()
+        except Exception:
+            for written_path in written_paths:
+                written_path.unlink(missing_ok=True)
+            raise
+        return out
 
 
 @app.post("/api/questions/{qid}/re-recognize")
